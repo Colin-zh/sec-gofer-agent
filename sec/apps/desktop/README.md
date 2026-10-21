@@ -95,8 +95,39 @@ commands contributed by enabled extensions. Type `/` for completion.
   定时任务 is a disabled placeholder. 扩展能力 categories are
   智能体、提示词库、工具、技能、MCP、插件. Agent identity uses core AgentCards;
   prompt templates remain explicit one-shot input resources.
-  Composer controls appear as help, agent, mode, reload with equal spacing;
-  agent opens the AgentCard selector after the runtime is ready.
+  Each extension-capability page has category-specific descriptions, searchable
+  name/description lists, enabled counts, complete structured configuration fields,
+  content previews, configuration guidance, and an actionable empty state.
+  Capability pages use the desktop's light-gray canvas, white bordered panels,
+  muted selection colors, rounded tabs/buttons, and dark primary save action.
+  Command reference, scheduled tasks, knowledge, and memory pages share the
+  capability header layout: left-aligned title, right-aligned return action,
+  14px heading typography, and consistent page margins and spacing.
+  Narrow views stack the list above the details. The configuration editor retains
+  per-resource drafts across selection and inventory refresh; saving is idle-only
+  and checks the original revision to avoid overwriting external changes.
+  Agent details expose every AgentCard field, capability grants, execution limits,
+  and delegation policy. Authored cards are edited as TOML; referenced instruction
+  files stay read-only. Prompt/skill editors retain Markdown frontmatter and body.
+  MCP edits are limited to enabled/timeout and preserve protected transport values;
+  environment references must resolve during validation, even for disabled servers.
+  Successful saves atomically replace the source and reload resources; reload
+  failure restores the previous source, while failed saves retain the UI draft.
+  Agent selection preserves its immediate/next-Trace behavior; prompt and skill
+  pages can insert their explicit invocation commands into the retained draft
+  without running them. Tool details include source, risk, and input/output schemas;
+  source toggles affect all tools from that source, not an individual tool.
+  MCP separates reported service state from authored connection settings and
+  excludes credentials from the editor. Plugin installation metadata and tool
+  definitions are read-only; their existing activation controls remain available.
+  Global permission controls appear only for tools, MCP, and plugins.
+  The command-help button appears as a round question mark beside the workspace
+  caption and path, vertically centered alongside the compact two-line block.
+  Long paths stay on one line with middle elision; hover reveals the full path.
+  Composer controls are agent, mode, and reload with equal spacing.
+  The agent button shows `agent · <AgentCard name>` for the currently active
+  agent and opens the AgentCard selector after the runtime is ready. Queued
+  selections do not replace the active name until they take effect.
   Selection preserves the Session; changes during a Trace queue for the next Trace.
   Controls use content-sized icon/text bounds without native menu padding.
   Reserved agent/timer icons retain their source colors while disabled.
@@ -111,7 +142,7 @@ commands contributed by enabled extensions. Type `/` for completion.
   restoring its previous width without changing the conversation or draft.
   It is highlighted while the sidebar is collapsed, matching the pin button's
   active highlight. Both icon-only toggles keep their icons centered.
-  快捷指令, the composer help button, and `/help` open a dedicated searchable
+  快捷指令, the workspace help button, and `/help` open a dedicated searchable
   command-reference page instead of adding help text to the conversation.
   Category cards reflect the current command completions, including enabled
   skills/prompts and extension commands. The apply icon (tooltip: 填入输入框) inserts a command for editing

@@ -53,6 +53,8 @@ from sec.memory import (
     SkillSource,
     UserProfile,
 )
+from sec.knowledge.service import KnowledgeService, create_knowledge_search_tool
+from sec.knowledge.workspace import WorkspaceKnowledgeConfig
 from sec.exceptions import RecoverableToolError, SecUIHandlerError
 from sec.tools import Tool, tool
 from sec.tools._builtins.management import RESERVED_TOOL_NAMES
@@ -543,6 +545,7 @@ class _SecClientCore:
         self._owns_database = False
         self._owns_store = False
         self._memory_store: MemoryStore | None = None
+        self._knowledge_service: KnowledgeService | None = None
         self._embedder: Embedder | None = None
         self._owns_embedder = False
         self._harness: Harness | None = None
@@ -652,9 +655,32 @@ class _SecClientCore:
                 provider_names=self._extension_catalog.providers.keys(),
                 storage_backends=self._extension_catalog.storage_backends.keys(),
             )
+            if config.embedding.base_url is not None:
+                self._embedder = create_embedder(config)
+                self._owns_embedder = self._embedder is not None
+            if (
+                self._database is None
+                and config.storage.session_store_backend == "database"
+            ):
+                self._database = create_database(config)
+                self._owns_database = self._database is not None
             memory_workspace = (
                 self._workspace or config.runtime.root_path or Path.cwd()
             ).expanduser().resolve()
+            knowledge_storage_mode = config.storage.session_store_backend
+            if self._workspace is not None and knowledge_storage_mode in (
+                "in_memory", "database"
+            ):
+                self._knowledge_service = KnowledgeService(
+                    self._workspace,
+                    mcp_manager=lambda: self._mcp_manager,
+                    storage_mode=knowledge_storage_mode,
+                    database=self._database,
+                    object_storage=config.knowledge_object_storage,
+                    embedder=self._embedder,
+                    vector_dim=config.memory.vector_dim,
+                )
+                await self._knowledge_service.initialize()
             if config.memory.enabled:
                 config = _configure_memory_profile(config, memory_workspace)
             if (config.context.context_window_tokens is None) != (
@@ -689,8 +715,9 @@ class _SecClientCore:
                     else Session(store=self._store)
                 )
             if config.memory.enabled:
-                self._embedder = create_embedder(config)
-                self._owns_embedder = self._embedder is not None
+                if self._embedder is None:
+                    self._embedder = create_embedder(config)
+                    self._owns_embedder = self._embedder is not None
                 self._memory_store = create_memory_store(
                     config,
                     database=self._database,
@@ -734,6 +761,21 @@ class _SecClientCore:
         通过 ``.semantic`` / ``.episodic`` 访问语义与情景 adapter。
         """
         return self._memory_store
+
+    @property
+    def knowledge_service(self) -> KnowledgeService | None:
+        """Return the workspace-scoped knowledge service, if configured."""
+        return self._knowledge_service
+
+    async def save_knowledge_config(
+        self,
+        config: WorkspaceKnowledgeConfig,
+    ) -> None:
+        """Persist workspace knowledge settings for current and future Runs."""
+        if self._knowledge_service is None:
+            raise RuntimeError("knowledge management requires a workspace Client")
+        self._require_idle_session_switch()
+        await self._knowledge_service.save_config(config)
 
     @property
     def database(self) -> Database | None:
@@ -1520,6 +1562,11 @@ class _SecClientCore:
                     source=f"extension/{catalog.owner_of('tool', registered.definition.name)}",
                     workspace_scoped=False,
                 ) for registered in catalog.tools),
+                *(
+                    (create_knowledge_search_tool(self._knowledge_service),)
+                    if self._knowledge_service is not None
+                    else ()
+                ),
             ),
         )
         provider = create_provider(config, providers=catalog.providers)
@@ -1746,6 +1793,8 @@ class _SecClientCore:
                 await _attempt_cleanup(errors, close_owned_store)
         if self._memory_store is not None:
             await _attempt_cleanup(errors, self._memory_store.aclose)
+        if self._knowledge_service is not None:
+            await _attempt_cleanup(errors, self._knowledge_service.aclose)
         if self._owns_embedder and self._embedder is not None:
             await _attempt_cleanup(errors, self._embedder.aclose)
         if self._owns_database and self._database is not None:

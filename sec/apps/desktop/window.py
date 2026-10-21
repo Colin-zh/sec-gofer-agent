@@ -8,7 +8,7 @@ import sys
 import time
 
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, Signal
-from PySide6.QtGui import QActionGroup, QCloseEvent, QColor, QIcon, QKeyEvent, QPainter, QPaintEvent, QStandardItem, QStandardItemModel, QTextCursor
+from PySide6.QtGui import QActionGroup, QCloseEvent, QColor, QIcon, QKeyEvent, QPainter, QPaintEvent, QResizeEvent, QStandardItem, QStandardItemModel, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyle,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -44,6 +45,7 @@ from sec.apps.desktop.trace_page import TracePage
 from sec.apps.desktop.commands_page import CommandsPage
 from sec.apps.desktop.scheduled_tasks_page import ScheduledTasksPage
 from sec.apps.desktop.memory_page import MemoryPage
+from sec.apps.desktop.knowledge_page import KnowledgePage
 from sec.apps.desktop.toast import ToastManager
 from sec.apps.desktop.dialogs import confirm_delete, export_session, rename_session, show_error
 
@@ -52,6 +54,32 @@ _ICON_TOGGLE_STYLE = (
     "QPushButton { padding: 0; text-align: center; }"
     "QPushButton:checked { background: #dfe7f2; }"
 )
+
+
+class WorkspacePathLabel(QLabel):
+    """Keep the full path available while fitting the sidebar's current width."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__()
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(False)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.set_path(path)
+
+    def set_path(self, path: str) -> None:
+        self._path = path
+        self.setToolTip(path)
+        self.setAccessibleName(path)
+        self._update_text()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._update_text()
+
+    def _update_text(self) -> None:
+        self.setText(self.fontMetrics().elidedText(
+            self._path, Qt.TextElideMode.ElideMiddle, self.contentsRect().width(),
+        ))
 
 
 class ComposerButton(QPushButton):
@@ -483,12 +511,34 @@ class FloatingWindow(QMainWindow):
 
         workspace_caption = QLabel("工作区")
         workspace_caption.setObjectName("sectionLabel")
-        self._workspace = QLabel(str(self._runtime.workspace))
+        workspace_info = QVBoxLayout()
+        workspace_info.setContentsMargins(0, 0, 0, 0)
+        workspace_info.setSpacing(2)
+        workspace_info.addWidget(workspace_caption)
+        self._workspace = WorkspacePathLabel(str(self._runtime.workspace))
         self._workspace.setObjectName("subtle")
-        self._workspace.setWordWrap(True)
-        self._workspace.setToolTip(str(self._runtime.workspace))
-        layout.addWidget(workspace_caption)
-        layout.addWidget(self._workspace)
+        workspace_info.addWidget(self._workspace)
+        workspace_header = QHBoxLayout()
+        workspace_header.setContentsMargins(0, 0, 0, 0)
+        workspace_header.setSpacing(12)
+        workspace_header.addLayout(workspace_info, 1)
+        workspace_header.setAlignment(workspace_info, Qt.AlignmentFlag.AlignVCenter)
+        self._help_button = QPushButton("?")
+        self._help_button.setFixedSize(34, 34)
+        self._help_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._help_button.setAccessibleName("查看可用命令")
+        self._help_button.setToolTip("查看可用命令")
+        self._help_button.setStyleSheet(
+            "QPushButton { background: white; color: #202124; font-size: 18px;"
+            "font-weight: 600; border: 1px solid #e1e4e8; border-radius: 17px; }"
+            "QPushButton:hover { background: #f7f8fa; border-color: #cbd2dc; }"
+            "QPushButton:pressed { background: #edf2fa; }"
+        )
+        self._help_button.clicked.connect(lambda: self._submit_command("/help"))
+        workspace_header.addWidget(
+            self._help_button, 0, Qt.AlignmentFlag.AlignVCenter,
+        )
+        layout.addLayout(workspace_header)
         return sidebar
 
     def _build_main_pane(self) -> QWidget:
@@ -578,6 +628,9 @@ class FloatingWindow(QMainWindow):
         chat_layout.addWidget(self._composer)
         self._pages.addWidget(self._chat_page)
         self._tool_page = ToolPage()
+        self._tool_page.command_requested.connect(self._insert_command)
+        self._tool_page.save_requested.connect(self._runtime.save_resource)
+        self._runtime.resource_saved.connect(self._tool_page.mark_saved)
         self._tool_page.back_requested.connect(self._show_chat)
         self._tool_page.activation_requested.connect(self._runtime.configure_resource)
         self._tool_page.permission_requested.connect(self._runtime.configure_permission)
@@ -586,14 +639,25 @@ class FloatingWindow(QMainWindow):
         self._commands_page.back_requested.connect(self._show_chat)
         self._commands_page.command_selected.connect(self._insert_command)
         self._pages.addWidget(self._commands_page)
-        self._knowledge_page = self._build_memory_subpage(
-            "知识管理",
-            "为 Agent 提供外部数据来源与工作区知识库配置。",
-            (
-                ("数据源", "预留：配置知识管理的数据源。"),
-                ("datalink", "预留：连接外部数据源（数据库 / 文件 / API），为知识管理供数。"),
-                ("工作区知识库配置", "预留：配置当前工作区的知识管理目录、索引与同步策略。"),
-            ),
+        self._knowledge_page = KnowledgePage()
+        self._knowledge_page.setEnabled(False)
+        self._knowledge_page.back_requested.connect(self._show_chat)
+        self._knowledge_page.refresh_requested.connect(self._runtime.refresh_knowledge)
+        self._knowledge_page.save_requested.connect(self._runtime.save_knowledge_config)
+        self._knowledge_page.test_source_requested.connect(
+            self._runtime.test_knowledge_source
+        )
+        self._knowledge_page.upload_requested.connect(
+            self._runtime.upload_knowledge_document
+        )
+        self._knowledge_page.delete_document_requested.connect(
+            self._runtime.delete_knowledge_document
+        )
+        self._knowledge_page.preview_source_requested.connect(
+            self._runtime.preview_knowledge_source
+        )
+        self._knowledge_page.preview_document_requested.connect(
+            self._runtime.preview_knowledge_document
         )
         self._pages.addWidget(self._knowledge_page)
         self._memory_page = MemoryPage()
@@ -634,6 +698,8 @@ class FloatingWindow(QMainWindow):
         self._memory_button.setChecked(True)
         if kind == "knowledge":
             self._pages.setCurrentWidget(self._knowledge_page)
+            if self._ready:
+                self._runtime.refresh_knowledge()
         else:
             self._pages.setCurrentWidget(self._memory_page)
             if self._ready:
@@ -652,13 +718,19 @@ class FloatingWindow(QMainWindow):
     ) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
         back = QPushButton("返回对话")
+        back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
         back.clicked.connect(self._show_chat)
-        layout.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
         heading = QLabel(title)
-        heading.setStyleSheet("font-size: 18px; font-weight: 600; color: #202124;")
-        layout.addWidget(heading)
+        heading.setObjectName("sessionTitle")
+        heading.setStyleSheet("color: #222831; font-size: 14px; font-weight: 600;")
+        header.addWidget(heading)
+        header.addStretch()
+        header.addWidget(back)
+        layout.addLayout(header)
         subtitle = QLabel(description)
         subtitle.setObjectName("subtle")
         subtitle.setWordWrap(True)
@@ -732,9 +804,6 @@ class FloatingWindow(QMainWindow):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(16)
-        help_button = ComposerButton("help")
-        help_button.setToolTip("查看可用命令")
-        help_button.clicked.connect(lambda: self._submit_command("/help"))
         self._agent_button = ComposerButton("agent")
         self._agent_button.setEnabled(False)
         self._agent_button.setToolTip("选择当前 Agent；运行期间的选择会在下一次 Trace 生效")
@@ -768,7 +837,7 @@ class FloatingWindow(QMainWindow):
         reload_button.setToolTip("重新加载智能体、技能、提示词、MCP 与工具插件")
         reload_button.clicked.connect(lambda: self._submit_command("/reload"))
         for button, name in (
-            (help_button, "help"), (self._agent_button, "agent"),
+            (self._agent_button, "agent"),
             (mode_button, "mode"), (reload_button, "reload"),
         ):
             button.setIcon(control_icon(name, retain_disabled_color=name == "agent"))
@@ -910,6 +979,12 @@ class FloatingWindow(QMainWindow):
         self._runtime.memories_updated.connect(self._memory_page.set_data)
         self._runtime.memory_result.connect(self._on_page_result)
         self._runtime.memory_result.connect(self._memory_page.set_result)
+        self._runtime.knowledge_updated.connect(self._knowledge_page.set_data)
+        self._runtime.knowledge_preview_updated.connect(
+            self._knowledge_page.set_preview
+        )
+        self._runtime.knowledge_result.connect(self._on_page_result)
+        self._runtime.knowledge_result.connect(self._knowledge_page.set_result)
         self._memory_page.add_requested.connect(self._runtime.add_memory)
         self._memory_page.update_requested.connect(self._runtime.update_memory)
         self._memory_page.delete_requested.connect(self._runtime.delete_memory)
@@ -917,8 +992,7 @@ class FloatingWindow(QMainWindow):
 
     def _runtime_ready(self, workspace: str) -> None:
         self._ready = True
-        self._workspace.setText(workspace)
-        self._workspace.setToolTip(workspace)
+        self._workspace.set_path(workspace)
         self._update_status("就绪")
         self._send.setEnabled(True)
         self._send_options.setEnabled(True)
@@ -927,8 +1001,10 @@ class FloatingWindow(QMainWindow):
         self._tool_page.set_ready()
         self._new_chat.setEnabled(True)
         self._memory_page.setEnabled(True)
+        self._knowledge_page.setEnabled(True)
         self._scheduled_page.setEnabled(True)
         self._runtime.list_memories()
+        self._runtime.refresh_knowledge()
         if self._pages.currentWidget() is self._scheduled_page:
             self._runtime.list_scheduled_tasks()
         self._input.setFocus()
@@ -1262,6 +1338,28 @@ class FloatingWindow(QMainWindow):
         self._inventory = inventory
         label = {"normal": "普通", "plan": "规划", "auto": "自动"}[inventory.permission_mode]
         self._mode_button.setText(f"mode · {label}")
+        current_agent = next(
+            (entry for entry in inventory.entries if entry.kind == "agent" and entry.enabled),
+            None,
+        )
+        if current_agent is not None:
+            display_name = current_agent.details.get("name")
+            agent_name = (
+                display_name if isinstance(display_name, str) and display_name
+                else current_agent.name
+            )
+            self._agent_button.setText(f"agent · {agent_name}")
+            self._agent_button.setAccessibleName(f"智能体选择：{agent_name}")
+            self._agent_button.setToolTip(
+                f"当前智能体：{agent_name}（{current_agent.name}）\n"
+                "选择当前 Agent；运行期间的选择会在下一次 Trace 生效"
+            )
+        else:
+            self._agent_button.setText("agent")
+            self._agent_button.setAccessibleName("智能体选择")
+            self._agent_button.setToolTip(
+                "选择当前 Agent；运行期间的选择会在下一次 Trace 生效"
+            )
         for mode, action in self._mode_actions.items():
             action.setChecked(mode == inventory.permission_mode)
         self._mode_button.setEnabled(self._send.isEnabled() and not inventory.busy)

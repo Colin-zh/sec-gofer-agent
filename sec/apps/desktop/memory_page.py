@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -129,16 +130,19 @@ class MemoryPage(QWidget):
             "QScrollArea, QWidget#listContent { background: transparent; border: 0; }"
         )
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         header = QHBoxLayout()
         back = QPushButton("返回对话")
+        back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
         back.clicked.connect(self.back_requested)
-        header.addWidget(back)
-        header.addStretch()
         title = QLabel("长期记忆")
-        title.setStyleSheet("font-size: 18px; font-weight: 600;")
+        title.setObjectName("sessionTitle")
+        title.setStyleSheet("color: #222831; font-size: 14px; font-weight: 600;")
         header.addWidget(title)
+        header.addStretch()
+        header.addWidget(back)
         layout.addLayout(header)
 
         subtitle = QLabel(

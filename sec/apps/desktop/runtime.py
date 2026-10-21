@@ -28,6 +28,9 @@ from sec.agent import Session, Trace
 from sec.tools import Tool, create_builtin_tools
 from sec.apps.desktop.settings import ExtensionSettings, resolve_trace_store_path
 from sec.apps.desktop.tool_page import ToolEntry, ToolInventory
+from sec.apps.desktop.resource_editor import (
+    ResourceDocument, agent_document, markdown_document, mcp_document, save_document,
+)
 from sec._runtime.cron import CronScheduleError
 from sec._runtime.scheduler import CronScheduler, ScheduledJob, ScheduledRunResult
 from sec._types.session import CustomMessageEntry, MessageEntry
@@ -38,6 +41,7 @@ from sec._types.memory import (
     MemorySource,
     memory_dedup_key,
 )
+from sec.knowledge.workspace import WorkspaceKnowledgeConfig
 from sec._types.events import AgentSettledEvent
 from sec.apps.desktop.trace_store import TraceRecorder, TraceStore
 
@@ -95,6 +99,7 @@ class SecRuntime(QObject):
     session_timing = Signal(object)
     sessions_updated = Signal(object)
     resources_updated = Signal(object)
+    resource_saved = Signal(str, str)
     configuration_result = Signal(str, str)
     assistant_started = Signal()
     exit_requested = Signal()
@@ -106,6 +111,9 @@ class SecRuntime(QObject):
     scheduled_task_result = Signal(str, str)
     memories_updated = Signal(object)
     memory_result = Signal(str, str)
+    knowledge_updated = Signal(object)
+    knowledge_result = Signal(str, str)
+    knowledge_preview_updated = Signal(object)
 
     def __init__(
         self,
@@ -214,6 +222,78 @@ class SecRuntime(QObject):
         asyncio.run_coroutine_threadsafe(
             self._configure_resource(kind, name, enabled), loop,
         )
+
+    def save_resource(self, kind: str, name: str, content: str, revision: str) -> None:
+        loop = self._require_loop()
+        asyncio.run_coroutine_threadsafe(
+            self._save_resource(kind, name, content, revision), loop,
+        )
+
+    async def _save_resource(
+        self, kind: str, name: str, content: str, revision: str,
+    ) -> None:
+        owns_update = False
+        saved = None
+        try:
+            client, commands = self._require_configuration_idle()
+            if getattr(client.session, "is_busy", False):
+                raise RuntimeError("请先停止或完成当前任务，再保存资源。")
+            if kind not in {"agent", "skill", "prompt", "mcp"}:
+                raise ValueError(f"Editing {kind!r} resources is not supported")
+            if kind == "agent":
+                card = next((card for card in client.agent_cards if card.id == name), None)
+                if card is None or card.path is None:
+                    raise ValueError("Agent has no editable authored card")
+                path = card.path
+            elif kind == "mcp":
+                if not any(
+                    _status_value(status, "id", "server_id", "name") == name
+                    for status in client.mcp_statuses
+                ):
+                    raise ValueError("Unknown MCP server")
+                path = self.workspace / ".sec" / "mcp.json"
+            else:
+                manager = self._resources
+                if manager is None:
+                    raise RuntimeError("Resource catalog is not ready")
+                snapshot = manager.available_snapshot
+                item = next((
+                    item for item in (*snapshot.prompts, *snapshot.skills)
+                    if item.kind == kind and item.name == name
+                ), None)
+                if item is None:
+                    raise ValueError("Unknown authored resource")
+                path = item.path
+            self._configuring = True
+            owns_update = True
+            self._publish_resources()
+            saved = save_document(kind, name, path, content, revision)
+            try:
+                if getattr(client, "capability_generation", 0) > 0:
+                    await client.reload_resources()
+                    self._resources = client.resources
+                else:
+                    if self._resources is None:
+                        raise RuntimeError("Resource catalog is not ready")
+                    self._resources.reload(strict=True)
+            except BaseException:
+                saved.rollback()
+                raise
+            commands.replace_resource_commands(_resource_command_specs(self._resources))
+            self.command_completions.emit(commands.completion_items())
+            self.resource_saved.emit(kind, name)
+            self.configuration_result.emit(f"{kind}/{name} 已保存并重新加载。", "info")
+        except Exception as error:
+            # MCP transport/JSON exceptions may contain credentials or URL query strings.
+            message = (
+                f"MCP 保存失败（{type(error).__name__}）。仅支持 enabled/timeout；请检查配置或刷新后重试。"
+                if kind == "mcp" else f"资源保存失败：{error}"
+            )
+            self.configuration_result.emit(message, "error")
+        finally:
+            if owns_update:
+                self._configuring = False
+            self._publish_resources()
 
     def reload_resources(self) -> None:
         loop = self._require_loop()
@@ -509,7 +589,7 @@ class SecRuntime(QObject):
             self.workspace / ".sec" / "desktop-extensions.json",
         )
         async with AsyncSecClient(
-            "sec-desktop",
+            "小二",
             "You are Sec, a helpful desktop assistant. Be concise and transparent.",
             tools=create_builtin_tools(self.workspace),
             policy=self._policy,
@@ -952,6 +1032,178 @@ class SecRuntime(QObject):
         loop = self._require_loop()
         asyncio.run_coroutine_threadsafe(self._publish_memories(), loop)
 
+    def refresh_knowledge(self) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        asyncio.run_coroutine_threadsafe(self._publish_knowledge(), loop)
+
+    def save_knowledge_config(self, config: object) -> None:
+        if not isinstance(config, WorkspaceKnowledgeConfig):
+            raise TypeError("knowledge configuration has an invalid type")
+        asyncio.run_coroutine_threadsafe(
+            self._save_knowledge_config(config), self._require_loop()
+        )
+
+    def test_knowledge_source(self, source_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._test_knowledge_source(source_id), self._require_loop()
+        )
+
+    def preview_knowledge_source(self, source_id: str, query: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._preview_knowledge_source(source_id, query),
+            self._require_loop(),
+        )
+
+    def preview_knowledge_document(self, document_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._preview_knowledge_document(document_id),
+            self._require_loop(),
+        )
+
+    def upload_knowledge_document(self, source_id: str, path: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._upload_knowledge_document(source_id, Path(path)),
+            self._require_loop(),
+        )
+
+    def delete_knowledge_document(self, document_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._delete_knowledge_document(document_id), self._require_loop()
+        )
+
+    def _require_knowledge_service(self):
+        client = self._client
+        if client is None or client.knowledge_service is None:
+            raise RuntimeError("当前工作区的知识管理服务不可用")
+        return client.knowledge_service
+
+    async def _publish_knowledge(self, message: str = "配置已加载。") -> None:
+        try:
+            service = self._require_knowledge_service()
+            documents = await service.list_documents()
+            client = self._client
+            mcp_servers = []
+            if client is not None:
+                for status in client.mcp_statuses:
+                    mcp_servers.append({
+                        "id": str(_status_value(status, "id", "server_id", "name", default="")),
+                        "name": str(_status_value(status, "name", "label", default="")),
+                        "status": str(_status_value(status, "status", "state", default="unknown")),
+                    })
+            self.knowledge_updated.emit({
+                "config": service.config,
+                "documents": documents,
+                "mcp_servers": tuple(mcp_servers),
+                "retrieval_mode": service.retrieval_mode,
+                "source_status": {
+                    source.id: ("已启用" if source.enabled else "已停用")
+                    for source in service.config.sources
+                },
+                "message": message,
+            })
+        except Exception as error:
+            self.knowledge_result.emit(f"读取知识管理状态失败：{error}", "error")
+
+    async def _save_knowledge_config(self, config: WorkspaceKnowledgeConfig) -> None:
+        try:
+            service = self._require_knowledge_service()
+            await service.initialize()
+            removed_file_sources = {
+                source.id
+                for source in service.config.sources
+                if source.kind == "file_kb"
+                and source.id not in {item.id for item in config.sources}
+            }
+            for source_id in removed_file_sources:
+                await service.remove_source(source_id)
+            await service.save_config(config)
+            self.knowledge_result.emit("知识管理配置已保存。", "info")
+        except Exception as error:
+            self.knowledge_result.emit(f"保存知识管理配置失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _test_knowledge_source(self, source_id: str) -> None:
+        try:
+            await self._require_knowledge_service().test_source(source_id)
+            self.knowledge_result.emit("知识来源连接成功。", "info")
+        except Exception as error:
+            self.knowledge_result.emit(f"知识来源连接失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _preview_knowledge_source(self, source_id: str, query: str) -> None:
+        try:
+            service = self._require_knowledge_service()
+            result = await service.preview_source(source_id, query)
+            self.knowledge_preview_updated.emit({
+                "kind": "source",
+                "source_id": source_id,
+                "query": query,
+                "result": result,
+                "retrieval_mode": service.retrieval_mode,
+            })
+        except Exception as error:
+            self.knowledge_preview_updated.emit({
+                "kind": "error",
+                "message": f"知识检索预览失败：{error}",
+            })
+
+    async def _preview_knowledge_document(self, document_id: str) -> None:
+        try:
+            chunks = await self._require_knowledge_service().list_document_chunks(
+                document_id
+            )
+            self.knowledge_preview_updated.emit({
+                "kind": "document",
+                "document_id": document_id,
+                "chunks": chunks,
+            })
+        except Exception as error:
+            self.knowledge_preview_updated.emit({
+                "kind": "error",
+                "message": f"读取文档切片失败：{error}",
+            })
+
+    async def _upload_knowledge_document(self, source_id: str, path: Path) -> None:
+        try:
+            if not path.is_file():
+                raise FileNotFoundError(f"知识文件不存在：{path}")
+            size = path.stat().st_size
+            if size > 50 * 1024 * 1024:
+                raise ValueError("知识文件超过 50 MiB 上传限制")
+            content = await asyncio.to_thread(path.read_bytes)
+            service = self._require_knowledge_service()
+            result = await service.upload_document(source_id, path.name, content)
+            if result.status != "indexed":
+                raise RuntimeError(result.error or "文档索引失败")
+            index_label = (
+                "向量 + 关键词索引"
+                if service.retrieval_mode == "hybrid_vector"
+                else "关键词索引"
+            )
+            self.knowledge_result.emit(
+                f"已完成 {path.name} 的切片和{index_label}"
+                f"（{result.chunk_count} 个片段）。",
+                "info",
+            )
+        except Exception as error:
+            self.knowledge_result.emit(f"上传知识文件失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _delete_knowledge_document(self, document_id: str) -> None:
+        try:
+            if not await self._require_knowledge_service().delete_document(document_id):
+                raise ValueError("知识文档不存在")
+            self.knowledge_result.emit("已删除知识文档。", "info")
+        except Exception as error:
+            self.knowledge_result.emit(f"删除知识文档失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
     def add_memory(self, subject: str, content: str) -> None:
         loop = self._require_loop()
         asyncio.run_coroutine_threadsafe(self._add_memory(subject, content), loop)
@@ -1231,12 +1483,26 @@ class SecRuntime(QObject):
             self._resources = client.resources
         if self._resources is None:
             return
+        def document_fields(factory, *args) -> dict:
+            try:
+                document = factory(*args)
+            except (OSError, UnicodeError, ValueError):
+                document = ResourceDocument({
+                    "read_only_reason": "Authored source is unavailable or changed; reload resources.",
+                })
+            return {
+                "details": document.details,
+                "editable_content": document.editable_content,
+                "edit_revision": document.edit_revision,
+            }
+
         snapshot = self._resources.available_snapshot
         entries = [
             ToolEntry(
                 item.kind, item.name, item.description,
                 f"来源：{item.path}\n\n{item.content}",
                 self._resources.is_enabled(item.kind, item.name),
+                **document_fields(markdown_document, item),
             )
             for item in (*snapshot.prompts, *snapshot.skills)
         ]
@@ -1260,6 +1526,7 @@ class SecRuntime(QObject):
                     description,
                     f"{card.name}\n{card.description}\n\n{state}".strip(),
                     card.id == selected_agent,
+                    **document_fields(agent_document, card),
                 ))
 
             for status in client.mcp_statuses:
@@ -1267,16 +1534,22 @@ class SecRuntime(QObject):
                 name = str(_status_value(status, "name", "label", default=server_id))
                 state = str(_status_value(status, "status", "state", default="unknown"))
                 enabled_state = _status_value(status, "enabled", default=False)
-                error = _status_value(status, "error", "message", default="")
                 details = [f"Service: {name}", f"Status: {state}"]
-                if error:
-                    details.append(f"Details: {error}")
+                fields = document_fields(
+                    mcp_document, self.workspace / ".sec" / "mcp.json", server_id,
+                )
+                fields["details"].update(
+                    id=server_id, name=name, status=state,
+                    generation=_status_value(status, "generation", default=0),
+                    refresh_needed=bool(_status_value(status, "refresh_needed", default=False)),
+                )
                 entries.append(ToolEntry(
                     "mcp",
                     server_id,
                     f"{name} · {state}",
                     "\n".join(details),
                     bool(enabled_state),
+                    **fields,
                 ))
 
             for tool in client.available_tools:
@@ -1285,6 +1558,12 @@ class SecRuntime(QObject):
                 content = f"{source_label} · 风险等级 {tool.risk_level}"
                 if description:
                     content += f"\n\n{description}"
+                content += (
+                    "\n\n输入参数 Schema\n"
+                    + json.dumps(dict(getattr(tool.definition, "input_schema", {})), ensure_ascii=False, indent=2)
+                    + "\n\n输出 Schema\n"
+                    + json.dumps(dict(getattr(tool.definition, "output_schema", {})), ensure_ascii=False, indent=2)
+                )
                 entries.append(ToolEntry(
                     "tool",
                     tool.definition.name,
@@ -1294,6 +1573,17 @@ class SecRuntime(QObject):
                     builtin=builtin,
                     origin_kind=origin_kind,
                     origin_name=origin_name,
+                    details={
+                        "name": tool.definition.name, "description": description,
+                        "input_schema": dict(getattr(tool.definition, "input_schema", {})),
+                        "output_schema": dict(getattr(tool.definition, "output_schema", {})),
+                        "risk_level": tool.risk_level, "source": tool.source,
+                        "retry_safe": getattr(tool, "retry_safe", False),
+                        "safe_parallel": getattr(tool, "safe_parallel", False),
+                        "workspace_scoped": getattr(tool, "workspace_scoped", False),
+                        "capability_type": getattr(tool, "capability_type", "tool"),
+                        "read_only_reason": "Runtime tool schemas and execution metadata are read-only.",
+                    },
                 ))
 
         if client is not None:
@@ -1330,6 +1620,18 @@ class SecRuntime(QObject):
                     "worker" if name in workers or (
                         workspace_capabilities and name not in enabled
                     ) else "in_process",
+                    details={
+                        "name": name, "description": summary,
+                        "entry_point": point.value if point is not None else None,
+                        "distribution": distribution.metadata["Name"] if distribution is not None else None,
+                        "version": distribution.version if distribution is not None else None,
+                        "metadata": dict(distribution.metadata) if distribution is not None else {},
+                        "execution_mode": "worker" if name in workers else "in_process",
+                        "enabled": name in enabled or name in workers,
+                        "read_only_reason": (
+                            "Plugin installation metadata is read-only; use activation and execution-mode controls."
+                        ),
+                    },
                 ))
         self.resources_updated.emit(ToolInventory(
             tuple(entries),

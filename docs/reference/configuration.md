@@ -133,6 +133,22 @@ SEC_DATABASE_SCHEMA=sec
 
 使用拆分字段时必须完整设置 `SEC_DATABASE_DRIVER`、`SEC_DATABASE_HOST`、`SEC_DATABASE_PORT`、`SEC_DATABASE_USERNAME`、`SEC_DATABASE_PASSWORD` 和 `SEC_DATABASE_NAME`，并清空 `SEC_DATABASE_URL`。拆分字段与 `SEC_DATABASE_URL` 不能混用。`in_memory` 后端不能配置任何数据库连接参数。切换到 SQLite 以外的数据库时，必须安装对应的 SQLAlchemy 异步驱动和方言。
 
+## 知识文件对象存储
+
+知识管理的持久化模式跟随 `SEC_SESSION_STORE_BACKEND`。`in_memory` 模式使用工作区本地文件和 SQLite 索引；`database` 模式将工作区知识配置、文档元数据和分块写入上述数据库，并将上传原件写入 S3 兼容对象存储，不会回退到本地保存。
+
+| 变量 | 默认值 | 有效范围与说明 |
+|---|---|---|
+| `SEC_KNOWLEDGE_S3_BUCKET` | 未设置 | `database` 模式下保存/迁移文件知识库所必需。 |
+| `SEC_KNOWLEDGE_S3_ENDPOINT_URL` | 未设置 | 可选的 S3 兼容服务 HTTP(S) URL。 |
+| `SEC_KNOWLEDGE_S3_REGION` | `us-east-1` | S3 签名区域。 |
+| `SEC_KNOWLEDGE_S3_ACCESS_KEY_ID` | SDK 凭据链 | 可选显式凭据；必须与 Secret Key 同时设置。 |
+| `SEC_KNOWLEDGE_S3_SECRET_ACCESS_KEY` | SDK 凭据链 | 可选显式凭据；必须与 Access Key ID 同时设置。 |
+| `SEC_KNOWLEDGE_S3_SESSION_TOKEN` | 未设置 | 可选临时凭据 Token，要求显式 Access/Secret Key。 |
+| `SEC_KNOWLEDGE_S3_PREFIX` | `sec-knowledge` | 相对对象前缀，用于隔离 SEC 上传对象。 |
+
+数据库模式需要 `uv sync --extra knowledge` 安装 S3 客户端及可选文档解析器。已存在的本地知识文件会在切换到 `database` 模式时先迁移至数据库和对象存储；迁移失败时本地副本会保留，程序报错且不会继续以本地模式运行。
+
 使用 `SEC_DATABASE_SCHEMA` 前，需先在目标数据库创建 schema 并授予应用用户权限，例如由管理员执行 `CREATE SCHEMA sec AUTHORIZATION sec_app;`，其中 `sec_app` 替换为 `SEC_DATABASE_USERNAME`。若 schema 已存在，则授予该用户 `USAGE` 和 `CREATE` 权限。Sec 会在每个 openGauss 连接上设置 `search_path`，不会在 `public` 中创建 Session 表，也不会改变该用户的全局 `search_path`。
 
 `.env` 中密码含有 `#` 或空白等 dotenv 语法字符时，可将整个值用引号包裹，例如 `SEC_DATABASE_PASSWORD='p@ss#word'`。密码仍是原始密码，不需要 URL 编码。

@@ -12,6 +12,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from sqlalchemy.engine import URL
@@ -292,6 +293,56 @@ class StorageSettings:
 
 
 @dataclass(frozen=True)
+class KnowledgeObjectStorageSettings:
+    """S3-compatible storage for uploaded knowledge originals in database mode."""
+
+    bucket: str | None = None
+    endpoint_url: str | None = None
+    region: str = "us-east-1"
+    access_key_id: str | None = field(default=None, repr=False)
+    secret_access_key: str | None = field(default=None, repr=False)
+    session_token: str | None = field(default=None, repr=False)
+    prefix: str = "sec-knowledge"
+
+    def __post_init__(self) -> None:
+        if self.bucket is not None and (
+            not isinstance(self.bucket, str)
+            or re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket)
+            is None
+        ):
+            raise ConfigError("SEC_KNOWLEDGE_S3_BUCKET is invalid")
+        if self.endpoint_url is not None:
+            if not isinstance(self.endpoint_url, str):
+                raise ConfigError("SEC_KNOWLEDGE_S3_ENDPOINT_URL must be an HTTP(S) URL")
+            parsed_endpoint = urlsplit(self.endpoint_url)
+            if (
+                parsed_endpoint.scheme not in {"http", "https"}
+                or not parsed_endpoint.hostname
+                or parsed_endpoint.username is not None
+                or parsed_endpoint.password is not None
+            ):
+                raise ConfigError("SEC_KNOWLEDGE_S3_ENDPOINT_URL must be an HTTP(S) URL without credentials")
+        if not isinstance(self.region, str) or not self.region.strip():
+            raise ConfigError("SEC_KNOWLEDGE_S3_REGION must not be empty")
+        if (self.access_key_id is None) != (self.secret_access_key is None):
+            raise ConfigError(
+                "SEC_KNOWLEDGE_S3_ACCESS_KEY_ID and "
+                "SEC_KNOWLEDGE_S3_SECRET_ACCESS_KEY must be set together"
+            )
+        if self.session_token is not None and self.access_key_id is None:
+            raise ConfigError(
+                "SEC_KNOWLEDGE_S3_SESSION_TOKEN requires explicit S3 credentials"
+            )
+        if (
+            not isinstance(self.prefix, str)
+            or not self.prefix.strip()
+            or self.prefix.startswith("/")
+            or any(part in {".", ".."} for part in self.prefix.split("/"))
+        ):
+            raise ConfigError("SEC_KNOWLEDGE_S3_PREFIX must be a relative object prefix")
+
+
+@dataclass(frozen=True)
 class MemorySettings:
     """保存长期记忆的开关、后端与检索预算配置。
 
@@ -398,6 +449,9 @@ class Config:
     context: ContextSettings = field(default_factory=ContextSettings)
     tool_retry: ToolRetrySettings = field(default_factory=ToolRetrySettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
+    knowledge_object_storage: KnowledgeObjectStorageSettings = field(
+        default_factory=KnowledgeObjectStorageSettings
+    )
     memory: MemorySettings = field(default_factory=MemorySettings)
     embedding: EmbeddingSettings = field(default_factory=EmbeddingSettings)
     auxiliary: AuxiliarySettings = field(default_factory=AuxiliarySettings)
@@ -438,6 +492,7 @@ class Config:
             context=_load_context_settings(values),
             tool_retry=_load_tool_retry_settings(values),
             storage=_load_storage_settings(values, storage_backends),
+            knowledge_object_storage=_load_knowledge_object_storage_settings(values),
             memory=_load_memory_settings(values),
             embedding=_load_embedding_settings(values),
             auxiliary=_load_auxiliary_settings(values),
@@ -615,6 +670,7 @@ def _load_storage_settings(
         raise ConfigError(
             "SEC_SESSION_STORE_BACKEND must name a built-in or enabled extension backend"
         )
+
     backend: SessionStoreBackend = raw_backend
     return StorageSettings(
         session_store_backend=backend,
@@ -626,6 +682,22 @@ def _load_storage_settings(
         database_password=_optional_raw(values, "SEC_DATABASE_PASSWORD"),
         database_name=_first_nonempty(values, "SEC_DATABASE_NAME"),
         database_schema=_first_nonempty(values, "SEC_DATABASE_SCHEMA"),
+    )
+
+
+def _load_knowledge_object_storage_settings(
+    values: Mapping[str, str],
+) -> KnowledgeObjectStorageSettings:
+    return KnowledgeObjectStorageSettings(
+        bucket=_first_nonempty(values, "SEC_KNOWLEDGE_S3_BUCKET"),
+        endpoint_url=_first_nonempty(values, "SEC_KNOWLEDGE_S3_ENDPOINT_URL"),
+        region=_nonempty(values, "SEC_KNOWLEDGE_S3_REGION", default="us-east-1"),
+        access_key_id=_optional_raw(values, "SEC_KNOWLEDGE_S3_ACCESS_KEY_ID"),
+        secret_access_key=_optional_raw(
+            values, "SEC_KNOWLEDGE_S3_SECRET_ACCESS_KEY"
+        ),
+        session_token=_optional_raw(values, "SEC_KNOWLEDGE_S3_SESSION_TOKEN"),
+        prefix=_nonempty(values, "SEC_KNOWLEDGE_S3_PREFIX", default="sec-knowledge"),
     )
 
 

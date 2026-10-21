@@ -18,7 +18,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection
 
-from sec.storage.memory_store._vector import is_vector_dialect, reflect_column_names
+from sec.storage.memory_store._vector import (
+    ensure_vector_column,
+    is_vector_dialect,
+)
 
 metadata = MetaData()
 
@@ -66,13 +69,10 @@ def _ensure_vector_column(
     table_name: str,
     vector_dim: int,
 ) -> None:
-    columns = reflect_column_names(connection, table_name)
-    if VECTOR_COLUMN in columns:
-        return
-    connection.exec_driver_sql(
-        f"ALTER TABLE {table_name} ADD COLUMN {VECTOR_COLUMN} vector({vector_dim})"
-    )
-    connection.exec_driver_sql(
-        f"CREATE INDEX IF NOT EXISTS idx_{table_name}_embedding ON {table_name} "
-        f"USING hnsw ({VECTOR_COLUMN} vector_cosine_ops)"
+    ensure_vector_column(
+        connection,
+        table_name,
+        VECTOR_COLUMN,
+        vector_dim,
+        index_name=f"idx_{table_name}_embedding",
     )

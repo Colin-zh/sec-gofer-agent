@@ -13,6 +13,7 @@ import warnings
 from collections.abc import Sequence
 
 from sqlalchemy import inspect
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SAWarning
 
 VECTOR_DIALECTS = frozenset({"opengauss", "postgresql"})
@@ -39,6 +40,31 @@ def reflect_column_names(connection, table_name: str) -> frozenset[str]:
         return frozenset(
             column["name"] for column in inspect(connection).get_columns(table_name)
         )
+
+
+def ensure_vector_column(
+    connection: Connection,
+    table_name: str,
+    column_name: str,
+    vector_dim: int,
+    *,
+    index_name: str,
+) -> None:
+    """Add a native vector column and cosine HNSW index to a trusted table."""
+    for identifier in (table_name, column_name, index_name):
+        if not identifier.replace("_", "").isalnum():
+            raise ValueError("vector schema identifiers must be alphanumeric")
+    if vector_dim < 1:
+        raise ValueError("vector dimension must be positive")
+    columns = reflect_column_names(connection, table_name)
+    if column_name not in columns:
+        connection.exec_driver_sql(
+            f"ALTER TABLE {table_name} ADD COLUMN {column_name} vector({vector_dim})"
+        )
+    connection.exec_driver_sql(
+        f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} "
+        f"USING hnsw ({column_name} vector_cosine_ops)"
+    )
 
 
 def encode_embedding(embedding: Sequence[float]) -> str:

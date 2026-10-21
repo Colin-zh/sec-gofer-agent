@@ -486,6 +486,29 @@ class MCPManager:
         result = await connection.active_session().read_resource(AnyUrl(uri))
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
+    async def call_tool(
+        self,
+        server_id: str,
+        name: str,
+        arguments: Mapping[str, Any],
+    ) -> ToolOutput:
+        """Call a configured remote tool for trusted internal adapters.
+
+        This method does not register the operation as a model-visible Tool;
+        callers must apply their own source-specific allowlist.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("MCP tool name must not be empty")
+        if not isinstance(arguments, Mapping):
+            raise TypeError("MCP tool arguments must be an object")
+        connection = self._server(server_id)
+        if connection.capabilities is None or connection.capabilities.tools is None:
+            raise MCPConnectionError(
+                f"MCP server {server_id!r} does not provide tools"
+            )
+        result = await connection.active_session().call_tool(name, dict(arguments))
+        return _tool_output(result)
+
     async def get_prompt(
         self, server_id: str, name: str, arguments: dict[str, str] | None = None,
     ) -> dict[str, Any]:
