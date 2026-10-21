@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sec.apps.desktop.dialogs import confirm_procedural_memory_save
+
 _ORIGIN_LABELS = {"user": "用户", "assistant": "助手", "explicit": "手动添加"}
 _KIND_LABELS = {"message": "消息", "tool_call": "工具调用", "tool_result": "工具结果"}
 
@@ -319,6 +321,8 @@ class MemoryPage(QWidget):
         self._content_input.clear()
 
     def _submit_procedural(self) -> None:
+        if not confirm_procedural_memory_save(self):
+            return
         self._procedural_dirty = False
         self.procedural_save_requested.emit(self._procedural_edit.toPlainText())
 

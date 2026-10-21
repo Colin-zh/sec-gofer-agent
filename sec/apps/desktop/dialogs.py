@@ -104,6 +104,32 @@ def confirm_delete(parent: QWidget | None, session_id: str) -> bool:
         dialog.deleteLater()
 
 
+def confirm_procedural_memory_save(parent: QWidget | None) -> bool:
+    """Warn that automatic consolidation may update manual USER.md edits."""
+    dialog = _dialog(
+        parent,
+        "保存程序记忆",
+        "程序会根据对话自动整理程序记忆，后续可能更新或覆盖 USER.md 中的手动编辑内容。"
+        "\n是否继续保存？",
+    )
+    box = _buttons(
+        dialog,
+        QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel,
+    )
+    save = box.button(QDialogButtonBox.StandardButton.Save)
+    save.setText("继续保存")
+    save.setAutoDefault(False)
+    save.setDefault(False)
+    cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+    cancel.setText("取消")
+    cancel.setDefault(True)
+    cancel.setFocus()
+    try:
+        return dialog.exec() == QDialog.DialogCode.Accepted
+    finally:
+        dialog.deleteLater()
+
+
 def export_session(parent: QWidget | None, session_id: str) -> str | None:
     """Choose a JSON export destination without writing session data."""
     dialog = QFileDialog(parent)

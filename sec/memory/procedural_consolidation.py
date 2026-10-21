@@ -1,8 +1,8 @@
 """post-run 阶段从 Trace 消息中抽取用户偏好/执行规则并写入 USER.md。
 
 与 MemoryConsolidator（语义事实）互补：语义层抽取「事实」，本组件抽取「该怎么做」的
-偏好与规则，去重后写入 USER.md 的自动维护区，不覆盖手写内容。写入失败仅返回
-failed 结果，不影响已完成的 Trace。
+偏好与规则，去重后更新程序管理的 USER.md。用户可手动编辑该文件，但自动整理可能
+更新或覆盖手动编辑内容。写入失败仅返回 failed 结果，不影响已完成的 Trace。
 """
 
 from __future__ import annotations
@@ -32,8 +32,6 @@ _SYSTEM = (
 )
 
 _JSON_ARRAY_RE = re.compile(r"\[.*\]", re.DOTALL)
-_MARK_START = "<!-- sec:procedural:start -->"
-_MARK_END = "<!-- sec:procedural:end -->"
 _BULLET_RE = re.compile(r"^\s*[-*]\s+(.+?)\s*$")
 
 
@@ -42,7 +40,7 @@ def _normalize(rule: str) -> str:
 
 
 class ProceduralConsolidator:
-    """抽取用户偏好/执行规则并追加写入 USER.md 的自动维护区。"""
+    """抽取用户偏好/执行规则并更新程序管理的 USER.md。"""
 
     def __init__(
         self,
@@ -139,20 +137,9 @@ def _parse_rules(text: str) -> list[str]:
     return rules
 
 
-def _split_block(content: str) -> tuple[str, str, str]:
-    start = content.find(_MARK_START)
-    end = content.find(_MARK_END)
-    if start == -1 or end == -1 or end <= start:
-        return content, "", ""
-    prefix = content[:start]
-    block = content[start + len(_MARK_START):end]
-    suffix = content[end + len(_MARK_END):]
-    return prefix, block, suffix
-
-
-def _parse_block_rules(block: str) -> list[str]:
+def _parse_existing_rules(content: str) -> list[str]:
     rules: list[str] = []
-    for line in block.splitlines():
+    for line in content.splitlines():
         match = _BULLET_RE.match(line)
         if match is not None and match.group(1).strip():
             rules.append(match.group(1).strip())
@@ -163,29 +150,26 @@ def _merge_rules(
     content: str,
     new_rules: Sequence[str],
 ) -> tuple[str, tuple[str, ...]]:
-    """合并新规则进自动维护区，返回 (新内容, 本次新增的规则)。
+    """合并新规则到 USER.md，返回 (新内容, 本次新增的规则)。
 
-    新增规则需与既有自动规则（精确匹配）与手写内容（子串匹配）规范化去重后
-    才会写入；重复运行幂等，不会覆盖手写部分。
+    新增规则与现有列表精确去重、与文件内容子串去重；旧版区块标记会被移除。
     """
-    prefix, block, suffix = _split_block(content)
-    seen = {_normalize(rule) for rule in _parse_block_rules(block)}
-    manual = _normalize(f"{prefix}\n{suffix}")
+    seen = {_normalize(rule) for rule in _parse_existing_rules(content)}
+    existing_text = _normalize(content)
     added: list[str] = []
     for rule in new_rules:
         norm = _normalize(rule)
-        if not norm or norm in seen or norm in manual:
+        if not norm or norm in seen or norm in existing_text:
             continue
         seen.add(norm)
         added.append(rule)
     if not added:
         return content, ()
-    merged_rules = _parse_block_rules(block) + added
-    block = "\n".join(
-        [_MARK_START, *(f"- {rule}" for rule in merged_rules), _MARK_END]
+    content = content.rstrip()
+    updated = "\n\n".join(
+        part for part in (content, "\n".join(f"- {rule}" for rule in added)) if part
     )
-    parts = [part.strip() for part in (prefix, block, suffix) if part.strip()]
-    return "\n\n".join(parts) + ("\n" if parts else ""), tuple(added)
+    return updated + "\n", tuple(added)
 
 
 def _write_atomic(path: Path, content: str) -> None:

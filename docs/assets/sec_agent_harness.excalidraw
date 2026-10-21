@@ -5,8 +5,8 @@
   "elements": [
     {
       "type": "rectangle",
-      "version": 412,
-      "versionNonce": 318565419,
+      "version": 453,
+      "versionNonce": 1719214871,
       "isDeleted": false,
       "id": "harness-box",
       "fillStyle": "solid",
@@ -16,18 +16,18 @@
       "opacity": 100,
       "angle": 0,
       "x": -211.0329815076009,
-      "y": -98.0129180076226,
+      "y": -98.20344355328757,
       "strokeColor": "#e03131",
       "backgroundColor": "transparent",
       "width": 1131.0213124585503,
-      "height": 1072.8733969397392,
+      "height": 1183.255732717606,
       "seed": 1,
       "groupIds": [],
       "roundness": {
         "type": 3
       },
       "boundElements": [],
-      "updated": 1790735773012,
+      "updated": 1792545770002,
       "link": null,
       "locked": false,
       "index": "a0",
@@ -662,8 +662,8 @@
     },
     {
       "type": "rectangle",
-      "version": 766,
-      "versionNonce": 494023147,
+      "version": 767,
+      "versionNonce": 531516089,
       "isDeleted": false,
       "id": "working-memory",
       "fillStyle": "solid",
@@ -715,9 +715,13 @@
         {
           "id": "arrow-memory-to-episodic",
           "type": "arrow"
+        },
+        {
+          "id": "pw0vHK9coepM6QVZgc85M",
+          "type": "arrow"
         }
       ],
-      "updated": 1790733621569,
+      "updated": 1792545955382,
       "link": null,
       "locked": false,
       "index": "aH",
@@ -846,8 +850,8 @@
     },
     {
       "type": "rectangle",
-      "version": 348,
-      "versionNonce": 2035214347,
+      "version": 437,
+      "versionNonce": 261023929,
       "isDeleted": false,
       "id": "procedural-memory",
       "fillStyle": "solid",
@@ -856,8 +860,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": -111.57502041734233,
-      "y": 425.8585788346136,
+      "x": -138.50716719386787,
+      "y": 549.2442831041277,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ffffff",
       "width": 168.03747174121463,
@@ -877,7 +881,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790733633606,
+      "updated": 1792545785280,
       "link": null,
       "locked": false,
       "index": "aR",
@@ -886,10 +890,10 @@
     {
       "id": "x2eGSSR-_4Jm_m7YmZxc-",
       "type": "text",
-      "x": -106.57502041734233,
-      "y": 450.8585788346136,
-      "width": 149.11984252929688,
-      "height": 80,
+      "x": -133.50716719386787,
+      "y": 564.2442831041277,
+      "width": 143.7598876953125,
+      "height": 100,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
@@ -903,27 +907,27 @@
       "index": "aRV",
       "roundness": null,
       "seed": 35657227,
-      "version": 351,
-      "versionNonce": 921415339,
+      "version": 513,
+      "versionNonce": 1135418265,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790733633606,
+      "updated": 1792545938874,
       "link": null,
       "locked": false,
-      "text": "Procedural Memory\n(Files, Text)\n- How to act\n- skills instructions",
+      "text": "Procedural Memory\n(Files, Text)\n- User preferences\n- Execution rules\n- Relevant skills",
       "fontSize": 16,
       "fontFamily": 5,
       "textAlign": "left",
       "verticalAlign": "middle",
       "containerId": "procedural-memory",
-      "originalText": "Procedural Memory\n(Files, Text)\n- How to act\n- skills instructions",
+      "originalText": "Procedural Memory\n(Files, Text)\n- User preferences\n- Execution rules\n- Relevant skills",
       "autoResize": true,
       "lineHeight": 1.25
     },
     {
       "type": "rectangle",
-      "version": 274,
-      "versionNonce": 772534699,
+      "version": 344,
+      "versionNonce": 1226763351,
       "isDeleted": false,
       "id": "semantic-memory",
       "fillStyle": "solid",
@@ -932,8 +936,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 126.73245588078646,
-      "y": 424.33744984435475,
+      "x": 139.62695263205376,
+      "y": 553.5682056755252,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ffffff",
       "width": 169.49849533064256,
@@ -957,7 +961,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790733985174,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "index": "aT",
@@ -966,8 +970,8 @@
     {
       "id": "JVm4ZIeLDwA8yDmdz6gpr",
       "type": "text",
-      "x": 131.73245588078646,
-      "y": 450.25582707990577,
+      "x": 144.62695263205376,
+      "y": 579.4865829110762,
       "width": 130.12789916992188,
       "height": 80,
       "angle": 0,
@@ -983,11 +987,11 @@
       "index": "aTV",
       "roundness": null,
       "seed": 1965790315,
-      "version": 275,
-      "versionNonce": 675941253,
+      "version": 345,
+      "versionNonce": 1364019575,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790733637353,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "text": "Semantic Memory\n(Vector store)\n- durable facts\n- user profile",
@@ -1002,8 +1006,8 @@
     },
     {
       "type": "rectangle",
-      "version": 633,
-      "versionNonce": 1786575147,
+      "version": 703,
+      "versionNonce": 1692829911,
       "isDeleted": false,
       "id": "episodic-memory",
       "fillStyle": "solid",
@@ -1012,8 +1016,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 365.02175724768335,
-      "y": 425.6303332418054,
+      "x": 377.91625399895065,
+      "y": 554.8610890729758,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ffffff",
       "width": 215.43844858052026,
@@ -1041,7 +1045,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790734650541,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "index": "aV",
@@ -1050,8 +1054,8 @@
     {
       "id": "qRV4DvGR-LJU8ruZpMBzv",
       "type": "text",
-      "x": 370.02175724768335,
-      "y": 451.03026533194947,
+      "x": 382.91625399895065,
+      "y": 580.26102116312,
       "width": 196.15985107421875,
       "height": 80,
       "angle": 0,
@@ -1067,11 +1071,11 @@
       "index": "aVV",
       "roundness": null,
       "seed": 1695460331,
-      "version": 532,
-      "versionNonce": 914004939,
+      "version": 602,
+      "versionNonce": 988632567,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790734650541,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "text": "Episodic Memory\n(SQL DB + Vector store)\n- dated events\n- past chat history",
@@ -1086,8 +1090,8 @@
     },
     {
       "type": "diamond",
-      "version": 479,
-      "versionNonce": 610216037,
+      "version": 549,
+      "versionNonce": 1270605143,
       "isDeleted": false,
       "id": "consolidate-diamond",
       "fillStyle": "solid",
@@ -1096,8 +1100,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 391.1568168167464,
-      "y": 796.3098705580428,
+      "x": 404.0513135680137,
+      "y": 925.5406263892132,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ffffff",
       "width": 347.0517208833028,
@@ -1125,7 +1129,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790735179598,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "index": "ac",
@@ -1134,8 +1138,8 @@
     {
       "id": "S6juk4Z-k1oQTAq7i6XzG",
       "type": "text",
-      "x": 493.671799344701,
-      "y": 843.3541651570936,
+      "x": 506.5662960959683,
+      "y": 972.584920988264,
       "width": 142.4958953857422,
       "height": 40,
       "angle": 0,
@@ -1151,11 +1155,11 @@
       "index": "acV",
       "roundness": null,
       "seed": 1459408805,
-      "version": 427,
-      "versionNonce": 1770443717,
+      "version": 497,
+      "versionNonce": 1206067831,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790735179598,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "text": "Only consolidate\nafter N new chats",
@@ -1170,8 +1174,8 @@
     },
     {
       "type": "ellipse",
-      "version": 952,
-      "versionNonce": 1788123653,
+      "version": 1022,
+      "versionNonce": 683606487,
       "isDeleted": false,
       "id": "summarizer",
       "fillStyle": "solid",
@@ -1180,8 +1184,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 99.92867515363668,
-      "y": 819.5792111407463,
+      "x": 112.82317190490397,
+      "y": 948.8099669719168,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ffc9c9",
       "width": 238.2462367423579,
@@ -1203,7 +1207,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790735170248,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "index": "ae",
@@ -1212,8 +1216,8 @@
     {
       "id": "4jZHXu3Opg9K-rKiIFcyh",
       "type": "text",
-      "x": 150.69108378217805,
-      "y": 849.7856447534336,
+      "x": 163.58558053344535,
+      "y": 979.0164005846041,
       "width": 136.25588989257812,
       "height": 40,
       "angle": 0,
@@ -1229,11 +1233,11 @@
       "index": "aeV",
       "roundness": null,
       "seed": 877332171,
-      "version": 902,
-      "versionNonce": 1465717093,
+      "version": 972,
+      "versionNonce": 1062121207,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790735170248,
+      "updated": 1792545778713,
       "link": null,
       "locked": false,
       "text": "Summarizer Agent\n(cheaper models)",
@@ -2179,8 +2183,8 @@
     },
     {
       "type": "arrow",
-      "version": 570,
-      "versionNonce": 1047961931,
+      "version": 660,
+      "versionNonce": 392445369,
       "isDeleted": false,
       "id": "arrow-memory-to-procedural",
       "fillStyle": "solid",
@@ -2189,12 +2193,12 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 6.044215809347108,
-      "y": 424.16534179745065,
+      "x": -36.26834943711876,
+      "y": 547.5510460669648,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
-      "width": 174.56660306435805,
-      "height": 157.70376959109512,
+      "width": 224.63194887521286,
+      "height": 281.08947386060925,
       "seed": 65,
       "groupIds": [],
       "roundness": {
@@ -2206,7 +2210,7 @@
           "id": "0WKFhPa_xqFhobHvYSttL"
         }
       ],
-      "updated": 1790733633606,
+      "updated": 1792545809381,
       "link": null,
       "locked": false,
       "points": [
@@ -2215,8 +2219,8 @@
           0
         ],
         [
-          174.56660306435805,
-          -157.70376959109512
+          224.63194887521286,
+          -281.08947386060925
         ]
       ],
       "lastCommittedPoint": null,
@@ -2238,9 +2242,9 @@
     {
       "id": "0WKFhPa_xqFhobHvYSttL",
       "type": "text",
-      "x": 148.95439912730842,
-      "y": 326.5279199758543,
-      "width": 54.25593566894531,
+      "x": 41.35165637255798,
+      "y": 397.00630913666015,
+      "width": 69.39193725585938,
       "height": 20,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -2255,27 +2259,27 @@
       "index": "b02V",
       "roundness": null,
       "seed": 1279895947,
-      "version": 6,
-      "versionNonce": 765247877,
+      "version": 22,
+      "versionNonce": 747972601,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790733538232,
+      "updated": 1792545807222,
       "link": null,
       "locked": false,
-      "text": "Skill.md",
+      "text": "USER.md",
       "fontSize": 16,
       "fontFamily": 5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "arrow-memory-to-procedural",
-      "originalText": "Skill.md",
+      "originalText": "USER.md",
       "autoResize": true,
       "lineHeight": 1.25
     },
     {
       "type": "arrow",
-      "version": 383,
-      "versionNonce": 1885885157,
+      "version": 531,
+      "versionNonce": 1221742585,
       "isDeleted": false,
       "id": "arrow-memory-to-semantic",
       "fillStyle": "solid",
@@ -2284,12 +2288,12 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 221.80790597026242,
-      "y": 423.7222239244415,
+      "x": 239.85232959031472,
+      "y": 552.9529797556119,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
-      "width": 26.16787939591967,
-      "height": 157.2606517180859,
+      "width": 32.23049968190193,
+      "height": 131.9058532120343,
       "seed": 66,
       "groupIds": [],
       "roundness": {
@@ -2301,7 +2305,7 @@
           "id": "eXwc1JNdLw8TST3IfHSEC"
         }
       ],
-      "updated": 1790733637353,
+      "updated": 1792545947912,
       "link": null,
       "locked": false,
       "points": [
@@ -2310,19 +2314,19 @@
           0
         ],
         [
-          -26.16787939591967,
-          -157.2606517180859
+          32.23049968190193,
+          -131.9058532120343
         ]
       ],
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "semantic-memory",
-        "focus": 0.22355898183583905,
+        "focus": -0.0074501419238025175,
         "gap": 1
       },
       "endBinding": {
-        "elementId": "working-memory",
-        "focus": 0.18864105127309347,
+        "elementId": "QZ3_3JniHyK1YdspXR9Z8",
+        "focus": 0.06867856855817718,
         "gap": 1
       },
       "startArrowhead": null,
@@ -2369,8 +2373,8 @@
     },
     {
       "type": "arrow",
-      "version": 625,
-      "versionNonce": 65727083,
+      "version": 791,
+      "versionNonce": 1305995481,
       "isDeleted": false,
       "id": "arrow-memory-to-episodic",
       "fillStyle": "solid",
@@ -2379,12 +2383,12 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 489.4068257148927,
-      "y": 425.109109542801,
+      "x": 514.195081866165,
+      "y": 554.3398653739714,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
-      "width": 264.2002229791603,
-      "height": 158.64753733644545,
+      "width": 204.0772360856564,
+      "height": 132.43534566512,
       "seed": 67,
       "groupIds": [],
       "roundness": {
@@ -2396,7 +2400,7 @@
           "id": "eI5vnH42FQeSwFALg1eIH"
         }
       ],
-      "updated": 1790734650541,
+      "updated": 1792545947913,
       "link": null,
       "locked": false,
       "points": [
@@ -2405,20 +2409,20 @@
           0
         ],
         [
-          -264.2002229791603,
-          -158.64753733644545
+          -204.0772360856564,
+          -132.43534566512
         ]
       ],
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "episodic-memory",
-        "focus": 0.5836555803746628,
+        "focus": 0.6238230670523437,
         "gap": 1
       },
       "endBinding": {
-        "elementId": "working-memory",
-        "focus": 0.19866045366956175,
-        "gap": 1
+        "elementId": "QZ3_3JniHyK1YdspXR9Z8",
+        "focus": 0.1170309594054501,
+        "gap": 3.8341845701369266
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
@@ -2464,8 +2468,8 @@
     },
     {
       "type": "arrow",
-      "version": 470,
-      "versionNonce": 1738040587,
+      "version": 612,
+      "versionNonce": 1847344601,
       "isDeleted": false,
       "id": "arrow-episodic-to-db2",
       "fillStyle": "solid",
@@ -2474,8 +2478,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 536.329744192481,
-      "y": 627.5033177330586,
+      "x": 549.2242409437483,
+      "y": 756.734073564229,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
       "width": 23.31869030017708,
@@ -2486,7 +2490,7 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790734650541,
+      "updated": 1792545779034,
       "link": null,
       "locked": false,
       "points": [
@@ -2502,12 +2506,12 @@
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "eoUWq8wvzqqgPH6de0iAp",
-        "focus": 0.08896957378569209,
-        "gap": 3.6086385508451357
+        "focus": 0.08914961001220545,
+        "gap": 3.608637490463631
       },
       "endBinding": {
         "elementId": "episodic-memory",
-        "focus": -0.14284350174455304,
+        "focus": -0.14289954548473266,
         "gap": 1
       },
       "startArrowhead": null,
@@ -2517,8 +2521,8 @@
     },
     {
       "type": "arrow",
-      "version": 1326,
-      "versionNonce": 1983414027,
+      "version": 1467,
+      "versionNonce": 1936267961,
       "isDeleted": false,
       "id": "arrow-diamond-to-summarizer",
       "fillStyle": "solid",
@@ -2527,8 +2531,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 212.84326290388339,
-      "y": 820.4521074775068,
+      "x": 225.73775965515068,
+      "y": 949.6828633086773,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
       "width": 4.627262543645315,
@@ -2544,7 +2548,7 @@
           "id": "DqAIUmAm_vI5I-sJKy2KI"
         }
       ],
-      "updated": 1790735174773,
+      "updated": 1792545779034,
       "link": null,
       "locked": false,
       "points": [
@@ -2560,7 +2564,7 @@
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "summarizer",
-        "focus": -0.07514689617994727,
+        "focus": -0.07514689617994733,
         "gap": 1
       },
       "endBinding": null,
@@ -2661,8 +2665,8 @@
     },
     {
       "type": "arrow",
-      "version": 487,
-      "versionNonce": 1622165419,
+      "version": 557,
+      "versionNonce": 1142609751,
       "isDeleted": false,
       "id": "arrow-episodic-save",
       "fillStyle": "solid",
@@ -2671,12 +2675,12 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 837.130692540674,
+      "x": 840.1896819279442,
       "y": 278.5550118647419,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
-      "width": 253.18202367885863,
-      "height": 404.5839000630923,
+      "width": 244.90789552674028,
+      "height": 531.8946802393223,
       "seed": 73,
       "groupIds": [],
       "roundness": {
@@ -2688,7 +2692,7 @@
           "id": "FXxYQocFCwjyoU_Au-XnU"
         }
       ],
-      "updated": 1790733972294,
+      "updated": 1792545778714,
       "link": null,
       "locked": false,
       "points": [
@@ -2697,8 +2701,8 @@
           0
         ],
         [
-          -253.18202367885863,
-          404.5839000630923
+          -244.90789552674028,
+          531.8946802393223
         ]
       ],
       "lastCommittedPoint": null,
@@ -3106,8 +3110,8 @@
     {
       "id": "OaAyckr1_MhkFYivulbS9",
       "type": "line",
-      "x": 493.98561378538443,
-      "y": 639.1366466565587,
+      "x": 506.8801105366517,
+      "y": 768.3674024877291,
       "width": 88.21658171083376,
       "height": 113.8575037534261,
       "angle": 0,
@@ -3123,8 +3127,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 2133624229,
-      "version": 4070,
-      "versionNonce": 1737643339,
+      "version": 4140,
+      "versionNonce": 1909421207,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3216,15 +3220,15 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733972294,
+      "updated": 1792545778713,
       "link": null,
       "locked": false
     },
     {
       "id": "TAcZMC1lVaWMoayJIlLgA",
       "type": "line",
-      "x": 494.67297537488184,
-      "y": 704.4267746873463,
+      "x": 507.56747212614914,
+      "y": 833.6575305185168,
       "width": 88.30808627974527,
       "height": 9.797916664247975,
       "angle": 0,
@@ -3240,8 +3244,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 1429637381,
-      "version": 1804,
-      "versionNonce": 2093970411,
+      "version": 1874,
+      "versionNonce": 1531103671,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3289,15 +3293,15 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733972294,
+      "updated": 1792545778713,
       "link": null,
       "locked": false
     },
     {
       "id": "A2qaBNZ7cb3i0HLdnBJmn",
       "type": "line",
-      "x": 493.57923386282033,
-      "y": 671.3526201252745,
+      "x": 506.47373061408763,
+      "y": 800.5833759564449,
       "width": 88.30808627974527,
       "height": 9.797916664247975,
       "angle": 0,
@@ -3313,8 +3317,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 367599717,
-      "version": 1891,
-      "versionNonce": 909098635,
+      "version": 1961,
+      "versionNonce": 567179991,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3362,14 +3366,14 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733972294,
+      "updated": 1792545778713,
       "link": null,
       "locked": false
     },
     {
       "type": "ellipse",
-      "version": 4908,
-      "versionNonce": 2121119019,
+      "version": 4979,
+      "versionNonce": 1211974905,
       "isDeleted": false,
       "id": "eoUWq8wvzqqgPH6de0iAp",
       "fillStyle": "solid",
@@ -3378,8 +3382,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 492.4584111766586,
-      "y": 631.111950429462,
+      "x": 505.3529079279259,
+      "y": 760.3427062606324,
       "strokeColor": "#0a11d3",
       "backgroundColor": "#fff",
       "width": 87.65074610854188,
@@ -3395,16 +3399,21 @@
       "index": "b0T",
       "frameId": null,
       "roundness": null,
-      "boundElements": [],
-      "updated": 1790733972294,
+      "boundElements": [
+        {
+          "id": "arrow-episodic-to-db2",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1792545779033,
       "link": null,
       "locked": false
     },
     {
       "id": "HlBVAqI-OiHQ7UuXtrt39",
       "type": "ellipse",
-      "x": 563.9681434772392,
-      "y": 655.6877533065956,
+      "x": 576.8626402285065,
+      "y": 784.918509137766,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3420,23 +3429,23 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1489898277,
-      "version": 278,
-      "versionNonce": 668771947,
+      "version": 348,
+      "versionNonce": 301003031,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0U",
       "frameId": null,
       "roundness": null,
       "boundElements": [],
-      "updated": 1790733972294,
+      "updated": 1792545778713,
       "link": null,
       "locked": false
     },
     {
       "id": "TjWI_beyyE_DrN0lo2hjC",
       "type": "ellipse",
-      "x": 563.9681434772392,
-      "y": 686.290207165656,
+      "x": 576.8626402285065,
+      "y": 815.5209629968265,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3452,8 +3461,8 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1535860357,
-      "version": 328,
-      "versionNonce": 502440203,
+      "version": 398,
+      "versionNonce": 1660991031,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0V",
@@ -3465,15 +3474,15 @@
           "type": "arrow"
         }
       ],
-      "updated": 1790733972294,
+      "updated": 1792545778713,
       "link": null,
       "locked": false
     },
     {
       "id": "DB33DOF63SgrwYNVLS-ht",
       "type": "ellipse",
-      "x": 563.9681434772392,
-      "y": 719.5510083401526,
+      "x": 576.8626402285065,
+      "y": 848.7817641713231,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3489,23 +3498,23 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1980188133,
-      "version": 381,
-      "versionNonce": 1447041611,
+      "version": 451,
+      "versionNonce": 2073285751,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0W",
       "frameId": null,
       "roundness": null,
       "boundElements": [],
-      "updated": 1790733972294,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "UQDzh4UbZ0pkWeAJX5wHZ",
       "type": "line",
-      "x": 172.0620438500572,
-      "y": 635.1498917310001,
+      "x": 184.9565406013245,
+      "y": 764.3806475621706,
       "width": 88.21658171083376,
       "height": 113.8575037534261,
       "angle": 0,
@@ -3521,8 +3530,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 2018462571,
-      "version": 4177,
-      "versionNonce": 411398981,
+      "version": 4247,
+      "versionNonce": 288370071,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3614,15 +3623,15 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "_bNW9LiXvguf78qvYWSSQ",
       "type": "line",
-      "x": 172.7494054395546,
-      "y": 700.4400197617878,
+      "x": 185.6439021908219,
+      "y": 829.6707755929582,
       "width": 88.30808627974527,
       "height": 9.797916664247975,
       "angle": 0,
@@ -3638,8 +3647,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 1925752331,
-      "version": 1911,
-      "versionNonce": 1549845157,
+      "version": 1981,
+      "versionNonce": 539255479,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3687,15 +3696,15 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "TL7eXzaH47WJevcGDtenb",
       "type": "line",
-      "x": 171.65566392749315,
-      "y": 667.3658651997158,
+      "x": 184.55016067876045,
+      "y": 796.5966210308862,
       "width": 88.30808627974527,
       "height": 9.797916664247975,
       "angle": 0,
@@ -3711,8 +3720,8 @@
       ],
       "strokeSharpness": "round",
       "seed": 377334955,
-      "version": 1998,
-      "versionNonce": 1524311557,
+      "version": 2068,
+      "versionNonce": 1762980823,
       "isDeleted": false,
       "boundElementIds": null,
       "points": [
@@ -3760,14 +3769,14 @@
         "type": 2
       },
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "type": "ellipse",
-      "version": 5016,
-      "versionNonce": 188403819,
+      "version": 5087,
+      "versionNonce": 1047167097,
       "isDeleted": false,
       "id": "beq38i_TfMgLzg_izm4bc",
       "fillStyle": "solid",
@@ -3776,8 +3785,8 @@
       "roughness": 1,
       "opacity": 100,
       "angle": 0,
-      "x": 170.53484124133138,
-      "y": 627.1251955039035,
+      "x": 183.42933799259868,
+      "y": 756.3559513350739,
       "strokeColor": "#0a11d3",
       "backgroundColor": "#fff",
       "width": 87.65074610854188,
@@ -3793,16 +3802,21 @@
       "index": "b0a",
       "frameId": null,
       "roundness": null,
-      "boundElements": [],
-      "updated": 1790733985174,
+      "boundElements": [
+        {
+          "id": "Z9HfhA43rt315vCZMY-ZH",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1792545779034,
       "link": null,
       "locked": false
     },
     {
       "id": "T0g3xWsoyY77GTauEzCP2",
       "type": "ellipse",
-      "x": 242.0445735419121,
-      "y": 651.700998381037,
+      "x": 254.93907029317938,
+      "y": 780.9317542122075,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3818,23 +3832,23 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1324662251,
-      "version": 385,
-      "versionNonce": 1475553477,
+      "version": 455,
+      "versionNonce": 313338391,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0b",
       "frameId": null,
       "roundness": null,
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "6e1YG7yFxAVI5pMkLwEm-",
       "type": "ellipse",
-      "x": 242.0445735419121,
-      "y": 682.3034522400975,
+      "x": 254.93907029317938,
+      "y": 811.5342080712679,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3850,23 +3864,23 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1763428491,
-      "version": 435,
-      "versionNonce": 528205861,
+      "version": 505,
+      "versionNonce": 1372442423,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0c",
       "frameId": null,
       "roundness": null,
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "MVai9ps38ugil26t_iTGb",
       "type": "ellipse",
-      "x": 242.0445735419121,
-      "y": 715.5642534145942,
+      "x": 254.93907029317938,
+      "y": 844.7950092457646,
       "width": 12.846057046979809,
       "height": 13.941904362416096,
       "angle": 0,
@@ -3882,23 +3896,23 @@
       ],
       "strokeSharpness": "sharp",
       "seed": 1263042347,
-      "version": 488,
-      "versionNonce": 1601796997,
+      "version": 558,
+      "versionNonce": 1809633367,
       "isDeleted": false,
       "boundElementIds": null,
       "index": "b0d",
       "frameId": null,
       "roundness": null,
       "boundElements": [],
-      "updated": 1790733976594,
+      "updated": 1792545778714,
       "link": null,
       "locked": false
     },
     {
       "id": "Z9HfhA43rt315vCZMY-ZH",
       "type": "arrow",
-      "x": 214.94989146426713,
-      "y": 623.3554266824885,
+      "x": 227.84438821553442,
+      "y": 752.586182513659,
       "width": 0.7961058573345099,
       "height": 69.23510775671264,
       "angle": 0,
@@ -3916,11 +3930,11 @@
         "type": 2
       },
       "seed": 1383336427,
-      "version": 71,
-      "versionNonce": 133925643,
+      "version": 213,
+      "versionNonce": 840304985,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790733985174,
+      "updated": 1792545779035,
       "link": null,
       "locked": false,
       "points": [
@@ -3936,12 +3950,12 @@
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "beq38i_TfMgLzg_izm4bc",
-        "focus": 0.010117039975701122,
+        "focus": 0.010117039975700619,
         "gap": 3.77055744956889
       },
       "endBinding": {
         "elementId": "semantic-memory",
-        "focus": -0.058458752226053935,
+        "focus": -0.05845875222605383,
         "gap": 2.053885389680886
       },
       "startArrowhead": null,
@@ -3951,8 +3965,8 @@
     {
       "id": "RBDsfAUSIT4vai2hQHDGj",
       "type": "arrow",
-      "x": 538.7039570855238,
-      "y": 741.2051953993811,
+      "x": 551.5984538367911,
+      "y": 870.4359512305515,
       "width": 15.06556834518733,
       "height": 56.96898372938256,
       "angle": 0,
@@ -3970,11 +3984,11 @@
         "type": 2
       },
       "seed": 1513324517,
-      "version": 556,
-      "versionNonce": 929174309,
+      "version": 697,
+      "versionNonce": 1025340985,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790735179598,
+      "updated": 1792545779035,
       "link": null,
       "locked": false,
       "points": [
@@ -3995,8 +4009,8 @@
       "startBinding": null,
       "endBinding": {
         "elementId": "consolidate-diamond",
-        "focus": 0.03902558498069344,
-        "gap": 3.8346318132168387
+        "focus": 0.03902557474800632,
+        "gap": 3.7309777114808242
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
@@ -4005,8 +4019,8 @@
     {
       "id": "rQ5TWeog9tPR-Bepsc2HV",
       "type": "arrow",
-      "x": 399.6754429847224,
-      "y": 865.3512368229098,
+      "x": 412.5699397359897,
+      "y": 994.5819926540802,
       "width": 60.98170847731865,
       "height": 0.14023406592048104,
       "angle": 0,
@@ -4024,11 +4038,11 @@
         "type": 2
       },
       "seed": 95252325,
-      "version": 816,
-      "versionNonce": 1516136069,
+      "version": 1028,
+      "versionNonce": 1012792313,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1790735179599,
+      "updated": 1792545779036,
       "link": null,
       "locked": false,
       "points": [
@@ -4044,12 +4058,12 @@
       "lastCommittedPoint": null,
       "startBinding": {
         "elementId": "consolidate-diamond",
-        "focus": -0.03719292744422537,
-        "gap": 2.567536439367366
+        "focus": -0.03476342493199726,
+        "gap": 2.4663326468291213
       },
       "endBinding": {
         "elementId": "summarizer",
-        "focus": -0.09241188578292917,
+        "focus": -0.0961524878582241,
         "gap": 1
       },
       "startArrowhead": null,
@@ -6816,7 +6830,7 @@
       "type": "text",
       "x": -225.1553300759657,
       "y": -1090.813609591121,
-      "width": 72,
+      "width": 144,
       "height": 45,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -6831,20 +6845,20 @@
       "index": "b1r",
       "roundness": null,
       "seed": 1909476169,
-      "version": 16,
-      "versionNonce": 313268553,
+      "version": 24,
+      "versionNonce": 263406700,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1792468314603,
+      "updated": 1792545075981,
       "link": null,
       "locked": false,
-      "text": "流程",
+      "text": "运行流程",
       "fontSize": 36,
       "fontFamily": 5,
       "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "流程",
+      "originalText": "运行流程",
       "autoResize": true,
       "lineHeight": 1.25
     },
@@ -6853,7 +6867,7 @@
       "type": "text",
       "x": -208.70012939903143,
       "y": -183.24795648984116,
-      "width": 72,
+      "width": 205.5599365234375,
       "height": 45,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -6868,20 +6882,20 @@
       "index": "b1s",
       "roundness": null,
       "seed": 969612041,
-      "version": 111,
-      "versionNonce": 1932891879,
+      "version": 124,
+      "versionNonce": 1684466796,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1792468321536,
+      "updated": 1792545091001,
       "link": null,
       "locked": false,
-      "text": "架构",
+      "text": "Harness架构",
       "fontSize": 36,
       "fontFamily": 5,
       "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "架构",
+      "originalText": "Harness架构",
       "autoResize": true,
       "lineHeight": 1.25
     },
@@ -6921,6 +6935,144 @@
       "originalText": "1. Provider集成（LLM/Embedder）\n2. Sub-agents/protocols",
       "autoResize": true,
       "lineHeight": 1.25
+    },
+    {
+      "type": "rectangle",
+      "version": 899,
+      "versionNonce": 1930327289,
+      "isDeleted": false,
+      "id": "QZ3_3JniHyK1YdspXR9Z8",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "x": 195.52387007359036,
+      "y": 370.77039502207754,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#ffffff",
+      "width": 178.56944875822185,
+      "height": 50,
+      "seed": 1210188471,
+      "groupIds": [],
+      "roundness": {
+        "type": 3
+      },
+      "boundElements": [
+        {
+          "type": "text",
+          "id": "_0chqZ2OTg62J-bLmjWZJ"
+        },
+        {
+          "id": "arrow-memory-to-semantic",
+          "type": "arrow"
+        },
+        {
+          "id": "arrow-memory-to-episodic",
+          "type": "arrow"
+        },
+        {
+          "id": "pw0vHK9coepM6QVZgc85M",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1792545955381,
+      "link": null,
+      "locked": false,
+      "index": "b1u",
+      "frameId": null
+    },
+    {
+      "id": "_0chqZ2OTg62J-bLmjWZJ",
+      "type": "text",
+      "x": 249.512619721256,
+      "y": 385.77039502207754,
+      "width": 70.59194946289062,
+      "height": 20,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "b1v",
+      "roundness": null,
+      "seed": 6198231,
+      "version": 863,
+      "versionNonce": 1272126233,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792545947912,
+      "link": null,
+      "locked": false,
+      "text": "MemGate",
+      "fontSize": 16,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "middle",
+      "containerId": "QZ3_3JniHyK1YdspXR9Z8",
+      "originalText": "MemGate",
+      "autoResize": true,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "pw0vHK9coepM6QVZgc85M",
+      "type": "arrow",
+      "x": 279.63718678464636,
+      "y": 368.1305819330812,
+      "width": 63.66275018725935,
+      "height": 102.36665389238249,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "b1w",
+      "roundness": {
+        "type": 2
+      },
+      "seed": 1473529497,
+      "version": 41,
+      "versionNonce": 122121689,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1792545955382,
+      "link": null,
+      "locked": false,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          -63.66275018725935,
+          -102.36665389238249
+        ]
+      ],
+      "lastCommittedPoint": null,
+      "startBinding": {
+        "elementId": "QZ3_3JniHyK1YdspXR9Z8",
+        "focus": 0.11464048178624044,
+        "gap": 2.639813088996334
+      },
+      "endBinding": {
+        "elementId": "working-memory",
+        "focus": 0.07991318512490345,
+        "gap": 1
+      },
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
     }
   ],
   "appState": {
