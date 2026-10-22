@@ -13,9 +13,31 @@ from sec.config import KnowledgeObjectStorageSettings
 class ObjectClient(Protocol):
     def put_object(self, **kwargs: object) -> object: ...
 
+    def get_object(self, **kwargs: object) -> object: ...
+
     def delete_object(self, **kwargs: object) -> object: ...
 
     def head_bucket(self, **kwargs: object) -> object: ...
+
+
+def _strip_expect_100_continue(client: ObjectClient) -> None:
+    """Drop ``Expect: 100-continue`` from PutObject requests.
+
+    botocore adds this header to ``PutObject`` and then waits for the server's
+    interim ``100 Continue`` response before sending the body. Several
+    S3-compatible servers (e.g. rustfs) never emit that interim response, so
+    the upload hangs until the client read timeout. AWS S3 and MinIO do not
+    need the header, so removing it is safe everywhere and restores
+    compatibility with servers that omit ``100 Continue``.
+    """
+    events = getattr(getattr(client, "meta", None), "events", None)
+    if events is None:
+        return
+
+    def remove_expect(request: object, **kwargs: object) -> None:
+        request.headers.pop("Expect", None)  # type: ignore[attr-defined]
+
+    events.register("before-send.s3.PutObject", remove_expect)
 
 
 class KnowledgeObjectStore:
@@ -33,6 +55,7 @@ class KnowledgeObjectStore:
             )
         self._settings = settings
         self._client = client or self._create_client(settings)
+        _strip_expect_100_continue(self._client)
 
     @staticmethod
     def _create_client(settings: KnowledgeObjectStorageSettings) -> ObjectClient:
@@ -86,6 +109,16 @@ class KnowledgeObjectStore:
             Body=content,
             ContentType=mimetypes.guess_type(filename)[0] or "application/octet-stream",
         )
+
+    def get(self, key: str) -> bytes:
+        response = self._client.get_object(Bucket=self._settings.bucket, Key=key)
+        body = response["Body"]
+        try:
+            return body.read()
+        finally:
+            close = getattr(body, "close", None)
+            if close is not None:
+                close()
 
     def delete(self, key: str) -> None:
         self._client.delete_object(Bucket=self._settings.bucket, Key=key)

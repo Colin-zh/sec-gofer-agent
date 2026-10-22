@@ -53,6 +53,7 @@ from sec._types.messages import AssistantMessage, Message, ToolResultMessage
 from sec._types.results import TraceResult
 from sec._types.session import MessageEntry
 from sec.memory.runtime import MemoryRuntime
+from sec.knowledge.runtime import KnowledgeRuntime
 
 
 class Harness:
@@ -72,6 +73,7 @@ class Harness:
         max_output_tokens: int = 4096,
         hooks: Mapping[HookName, tuple[HookHandler, ...]] | None = None,
         memory: MemoryRuntime | None = None,
+        knowledge: KnowledgeRuntime | None = None,
         router: ModelRouter | None = None,
         auxiliary: AuxiliaryRuntime | None = None,
     ) -> None:
@@ -81,6 +83,7 @@ class Harness:
         self._router = router
         self._auxiliary = auxiliary
         self._memory = memory
+        self._knowledge = knowledge
         self._hook_executor = HookExecutor(hooks if hooks is not None else {})
         if policy is not None and not callable(getattr(policy, "decide", None)):
             raise TypeError("policy must implement decide()")
@@ -315,6 +318,14 @@ class Harness:
                     capabilities=capabilities,
                     gate=self._memory.gate if self._memory is not None else None,
                     retriever=self._memory.retriever if self._memory is not None else None,
+                    knowledge_gate=(
+                        self._knowledge.gate if self._knowledge is not None else None
+                    ),
+                    knowledge_retriever=(
+                        self._knowledge.retriever
+                        if self._knowledge is not None
+                        else None
+                    ),
                     initial_messages=injected,
                     router=self._router,
                     auxiliary=self._auxiliary,

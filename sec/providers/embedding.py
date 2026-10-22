@@ -24,12 +24,16 @@ class OpenAICompatibleEmbedder:
         model: str,
         api_key: str | None = None,
         timeout: float = 60.0,
+        max_input_tokens: int = 512,
     ) -> None:
         if not isinstance(base_url, str) or not base_url.strip():
             raise ValueError("embedding base_url must not be empty")
         if not isinstance(model, str) or not model.strip():
             raise ValueError("embedding model must not be empty")
+        if not isinstance(max_input_tokens, int) or isinstance(max_input_tokens, bool) or max_input_tokens < 1:
+            raise ValueError("embedding max_input_tokens must be at least 1")
         self._model = model
+        self.max_input_tokens = max_input_tokens
         self._client = AsyncOpenAI(
             base_url=base_url,
             # 部分自托管服务不校验 key，这里用占位值兜底。

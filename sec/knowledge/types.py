@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-KnowledgeSourceKind = Literal["database", "file_kb", "datalink"]
+KnowledgeSourceKind = Literal["database", "file_kb"]
 KnowledgeQueryStatus = Literal["ok", "empty", "failed"]
 
 

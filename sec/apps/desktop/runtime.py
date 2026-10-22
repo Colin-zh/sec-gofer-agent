@@ -1062,9 +1062,9 @@ class SecRuntime(QObject):
             self._require_loop(),
         )
 
-    def upload_knowledge_document(self, source_id: str, path: str) -> None:
+    def upload_knowledge_document(self, path: str) -> None:
         asyncio.run_coroutine_threadsafe(
-            self._upload_knowledge_document(source_id, Path(path)),
+            self._upload_knowledge_document(Path(path)),
             self._require_loop(),
         )
 
@@ -1087,10 +1087,21 @@ class SecRuntime(QObject):
             mcp_servers = []
             if client is not None:
                 for status in client.mcp_statuses:
+                    server_id = str(
+                        _status_value(status, "id", "server_id", default="")
+                    )
                     mcp_servers.append({
-                        "id": str(_status_value(status, "id", "server_id", "name", default="")),
-                        "name": str(_status_value(status, "name", "label", default="")),
-                        "status": str(_status_value(status, "status", "state", default="unknown")),
+                        "server_id": server_id,
+                        "id": server_id,
+                        "name": str(
+                            _status_value(status, "name", "label", default=server_id)
+                        ),
+                        "enabled": bool(
+                            _status_value(status, "enabled", default=False)
+                        ),
+                        "status": str(
+                            _status_value(status, "status", "state", default="unknown")
+                        ),
                     })
             self.knowledge_updated.emit({
                 "config": service.config,
@@ -1153,21 +1164,25 @@ class SecRuntime(QObject):
 
     async def _preview_knowledge_document(self, document_id: str) -> None:
         try:
-            chunks = await self._require_knowledge_service().list_document_chunks(
+            preview = await self._require_knowledge_service().preview_document(
                 document_id
             )
             self.knowledge_preview_updated.emit({
                 "kind": "document",
                 "document_id": document_id,
-                "chunks": chunks,
+                "filename": preview.filename,
+                "sections": preview.sections,
+                "chunks": preview.chunks,
             })
         except Exception as error:
             self.knowledge_preview_updated.emit({
                 "kind": "error",
-                "message": f"读取文档切片失败：{error}",
+                "message": f"读取文档预览失败：{error}",
             })
 
-    async def _upload_knowledge_document(self, source_id: str, path: Path) -> None:
+    async def _upload_knowledge_document(self, path: Path) -> None:
+        message = None
+        kind = "info"
         try:
             if not path.is_file():
                 raise FileNotFoundError(f"知识文件不存在：{path}")
@@ -1176,6 +1191,7 @@ class SecRuntime(QObject):
                 raise ValueError("知识文件超过 50 MiB 上传限制")
             content = await asyncio.to_thread(path.read_bytes)
             service = self._require_knowledge_service()
+            source_id = await service.ensure_file_source()
             result = await service.upload_document(source_id, path.name, content)
             if result.status != "indexed":
                 raise RuntimeError(result.error or "文档索引失败")
@@ -1184,15 +1200,17 @@ class SecRuntime(QObject):
                 if service.retrieval_mode == "hybrid_vector"
                 else "关键词索引"
             )
-            self.knowledge_result.emit(
-                f"已完成 {path.name} 的切片和{index_label}"
-                f"（{result.chunk_count} 个片段）。",
-                "info",
+            message = (
+                f"已上传 {path.name}，完成切片和{index_label}"
+                f"（{result.chunk_count} 个片段）。"
             )
         except Exception as error:
-            self.knowledge_result.emit(f"上传知识文件失败：{error}", "error")
+            message = f"上传知识文件失败：{error}"
+            kind = "error"
         finally:
-            await self._publish_knowledge()
+            # 先刷新文档列表（不清除状态文案），再写入结果，让结果提示保持可见。
+            await self._publish_knowledge(message="")
+        self.knowledge_result.emit(message, kind)
 
     async def _delete_knowledge_document(self, document_id: str) -> None:
         try:
@@ -1203,6 +1221,116 @@ class SecRuntime(QObject):
             self.knowledge_result.emit(f"删除知识文档失败：{error}", "error")
         finally:
             await self._publish_knowledge()
+
+    def set_knowledge_source_enabled(self, source_id: str, enabled: bool) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._set_knowledge_source_enabled(source_id, enabled),
+            self._require_loop(),
+        )
+
+    def set_knowledge_document_enabled(self, document_id: str, enabled: bool) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._set_knowledge_document_enabled(document_id, enabled),
+            self._require_loop(),
+        )
+
+    def toggle_mcp(self, server_id: str, enabled: bool) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._toggle_mcp(server_id, enabled), self._require_loop()
+        )
+
+    def schema_knowledge_source(self, source_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._schema_knowledge_source(source_id), self._require_loop()
+        )
+
+    def preview_knowledge_table(self, source_id: str, table_name: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            self._preview_knowledge_table(source_id, table_name),
+            self._require_loop(),
+        )
+
+    async def _set_knowledge_source_enabled(self, source_id: str, enabled: bool) -> None:
+        try:
+            if not await self._require_knowledge_service().set_source_enabled(
+                source_id, enabled
+            ):
+                raise ValueError("知识来源不存在")
+            self.knowledge_result.emit(
+                f"知识来源已{'启用' if enabled else '停用'}。", "info"
+            )
+        except Exception as error:
+            self.knowledge_result.emit(f"切换知识来源失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _set_knowledge_document_enabled(
+        self, document_id: str, enabled: bool
+    ) -> None:
+        try:
+            if not await self._require_knowledge_service().set_document_enabled(
+                document_id, enabled
+            ):
+                raise ValueError("知识文档不存在")
+            self.knowledge_result.emit(
+                f"文件已{'启用' if enabled else '停用'}。", "info"
+            )
+        except Exception as error:
+            self.knowledge_result.emit(f"切换文件开关失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _toggle_mcp(self, server_id: str, enabled: bool) -> None:
+        try:
+            client = self._client
+            if client is None:
+                raise RuntimeError("Sec Client 尚未就绪")
+            setter = getattr(client, "set_mcp_enabled", None)
+            if not callable(setter):
+                raise RuntimeError("MCP 配置不可用")
+            await setter(server_id, enabled)
+            self.knowledge_result.emit(
+                f"MCP 服务 {server_id} 已{'启用' if enabled else '停用'}。", "info"
+            )
+        except Exception as error:
+            self.knowledge_result.emit(f"切换 MCP 服务失败：{error}", "error")
+        finally:
+            await self._publish_knowledge()
+
+    async def _schema_knowledge_source(self, source_id: str) -> None:
+        try:
+            schema = await self._require_knowledge_service().list_source_schema(
+                source_id
+            )
+            self.knowledge_preview_updated.emit({
+                "kind": "schema",
+                "source_id": source_id,
+                "schema": schema,
+            })
+        except Exception as error:
+            self.knowledge_preview_updated.emit({
+                "kind": "error",
+                "message": f"读取表结构失败：{error}",
+            })
+
+    async def _preview_knowledge_table(
+        self, source_id: str, table_name: str
+    ) -> None:
+        try:
+            preview = await self._require_knowledge_service().preview_table(
+                source_id, table_name
+            )
+            self.knowledge_preview_updated.emit({
+                "kind": "table",
+                "source_id": source_id,
+                "table": table_name,
+                "preview": preview,
+            })
+        except Exception as error:
+            self.knowledge_preview_updated.emit({
+                "kind": "error",
+                "message": f"读取表数据预览失败：{error}",
+            })
 
     def add_memory(self, subject: str, content: str) -> None:
         loop = self._require_loop()
@@ -1656,7 +1784,7 @@ class SecRuntime(QObject):
             (summary.session_id, summary.name, summary.updated_at)
             for summary in summaries
         ]
-        if current.id not in {item[0] for item in items}:
+        if current.id not in {item[0] for item in items} and current.messages:
             summary = SessionSummary.from_snapshot(current.snapshot)
             items.insert(0, (summary.session_id, summary.name, summary.updated_at))
         self.sessions_updated.emit(tuple(items))

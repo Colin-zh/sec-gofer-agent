@@ -22,12 +22,18 @@ from sec.knowledge.ingest import (
     extract_document,
 )
 from sec.knowledge.object_store import KnowledgeObjectStore
-from sec.knowledge.service import KnowledgeService, create_knowledge_search_tool
+from sec.knowledge.service import DocumentPreview, KnowledgeService
 from sec.knowledge.sources import (
-    DataLinkMCPSource,
+    DatabaseColumn,
     DatabaseKnowledgeSource,
+    DatabaseTableSchema,
     KnowledgeSourceError,
+    TablePreview,
 )
+from sec.knowledge.context_builder import render_knowledge_context
+from sec.knowledge.gate import KnowledgeGate, KnowledgeGateDecision
+from sec.knowledge.retrieval import KnowledgeRetriever
+from sec.knowledge.runtime import KnowledgeRuntime
 from sec.knowledge.workspace import (
     KnowledgeSourceConfig,
     WorkspaceKnowledgeConfig,
@@ -46,6 +52,7 @@ __all__ = [
     "IndexingResult",
     "DocumentChunk",
     "DocumentSection",
+    "DocumentPreview",
     "KnowledgeIngestionError",
     "KnowledgeQueryResult",
     "KnowledgeService",
@@ -53,14 +60,20 @@ __all__ = [
     "KnowledgeSourceError",
     "KnowledgeSourceConfig",
     "KnowledgeSourceKind",
-    "DataLinkMCPSource",
+    "DatabaseColumn",
+    "DatabaseTableSchema",
+    "TablePreview",
     "DatabaseKnowledgeSource",
     "DatabaseKnowledgeIndex",
+    "KnowledgeGate",
+    "KnowledgeGateDecision",
+    "KnowledgeRetriever",
+    "KnowledgeRuntime",
+    "render_knowledge_context",
     "WorkspaceKnowledgeConfig",
     "knowledge_config_path",
     "load_workspace_knowledge",
     "save_workspace_knowledge",
     "chunk_sections",
-    "create_knowledge_search_tool",
     "extract_document",
 ]

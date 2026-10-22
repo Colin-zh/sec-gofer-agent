@@ -12,6 +12,7 @@ from typing import Protocol
 from urllib.parse import quote
 
 from sqlalchemy import (
+    Boolean,
     Column,
     Float,
     ForeignKey,
@@ -25,6 +26,7 @@ from sqlalchemy import (
     and_,
     delete,
     insert,
+    inspect,
     or_,
     select,
     text,
@@ -118,6 +120,7 @@ class DatabaseKnowledgeIndex:
             Column("updated_at", Float, nullable=False),
             Column("error", Text),
             Column("object_key", Text, nullable=False),
+            Column("enabled", Boolean, nullable=False, server_default=text("1")),
             UniqueConstraint(
                 "workspace_id", "source_id", "filename",
                 name="uq_sec_knowledge_document_name",
@@ -181,6 +184,7 @@ class DatabaseKnowledgeIndex:
 
     def _initialize_schema(self, connection) -> str:
         self._metadata.create_all(connection)
+        self._ensure_enabled_column(connection)
         dialect = connection.dialect.name
         if self._embedder is not None and is_vector_dialect(dialect):
             ensure_vector_column(
@@ -191,6 +195,23 @@ class DatabaseKnowledgeIndex:
                 index_name="idx_sec_knowledge_chunks_embedding",
             )
         return dialect
+
+    @staticmethod
+    def _ensure_enabled_column(connection) -> None:
+        """幂等补齐旧库缺失的 enabled 列。"""
+        columns = {
+            column["name"]
+            for column in inspect(connection).get_columns(
+                "sec_knowledge_documents"
+            )
+        }
+        if "enabled" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE sec_knowledge_documents "
+                    "ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+            )
 
     async def load_config(self):
         self._ensure_open()
@@ -313,7 +334,10 @@ class DatabaseKnowledgeIndex:
             )
 
         sections = await asyncio.to_thread(extract_document, filename, content)
-        chunks = chunk_sections(sections)
+        chunks = chunk_sections(
+            sections,
+            max_tokens=getattr(self._embedder, "max_input_tokens", None),
+        )
         embeddings = await self._embed_chunks(chunks)
         object_key = self._object_store.key_for(
             workspace=self._workspace,
@@ -354,7 +378,9 @@ class DatabaseKnowledgeIndex:
                     "object_key": object_key,
                 }
                 if current_id is None:
-                    await session.execute(insert(self._documents).values(**values))
+                    await session.execute(
+                        insert(self._documents).values(**values, enabled=True)
+                    )
                 else:
                     await session.execute(
                         update(self._documents)
@@ -466,6 +492,7 @@ class DatabaseKnowledgeIndex:
             self._chunks.c.workspace_id == self._workspace_id,
             self._documents.c.workspace_id == self._workspace_id,
             self._documents.c.status == "indexed",
+            self._documents.c.enabled.is_(True),
             or_(*(self._chunks.c.text.ilike(f"%{term}%") for term in terms)),
         ]
         if source_ids is not None:
@@ -541,6 +568,7 @@ class DatabaseKnowledgeIndex:
                     "JOIN sec_knowledge_documents AS d ON d.id=c.document_id "
                     "WHERE c.workspace_id=:workspace_id "
                     "AND d.workspace_id=:workspace_id AND d.status='indexed' "
+                    "AND d.enabled = 1 "
                     "AND c.embedding_vec IS NOT NULL "
                     f"{source_filter} "
                     "ORDER BY distance LIMIT :limit"
@@ -566,6 +594,7 @@ class DatabaseKnowledgeIndex:
                             self._chunks.c.workspace_id == self._workspace_id,
                             self._documents.c.workspace_id == self._workspace_id,
                             self._documents.c.status == "indexed",
+                            self._documents.c.enabled.is_(True),
                             keyword_predicate,
                         )
                     )
@@ -750,6 +779,7 @@ class DatabaseKnowledgeIndex:
             chunk_count=row["chunk_count"],
             updated_at=row["updated_at"],
             error=row["error"],
+            enabled=bool(row["enabled"]),
         ) for row in rows)
 
     async def delete_document(self, document_id: str) -> bool:
@@ -789,6 +819,81 @@ class DatabaseKnowledgeIndex:
                 "document index was deleted but its object could not be removed"
             ) from exc
         return True
+
+    async def set_document_enabled(self, document_id: str, enabled: bool) -> bool:
+        self._ensure_open()
+        if not isinstance(enabled, bool):
+            raise TypeError("document enabled must be a boolean")
+        async with self._database.transaction() as session:
+            exists = await session.execute(
+                select(self._documents.c.id).where(
+                    and_(
+                        self._documents.c.id == document_id,
+                        self._documents.c.workspace_id == self._workspace_id,
+                    )
+                )
+            )
+            if exists.scalar_one_or_none() is None:
+                return False
+            await session.execute(
+                update(self._documents)
+                .where(
+                    and_(
+                        self._documents.c.id == document_id,
+                        self._documents.c.workspace_id == self._workspace_id,
+                    )
+                )
+                .values(enabled=enabled)
+            )
+        return True
+
+    async def get_document(self, document_id: str) -> KnowledgeDocument | None:
+        self._ensure_open()
+        async with self._database.session() as session:
+            result = await session.execute(
+                select(self._documents).where(
+                    and_(
+                        self._documents.c.id == document_id,
+                        self._documents.c.workspace_id == self._workspace_id,
+                    )
+                )
+            )
+            row = result.mappings().one_or_none()
+        if row is None:
+            return None
+        return KnowledgeDocument(
+            id=row["id"],
+            source_id=row["source_id"],
+            filename=row["filename"],
+            content_hash=row["content_hash"],
+            status=row["status"],
+            chunk_count=row["chunk_count"],
+            updated_at=row["updated_at"],
+            error=row["error"],
+            enabled=bool(row["enabled"]),
+        )
+
+    async def read_document_content(self, document_id: str) -> bytes:
+        self._ensure_open()
+        if self._object_store is None:
+            raise RuntimeError(
+                "database file knowledge requires S3-compatible object storage"
+            )
+        async with self._database.session() as session:
+            result = await session.execute(
+                select(self._documents.c.object_key).where(
+                    and_(
+                        self._documents.c.id == document_id,
+                        self._documents.c.workspace_id == self._workspace_id,
+                    )
+                )
+            )
+            object_key = result.scalar_one_or_none()
+        if object_key is None:
+            raise FileNotFoundError(
+                f"original knowledge file for {document_id!r} is missing"
+            )
+        return await asyncio.to_thread(self._object_store.get, object_key)
 
     async def healthcheck(self) -> None:
         await self.initialize()

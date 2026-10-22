@@ -34,6 +34,7 @@ class KnowledgeDocument:
     chunk_count: int
     updated_at: float
     error: str | None = None
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,22 @@ class KnowledgeIndex:
             raise RuntimeError("knowledge index is closed")
         return await asyncio.to_thread(self._read_document_content_sync, document_id)
 
+    async def set_document_enabled(self, document_id: str, enabled: bool) -> bool:
+        if self._closed:
+            raise RuntimeError("knowledge index is closed")
+        if not isinstance(enabled, bool):
+            raise TypeError("document enabled must be a boolean")
+        return await asyncio.to_thread(
+            self._set_document_enabled_sync,
+            document_id,
+            enabled,
+        )
+
+    async def get_document(self, document_id: str) -> KnowledgeDocument | None:
+        if self._closed:
+            raise RuntimeError("knowledge index is closed")
+        return await asyncio.to_thread(self._get_document_sync, document_id)
+
     async def aclose(self) -> None:
         self._closed = True
 
@@ -176,6 +193,7 @@ class KnowledgeIndex:
                     updated_at REAL NOT NULL,
                     error TEXT,
                     file_path TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 1,
                     UNIQUE(source_id, filename)
                 );
                 CREATE TABLE IF NOT EXISTS knowledge_chunks (
@@ -193,6 +211,20 @@ class KnowledgeIndex:
                 """
             )
             self._ensure_fts(connection)
+            self._ensure_enabled_column(connection)
+
+    @staticmethod
+    def _ensure_enabled_column(connection: sqlite3.Connection) -> None:
+        """幂等补齐旧库缺失的 enabled 列。"""
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(knowledge_documents)")
+        }
+        if "enabled" not in columns:
+            connection.execute(
+                "ALTER TABLE knowledge_documents "
+                "ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"
+            )
 
     @staticmethod
     def _ensure_fts(connection: sqlite3.Connection) -> bool:
@@ -376,6 +408,7 @@ class KnowledgeIndex:
                         JOIN knowledge_chunks c ON c.id=knowledge_chunks_fts.chunk_id
                         JOIN knowledge_documents d ON d.id=c.document_id
                         WHERE knowledge_chunks_fts MATCH ? AND d.status='indexed'
+                        AND d.enabled=1
                         """ + source_clause + " ORDER BY rank LIMIT ?",
                         (fts_query, *parameters, limit),
                     ).fetchall()
@@ -393,7 +426,7 @@ class KnowledgeIndex:
                        0.0 AS rank
                 FROM knowledge_chunks c
                 JOIN knowledge_documents d ON d.id=c.document_id
-                WHERE d.status='indexed' AND (""" + like_clause + ")"
+                WHERE d.status='indexed' AND d.enabled=1 AND (""" + like_clause + ")"
                 + source_clause + " LIMIT ?",
                 (*[f"%{term}%" for term in terms], *parameters, limit),
             ).fetchall()
@@ -448,6 +481,7 @@ class KnowledgeIndex:
                 chunk_count=row["chunk_count"],
                 updated_at=row["updated_at"],
                 error=row["error"],
+                enabled=bool(row["enabled"]),
             )
             for row in rows
         )
@@ -527,6 +561,36 @@ class KnowledgeIndex:
         if not path.is_relative_to(files_root) or not path.is_file():
             raise RuntimeError("indexed document path is outside the knowledge file store")
         return path.read_bytes()
+
+    def _set_document_enabled_sync(self, document_id: str, enabled: bool) -> bool:
+        self._initialize_sync()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE knowledge_documents SET enabled=? WHERE id=?",
+                (1 if enabled else 0, document_id),
+            )
+        return cursor.rowcount > 0
+
+    def _get_document_sync(self, document_id: str) -> KnowledgeDocument | None:
+        self._initialize_sync()
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM knowledge_documents WHERE id=?",
+                (document_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return KnowledgeDocument(
+            id=row["id"],
+            source_id=row["source_id"],
+            filename=row["filename"],
+            content_hash=row["content_hash"],
+            status=row["status"],
+            chunk_count=row["chunk_count"],
+            updated_at=row["updated_at"],
+            error=row["error"],
+            enabled=bool(row["enabled"]),
+        )
 
     def _document_path(self, source_id: str, document_id: str, filename: str) -> Path:
         suffix = Path(filename).suffix.casefold()

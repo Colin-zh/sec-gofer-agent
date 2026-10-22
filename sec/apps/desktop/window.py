@@ -370,10 +370,10 @@ class FloatingWindow(QMainWindow):
         self._scheduled_tasks.clicked.connect(self._show_scheduled_tasks)
         layout.addWidget(self._scheduled_tasks)
 
-        self._memory_button = QPushButton("知识与记忆")
+        self._memory_button = QPushButton("知识·记忆·产物")
         self._memory_button.setIcon(control_icon("memory"))
         self._memory_button.setCheckable(True)
-        self._memory_button.setToolTip("展开知识与记忆分类")
+        self._memory_button.setToolTip("展开知识、记忆与产物分类")
         self._memory_button.setStyleSheet(
             "QPushButton { padding-right: 34px; }"
             "QPushButton:checked { background: #e6e9ed; }"
@@ -653,11 +653,21 @@ class FloatingWindow(QMainWindow):
         self._knowledge_page.delete_document_requested.connect(
             self._runtime.delete_knowledge_document
         )
-        self._knowledge_page.preview_source_requested.connect(
-            self._runtime.preview_knowledge_source
-        )
         self._knowledge_page.preview_document_requested.connect(
             self._runtime.preview_knowledge_document
+        )
+        self._knowledge_page.toggle_source_requested.connect(
+            self._runtime.set_knowledge_source_enabled
+        )
+        self._knowledge_page.toggle_document_requested.connect(
+            self._runtime.set_knowledge_document_enabled
+        )
+        self._knowledge_page.mcp_toggle_requested.connect(self._runtime.toggle_mcp)
+        self._knowledge_page.schema_requested.connect(
+            self._runtime.schema_knowledge_source
+        )
+        self._knowledge_page.table_preview_requested.connect(
+            self._runtime.preview_knowledge_table
         )
         self._pages.addWidget(self._knowledge_page)
         self._memory_page = MemoryPage()
@@ -691,7 +701,7 @@ class FloatingWindow(QMainWindow):
     def _toggle_memory(self, expanded: bool) -> None:
         self._memory_resources.setVisible(expanded)
         self._memory_button.setToolTip(
-            "收起知识与记忆分类" if expanded else "展开知识与记忆分类"
+            "收起知识、记忆与产物分类" if expanded else "展开知识、记忆与产物分类"
         )
 
     def _open_memory(self, kind: str) -> None:
@@ -833,9 +843,11 @@ class FloatingWindow(QMainWindow):
             self._mode_actions[mode] = action
         mode_button.setMenu(mode_menu)
         mode_button.setEnabled(False)
-        reload_button = ComposerButton("reload")
+        self._reload_button = ComposerButton("reload")
+        reload_button = self._reload_button
         reload_button.setToolTip("重新加载智能体、技能、提示词、MCP 与工具插件")
-        reload_button.clicked.connect(lambda: self._submit_command("/reload"))
+        reload_button.setEnabled(False)
+        reload_button.clicked.connect(self._runtime.reload_resources)
         for button, name in (
             (self._agent_button, "agent"),
             (mode_button, "mode"), (reload_button, "reload"),
@@ -998,6 +1010,7 @@ class FloatingWindow(QMainWindow):
         self._send_options.setEnabled(True)
         self._mode_button.setEnabled(True)
         self._agent_button.setEnabled(True)
+        self._reload_button.setEnabled(True)
         self._tool_page.set_ready()
         self._new_chat.setEnabled(True)
         self._memory_page.setEnabled(True)

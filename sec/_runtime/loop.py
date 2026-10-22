@@ -22,6 +22,8 @@ from sec._types.events import (
     ContentDeltaEvent,
     EmptySessionEvent,
     JudgeEvent,
+    KnowledgeGateEvent,
+    KnowledgeRetrievalEvent,
     MemoryGateEvent,
     MemoryRetrievalEvent,
     MessageBoundaryEvent,
@@ -60,6 +62,9 @@ from sec.memory.context_builder import ContextBuilder, build_context_messages
 from sec.memory.gate import MemoryGate
 from sec.memory.retrieval import MemoryRetriever
 from sec._types.memory import MemoryGateDecision, MemoryRetrievalResult
+from sec.knowledge.gate import KnowledgeGate, KnowledgeGateDecision
+from sec.knowledge.retrieval import KnowledgeRetriever
+from sec.knowledge.types import KnowledgeQueryResult
 from sec.policies.rules import DenyAllPolicy
 from sec._types.execution import ToolExecutor
 from sec._types.policy import PolicyEngine
@@ -89,6 +94,8 @@ async def trace_loop(
     capabilities: CapabilityBinding | None = None,
     gate: MemoryGate | None = None,
     retriever: MemoryRetriever | None = None,
+    knowledge_gate: KnowledgeGate | None = None,
+    knowledge_retriever: KnowledgeRetriever | None = None,
     initial_messages: tuple[Message, ...] = (),
     router: ModelRouter | None = None,
     auxiliary: AuxiliaryRuntime | None = None,
@@ -156,7 +163,10 @@ async def trace_loop(
             aux_budget=aux_budget,
         )
         turn_memory: MemoryRetrievalResult | None = None
-        if gate is not None and retriever is not None:
+        turn_knowledge: KnowledgeQueryResult | None = None
+        if (gate is not None and retriever is not None) or (
+            knowledge_gate is not None and knowledge_retriever is not None
+        ):
             query = await _rewrite_query(
                 auxiliary=auxiliary,
                 turn_prompt=turn_prompt,
@@ -164,7 +174,14 @@ async def trace_loop(
                 metrics=metrics,
                 aux_budget=aux_budget,
             )
+        else:
+            query = turn_prompt
+        if gate is not None and retriever is not None:
             turn_memory = await _retrieve_memory(gate, retriever, query, events)
+        if knowledge_gate is not None and knowledge_retriever is not None:
+            turn_knowledge = await _retrieve_knowledge(
+                knowledge_gate, knowledge_retriever, query, events
+            )
         turn_model_calls = 0
         turn_tool_calls = 0
         turn_tool_results: list[ToolResultMessage] = []
@@ -213,6 +230,10 @@ async def trace_loop(
                         () if turn_memory is None else turn_memory.procedures
                     ),
                     memory_enabled=turn_memory is not None,
+                    knowledge_hits=(
+                        () if turn_knowledge is None else turn_knowledge.hits
+                    ),
+                    knowledge_enabled=turn_knowledge is not None,
                 )
                 context_decision = budget.context_pressure(
                     estimated_tokens=prepared_context.estimated_tokens,
@@ -349,6 +370,10 @@ async def trace_loop(
                             () if turn_memory is None else turn_memory.procedures
                         ),
                         memory_enabled=turn_memory is not None,
+                        knowledge_hits=(
+                            () if turn_knowledge is None else turn_knowledge.hits
+                        ),
+                        knowledge_enabled=turn_knowledge is not None,
                     )
                 if request_final and prepared_context.estimated_tokens > (
                     context_builder.input_token_limit
@@ -362,15 +387,23 @@ async def trace_loop(
                 capabilities.allowance.model()
             metrics.model_calls += 1
             events.publish(MessageUpdateEvent(AssistantStartEvent()))
-            if prepared_context is None and turn_memory is not None:
+            if prepared_context is None and (
+                turn_memory is not None or turn_knowledge is not None
+            ):
                 model_messages = build_context_messages(
                     system_prompt=agent.instructions,
                     session_messages=session.messages,
                     request_final=request_final,
-                    memories=turn_memory.memories,
-                    episodes=turn_memory.episodes,
-                    procedures=turn_memory.procedures,
-                    memory_enabled=True,
+                    memories=() if turn_memory is None else turn_memory.memories,
+                    episodes=() if turn_memory is None else turn_memory.episodes,
+                    procedures=(
+                        () if turn_memory is None else turn_memory.procedures
+                    ),
+                    memory_enabled=turn_memory is not None,
+                    knowledge_hits=(
+                        () if turn_knowledge is None else turn_knowledge.hits
+                    ),
+                    knowledge_enabled=turn_knowledge is not None,
                 )
             else:
                 model_messages = (
@@ -649,6 +682,49 @@ async def _retrieve_memory(
             episode_count=len(result.episodes),
             procedure_count=len(result.procedures),
             error=result.error,
+        )
+    )
+    return result
+
+
+async def _retrieve_knowledge(
+    gate: KnowledgeGate,
+    retriever: KnowledgeRetriever,
+    prompt: str,
+    events: TraceEventStream,
+) -> KnowledgeQueryResult | None:
+    """运行 KnowledgeGate 并按需检索；失败按 fail-open 处理且始终发布事件。"""
+    try:
+        decision = await gate.decide(prompt)
+    except Exception as exc:
+        decision = KnowledgeGateDecision(
+            retrieve=True,
+            query=prompt,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    events.publish(
+        KnowledgeGateEvent(
+            status="failed" if decision.error is not None else "ok",
+            retrieve=decision.retrieve,
+            query=decision.query,
+            error=decision.error,
+        )
+    )
+    if not decision.retrieve:
+        events.publish(KnowledgeRetrievalEvent(status="empty", hit_count=0))
+        return None
+    try:
+        result = await retriever.retrieve(decision.query or prompt)
+    except Exception as exc:
+        result = KnowledgeQueryResult(
+            status="failed",
+            errors=(f"{type(exc).__name__}: {exc}",),
+        )
+    events.publish(
+        KnowledgeRetrievalEvent(
+            status=result.status,
+            hit_count=len(result.hits),
+            error="; ".join(result.errors) if result.errors else None,
         )
     )
     return result

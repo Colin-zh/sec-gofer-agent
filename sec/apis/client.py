@@ -53,7 +53,10 @@ from sec.memory import (
     SkillSource,
     UserProfile,
 )
-from sec.knowledge.service import KnowledgeService, create_knowledge_search_tool
+from sec.knowledge.service import KnowledgeService
+from sec.knowledge.gate import KnowledgeGate
+from sec.knowledge.retrieval import KnowledgeRetriever
+from sec.knowledge.runtime import KnowledgeRuntime
 from sec.knowledge.workspace import WorkspaceKnowledgeConfig
 from sec.exceptions import RecoverableToolError, SecUIHandlerError
 from sec.tools import Tool, tool
@@ -226,6 +229,7 @@ def create_embedder(config: Config) -> Embedder | None:
         model=settings.model,
         api_key=settings.api_key,
         timeout=settings.request_timeout_seconds,
+        max_input_tokens=settings.max_input_tokens,
     )
 
 
@@ -362,6 +366,34 @@ def create_memory_runtime(
     )
 
 
+def create_knowledge_runtime(
+    config: Config,
+    provider: ModelProvider | StreamingModelProvider | None,
+    knowledge_service: KnowledgeService | None,
+    *,
+    small_provider: ModelProvider | StreamingModelProvider | None = None,
+) -> KnowledgeRuntime | None:
+    """把 knowledge gate/retriever 打包为可注入 Harness 的 KnowledgeRuntime。
+
+    仅在知识服务可用且 Provider 支持 complete 时装配 gate；retriever 恒有。
+    small_provider 未提供时，gate 复用主 provider。
+    """
+    if knowledge_service is None or provider is None:
+        return None
+    # 只有至少一个已启用的知识来源时才装配 gate/retriever；没有来源时跳过，
+    # 避免每轮都调用 gate 模型浪费 provider 调用。
+    if not any(source.enabled for source in knowledge_service.config.sources):
+        return None
+    knowledge_provider = small_provider or provider
+    gate = (
+        KnowledgeGate(knowledge_provider)
+        if callable(getattr(knowledge_provider, "complete", None))
+        else None
+    )
+    retriever = KnowledgeRetriever(knowledge_service, top_k=5)
+    return KnowledgeRuntime(gate=gate, retriever=retriever)
+
+
 def create_auxiliary_runtime(
     config: Config,
     provider: ModelProvider | StreamingModelProvider | None,
@@ -421,14 +453,16 @@ def create_harness(
     hooks: Mapping[HookName, tuple[HookHandler, ...]] | None = None,
     provider: ModelProvider | StreamingModelProvider | None = None,
     memory: MemoryRuntime | None = None,
+    knowledge: KnowledgeRuntime | None = None,
     router: ModelRouter | None = None,
     auxiliary: AuxiliaryRuntime | None = None,
 ) -> Harness:
     """创建应用 Harness；运行结束后需调用 aclose() 释放 Provider。
 
     传入 provider 可复用调用方已创建（并可能为记忆组件共享）的 Provider；
-    否则按配置创建。memory 为长期记忆运行时组件，缺省时不注入。router 提供
-    main/small 双 tier 模型选择，auxiliary 为可选的小模型辅助推理组件。
+    否则按配置创建。memory 为长期记忆运行时组件，knowledge 为工作区知识检索
+    运行时组件，缺省时不注入。router 提供 main/small 双 tier 模型选择，
+    auxiliary 为可选的小模型辅助推理组件。
     """
     if (config.context.context_window_tokens is None) != (token_estimator is None):
         raise ConfigError(
@@ -467,6 +501,7 @@ def create_harness(
         max_output_tokens=config.provider.max_output_tokens,
         hooks=hooks,
         memory=memory,
+        knowledge=knowledge,
         router=router,
         auxiliary=auxiliary,
     )
@@ -1562,11 +1597,6 @@ class _SecClientCore:
                     source=f"extension/{catalog.owner_of('tool', registered.definition.name)}",
                     workspace_scoped=False,
                 ) for registered in catalog.tools),
-                *(
-                    (create_knowledge_search_tool(self._knowledge_service),)
-                    if self._knowledge_service is not None
-                    else ()
-                ),
             ),
         )
         provider = create_provider(config, providers=catalog.providers)
@@ -1591,6 +1621,12 @@ class _SecClientCore:
             config,
             small_provider if small_provider is not None else provider,
         )
+        knowledge = create_knowledge_runtime(
+            config,
+            provider,
+            self._knowledge_service,
+            small_provider=small_provider,
+        )
         harness = create_harness(
             config,
             policy=policy,
@@ -1601,6 +1637,7 @@ class _SecClientCore:
             router=router,
             auxiliary=auxiliary,
             memory=memory,
+            knowledge=knowledge,
         )
         return agent, harness
 

@@ -76,8 +76,19 @@ def chunk_sections(
     *,
     max_characters: int = 4000,
     overlap_characters: int = 200,
+    max_tokens: int | None = None,
 ) -> tuple[DocumentChunk, ...]:
-    """Split extracted sections while retaining page, sheet, and row locations."""
+    """Split extracted sections while retaining page, sheet, and row locations.
+
+    当提供 ``max_tokens`` 时，按嵌入模型的输入 token 上限保守切分：以最坏情况
+    1 字符 ≈ 1 token（中文等）估算，并预留 [CLS]/[SEP] 两个特殊 token，确保
+    每个切片都能被该模型直接嵌入而不会被服务端拒绝。
+    """
+    if max_tokens is not None:
+        if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
+            raise ValueError("max_tokens must be at least 1")
+        max_characters = max(1, max_tokens - 2)
+        overlap_characters = min(overlap_characters, max_characters - 1)
     if max_characters < 1 or overlap_characters < 0 or overlap_characters >= max_characters:
         raise ValueError("chunk size must be positive and overlap smaller than chunk size")
     chunks: list[DocumentChunk] = []

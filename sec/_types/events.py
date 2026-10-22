@@ -406,6 +406,26 @@ class MemoryRetrievalEvent:
 
 
 @dataclass(frozen=True)
+class KnowledgeGateEvent:
+    type: Literal["knowledge_gate"] = field(default="knowledge_gate", init=False)
+    status: Literal["ok", "failed"]
+    retrieve: bool
+    query: str
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class KnowledgeRetrievalEvent:
+    type: Literal["knowledge_retrieval"] = field(
+        default="knowledge_retrieval",
+        init=False,
+    )
+    status: Literal["ok", "empty", "failed"]
+    hit_count: int
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class MemoryIndexEvent:
     type: Literal["memory_index"] = field(default="memory_index", init=False)
     status: Literal["ok", "empty", "failed"]
@@ -500,6 +520,8 @@ SessionEvent: TypeAlias = (
     | ExtensionUIResolvedEvent
     | MemoryGateEvent
     | MemoryRetrievalEvent
+    | KnowledgeGateEvent
+    | KnowledgeRetrievalEvent
     | MemoryIndexEvent
     | MemoryConsolidationEvent
     | MemoryProceduralConsolidationEvent

@@ -42,7 +42,7 @@ class KnowledgeSourceConfig:
             raise ValueError("knowledge source id must be a short alphanumeric identifier")
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("knowledge source name must not be empty")
-        if self.kind not in ("database", "file_kb", "datalink"):
+        if self.kind not in ("database", "file_kb"):
             raise ValueError("unsupported knowledge source kind")
         if not isinstance(self.enabled, bool):
             raise TypeError("knowledge source enabled must be a boolean")
@@ -54,24 +54,9 @@ class KnowledgeSourceConfig:
 
 @dataclass(frozen=True)
 class WorkspaceKnowledgeConfig:
-    enabled: bool = False
     sources: tuple[KnowledgeSourceConfig, ...] = ()
-    top_k: int = 5
-    token_budget: int = 4096
-    sync_interval_minutes: int | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.enabled, bool):
-            raise TypeError("workspace knowledge enabled must be a boolean")
-        if type(self.top_k) is not int or not 1 <= self.top_k <= 100:
-            raise ValueError("knowledge top_k must be between 1 and 100")
-        if type(self.token_budget) is not int or not 128 <= self.token_budget <= 100_000:
-            raise ValueError("knowledge token budget must be between 128 and 100000")
-        if self.sync_interval_minutes is not None and (
-            type(self.sync_interval_minutes) is not int
-            or not 1 <= self.sync_interval_minutes <= 43_200
-        ):
-            raise ValueError("knowledge sync interval must be between 1 and 43200 minutes")
         ids = [source.id for source in self.sources]
         if len(ids) != len(set(ids)):
             raise ValueError("knowledge source IDs must be unique")
@@ -87,6 +72,10 @@ class WorkspaceKnowledgeConfig:
         for item in sources_data:
             if not isinstance(item, Mapping):
                 raise ValueError("each knowledge source must be an object")
+            # Drop legacy DataLink sources; those are managed through the MCP
+            # integration directly now (see KnowledgeSourceKind).
+            if item.get("kind") == "datalink":
+                continue
             sources.append(KnowledgeSourceConfig(
                 id=item.get("id", ""),
                 name=item.get("name", ""),
@@ -94,20 +83,10 @@ class WorkspaceKnowledgeConfig:
                 enabled=item.get("enabled", True),
                 settings=item.get("settings", {}),
             ))
-        return cls(
-            enabled=data.get("enabled", False),
-            sources=tuple(sources),
-            top_k=data.get("top_k", 5),
-            token_budget=data.get("token_budget", 4096),
-            sync_interval_minutes=data.get("sync_interval_minutes"),
-        )
+        return cls(sources=tuple(sources))
 
     def to_mapping(self) -> dict[str, Any]:
         return {
-            "enabled": self.enabled,
-            "top_k": self.top_k,
-            "token_budget": self.token_budget,
-            "sync_interval_minutes": self.sync_interval_minutes,
             "sources": [
                 {
                     "id": source.id,
@@ -177,10 +156,6 @@ def _validate_source_settings(
             for document_id in document_ids
         ):
             raise ValueError("file knowledge document_ids must be an array of strings")
-    else:
-        server_id = settings.get("mcp_server_id")
-        if not isinstance(server_id, str) or not _SOURCE_ID_RE.fullmatch(server_id):
-            raise ValueError("DataLink sources require a valid mcp_server_id")
 
 
 __all__ = [

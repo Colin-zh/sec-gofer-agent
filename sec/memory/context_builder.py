@@ -12,6 +12,8 @@ from sec._types.memory import EpisodicRecord, MemoryEntry, ProceduralBlock
 from sec._types.messages import Message, SystemMessage
 from sec._types.context import TokenEstimator
 from sec.exceptions import ContextBuildError, ContextWindowExceeded
+from sec.knowledge.context_builder import render_knowledge_context
+from sec.knowledge.types import KnowledgeHit
 from sec.tools.tool import ToolDefinition
 
 _SUMMARY_MARKER = "_sec_context_summary"
@@ -99,6 +101,8 @@ class ContextBuilder:
         episodes: Sequence[EpisodicRecord] = (),
         procedures: Sequence[ProceduralBlock] = (),
         memory_enabled: bool = False,
+        knowledge_hits: Sequence[KnowledgeHit] = (),
+        knowledge_enabled: bool = False,
     ) -> PreparedContext:
         """构建本次请求消息，必要时以最新持久化摘要代替旧历史。"""
         messages = build_context_messages(
@@ -109,6 +113,8 @@ class ContextBuilder:
             episodes=episodes,
             procedures=procedures,
             memory_enabled=memory_enabled,
+            knowledge_hits=knowledge_hits,
+            knowledge_enabled=knowledge_enabled,
         )
         estimate = self._estimate(messages, tools)
         summary, covers_through, _ = _latest_summary(session_messages)
@@ -329,6 +335,8 @@ def build_context_messages(
     episodes: Sequence[EpisodicRecord] = (),
     procedures: Sequence[ProceduralBlock] = (),
     memory_enabled: bool = False,
+    knowledge_hits: Sequence[KnowledgeHit] = (),
+    knowledge_enabled: bool = False,
 ) -> tuple[Message, ...]:
     """Build the model message view independently of token estimation."""
     summary, covers_through, summary_index = _latest_summary(session_messages)
@@ -358,6 +366,16 @@ def build_context_messages(
                     content=[TextContent(text=memory_text)],
                     timestamp=time(),
                     metadata={"sec_memory_context": True},
+                )
+            )
+    if knowledge_enabled:
+        knowledge_text = render_knowledge_context(knowledge_hits)
+        if knowledge_text is not None:
+            messages.append(
+                SystemMessage(
+                    content=[TextContent(text=knowledge_text)],
+                    timestamp=time(),
+                    metadata={"sec_knowledge_context": True},
                 )
             )
     for index, message in enumerate(session_messages):

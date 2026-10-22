@@ -1,25 +1,45 @@
-"""Read-only adapters for SQL knowledge sources and DataLink MCP servers."""
+"""Read-only adapters for SQL knowledge sources."""
 
 from __future__ import annotations
 
 import json
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy import MetaData, String, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from sec.integrations.mcp import MCPManager
 from sec.knowledge.types import KnowledgeCitation, KnowledgeHit
 from sec.knowledge.workspace import KnowledgeSourceConfig
 from sec.storage.memory_store._search import keyword_terms
-from sec.tools.tool import ToolOutput
 
 
 class KnowledgeSourceError(RuntimeError):
     """A configured knowledge source could not return usable read-only results."""
+
+
+@dataclass(frozen=True)
+class DatabaseColumn:
+    name: str
+    type_name: str
+    nullable: bool
+    primary_key: bool
+
+
+@dataclass(frozen=True)
+class DatabaseTableSchema:
+    table: str
+    columns: tuple[DatabaseColumn, ...]
+
+
+@dataclass(frozen=True)
+class TablePreview:
+    table: str
+    columns: tuple[str, ...]
+    rows: tuple[tuple[Any, ...], ...]
 
 
 class DatabaseKnowledgeSource:
@@ -156,152 +176,57 @@ class DatabaseKnowledgeSource:
                             return tuple(hits)
         return tuple(sorted(hits, key=lambda hit: hit.score, reverse=True)[:limit])
 
+    async def list_schema(self) -> tuple[DatabaseTableSchema, ...]:
+        """Describe the allowlisted tables without reading any rows."""
+        await self._reflect()
+        result = []
+        for table_name in self._allowed_tables:
+            table = self._metadata.tables[table_name]
+            columns = tuple(
+                DatabaseColumn(
+                    name=column.name,
+                    type_name=str(column.type),
+                    nullable=column.nullable,
+                    primary_key=column.primary_key,
+                )
+                for column in table.columns
+            )
+            result.append(DatabaseTableSchema(table=table_name, columns=columns))
+        return tuple(result)
+
+    async def preview_table(
+        self,
+        table_name: str,
+        *,
+        limit: int = 20,
+    ) -> TablePreview:
+        """Sample a bounded number of rows from one allowlisted table, read-only."""
+        if not isinstance(table_name, str) or not table_name.strip():
+            raise ValueError("table name must not be empty")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("table preview limit must be between 1 and 100")
+        if table_name not in self._allowed_tables:
+            raise KnowledgeSourceError(
+                f"database source {self.source_id!r} cannot access table "
+                f"{table_name!r}"
+            )
+        await self._reflect()
+        engine = await self._get_engine()
+        table = self._metadata.tables[table_name]
+        columns = tuple(column.name for column in table.columns)
+        async with engine.connect() as connection:
+            async with connection.begin():
+                await _set_transaction_read_only(connection)
+                rows = (await connection.execute(select(table).limit(limit))).all()
+        rendered = tuple(tuple(row) for row in rows)
+        return TablePreview(table=table_name, columns=columns, rows=rendered)
+
     async def aclose(self) -> None:
         if self._engine is not None:
             await self._engine.dispose()
             self._engine = None
         self._metadata.clear()
         self._initialized = False
-
-
-class DataLinkMCPSource:
-    """Use the existing MCP connection manager for a read-only knowledge contract."""
-
-    kind = "datalink"
-
-    def __init__(
-        self,
-        config: KnowledgeSourceConfig,
-        manager: MCPManager,
-    ) -> None:
-        if config.kind != "datalink":
-            raise TypeError("DataLinkMCPSource requires a datalink source")
-        self.source_id = config.id
-        self.source_name = config.name
-        self._server_id = str(config.settings["mcp_server_id"])
-        self._collection = config.settings.get("collection")
-        self._manager = manager
-
-    async def healthcheck(self) -> None:
-        status = next(
-            (
-                item for item in self._manager.statuses
-                if item.get("id") == self._server_id
-            ),
-            None,
-        )
-        if status is None:
-            raise KnowledgeSourceError(
-                f"DataLink MCP server {self._server_id!r} is not configured"
-            )
-        if status.get("status") != "connected":
-            raise KnowledgeSourceError(
-                f"DataLink MCP server {self._server_id!r} is "
-                f"{status.get('status', 'unavailable')}"
-            )
-
-    async def search(
-        self,
-        query: str,
-        *,
-        limit: int,
-        filters: Mapping[str, object] | None = None,
-    ) -> Sequence[KnowledgeHit]:
-        arguments: dict[str, Any] = {"query": query, "limit": limit}
-        if self._collection is not None:
-            arguments["collection"] = self._collection
-        if filters:
-            arguments["filters"] = dict(filters)
-        response = await self._call("knowledge_search", arguments)
-        data = _structured_payload(response)
-        results = data.get("hits", data.get("results"))
-        if not isinstance(results, list):
-            raise KnowledgeSourceError(
-                "DataLink search response must contain a hits or results array"
-            )
-        hits = []
-        for item in results[:limit]:
-            if not isinstance(item, Mapping):
-                raise KnowledgeSourceError("DataLink returned a malformed search result")
-            text_value = item.get("content", item.get("text", item.get("snippet")))
-            identifier = item.get("id")
-            if not isinstance(text_value, str) or not text_value.strip():
-                if not isinstance(identifier, str) or not identifier.strip():
-                    raise KnowledgeSourceError(
-                        "DataLink result must contain text or a fetchable id"
-                    )
-                fetched = await self._call("knowledge_fetch", {"id": identifier})
-                fetched_data = _structured_payload(fetched)
-                text_value = fetched_data.get("content", fetched_data.get("text"))
-                if not isinstance(text_value, str) or not text_value.strip():
-                    raise KnowledgeSourceError(
-                        "DataLink fetch response must contain non-empty content"
-                    )
-                item = {**item, **fetched_data}
-            uri = item.get("source_uri", item.get("uri"))
-            title = item.get("title", item.get("name"))
-            if not isinstance(uri, str) or not uri.strip():
-                raise KnowledgeSourceError("DataLink result is missing its source URI")
-            if not isinstance(title, str) or not title.strip():
-                title = uri
-            score = item.get("score", 0.0)
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
-                raise KnowledgeSourceError("DataLink result score must be numeric")
-            hits.append(KnowledgeHit(
-                text=text_value,
-                citation=KnowledgeCitation(
-                    source_id=self.source_id,
-                    source_name=self.source_name,
-                    uri=uri,
-                    title=title,
-                    location=(
-                        str(item["location"])
-                        if item.get("location") is not None
-                        else None
-                    ),
-                ),
-                score=float(score),
-                metadata={"remote_id": identifier} if identifier else None,
-            ))
-        return tuple(hits)
-
-    async def _call(
-        self,
-        tool_name: str,
-        arguments: Mapping[str, Any],
-    ) -> ToolOutput:
-        try:
-            result = await self._manager.call_tool(
-                self._server_id,
-                tool_name,
-                arguments,
-            )
-        except Exception as exc:
-            raise KnowledgeSourceError(
-                f"DataLink MCP call {tool_name!r} failed: {type(exc).__name__}: {exc}"
-            ) from exc
-        if result.is_error:
-            raise KnowledgeSourceError(
-                f"DataLink MCP call {tool_name!r} returned an error"
-            )
-        return result
-
-    async def aclose(self) -> None:
-        return None
-
-
-def _structured_payload(result: ToolOutput) -> Mapping[str, Any]:
-    if isinstance(result.structured_content, Mapping):
-        return result.structured_content
-    try:
-        payload = json.loads(result.text)
-    except json.JSONDecodeError as exc:
-        raise KnowledgeSourceError(
-            "DataLink MCP response must be structured JSON"
-        ) from exc
-    if not isinstance(payload, Mapping):
-        raise KnowledgeSourceError("DataLink MCP response must be a JSON object")
-    return payload
 
 
 async def _set_transaction_read_only(connection) -> None:
@@ -315,7 +240,9 @@ async def _set_transaction_read_only(connection) -> None:
 
 
 __all__ = [
-    "DataLinkMCPSource",
+    "DatabaseColumn",
     "DatabaseKnowledgeSource",
+    "DatabaseTableSchema",
     "KnowledgeSourceError",
+    "TablePreview",
 ]

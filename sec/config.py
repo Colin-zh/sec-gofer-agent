@@ -389,6 +389,7 @@ class EmbeddingSettings:
     model: str | None = None
     api_key: str | None = field(default=None, repr=False)
     request_timeout_seconds: float = 60.0
+    max_input_tokens: int = 512
 
     def __post_init__(self) -> None:
         for key, value in (
@@ -406,6 +407,8 @@ class EmbeddingSettings:
             raise ConfigError(
                 "embedding request timeout must be a positive finite number"
             )
+        if not isinstance(self.max_input_tokens, int) or isinstance(self.max_input_tokens, bool) or self.max_input_tokens < 1:
+            raise ConfigError("SEC_EMBEDDING_MAX_INPUT_TOKENS must be at least 1")
         if (self.base_url is None) != (self.model is None):
             raise ConfigError(
                 "SEC_EMBEDDING_BASE_URL and SEC_EMBEDDING_MODEL must be set together"
@@ -736,6 +739,11 @@ def _load_embedding_settings(values: Mapping[str, str]) -> EmbeddingSettings:
             values,
             "SEC_EMBEDDING_REQUEST_TIMEOUT_SECONDS",
             default=60.0,
+        ),
+        max_input_tokens=_positive_int(
+            values,
+            "SEC_EMBEDDING_MAX_INPUT_TOKENS",
+            default=512,
         ),
     )
 

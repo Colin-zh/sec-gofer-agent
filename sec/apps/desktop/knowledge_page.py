@@ -1,7 +1,13 @@
-"""Workspace knowledge configuration and document management UI."""
+"""工作区知识管理页：数据源 / 文件知识库 / DataLink 三个 tab。
+
+每个 tab 用子卡片列表组织，每张卡片带独立 Switch 开关；点击「进入」切到 tab
+内嵌套详情页：数据库来源展示表 schema 与数据预览，文件展示原文与切片效果，
+DataLink 展示 MCP 服务器状态。不再提供统一检索策略配置。
+"""
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
@@ -11,83 +17,120 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QCheckBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QStyle,
-    QSpinBox,
+    QScrollArea,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
+from sec.apps.desktop.switch import Switch
 from sec.knowledge.workspace import KnowledgeSourceConfig, WorkspaceKnowledgeConfig
+
+_STYLE = """
+QLabel { color: #202124; background: transparent; }
+QLabel#subtle { color: #8a9099; font-size: 11px; }
+QFrame#segmented { background: #eef0f3; border: 1px solid #e4e7ec; border-radius: 18px; }
+QPushButton#segment { background: transparent; color: #5b6472; border: 0; border-radius: 14px; padding: 7px 16px; font-weight: 500; }
+QPushButton#segment:hover { color: #202124; }
+QPushButton#segment:checked { background: white; color: #202124; font-weight: 600; border: 1px solid #e1e4e8; }
+QFrame#knowledgeCard { background: white; border: 1px solid #e1e4e8; border-radius: 10px; }
+QFrame#toolbarCard { background: #eef1f5; border: 1px solid #e1e4e8; border-radius: 10px; }
+QScrollArea, QWidget#listContent { background: transparent; border: 0; }
+QLineEdit, QComboBox { background: white; color: #202124; border: 1px solid #dfe3ea; border-radius: 7px; padding: 5px 8px; }
+QPlainTextEdit { background: white; color: #202124; border: 1px solid #dfe3ea; border-radius: 7px; padding: 10px 12px; }
+QPushButton { border-radius: 8px; }
+QCheckBox#switch { color: #414854; spacing: 7px; }
+QCheckBox#switch::indicator { width: 34px; height: 18px; border-radius: 9px; background: #c7ccd4; border: 1px solid #b9bec6; }
+QCheckBox#switch::indicator:checked { background: #3b82f6; border-color: #3b82f6; }
+"""
+
+
+def _clear_layout(layout) -> None:
+    while layout.count():
+        item = layout.takeAt(0)
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.deleteLater()
+        elif item.layout() is not None:
+            _clear_layout(item.layout())
+
+
+def _subtle(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("subtle")
+    label.setWordWrap(True)
+    return label
+
+
+def _card() -> tuple[QFrame, QVBoxLayout]:
+    frame = QFrame()
+    frame.setObjectName("knowledgeCard")
+    body = QVBoxLayout(frame)
+    body.setContentsMargins(14, 10, 14, 10)
+    body.setSpacing(6)
+    return frame, body
+
+
+def _scroll_page() -> tuple[QWidget, QVBoxLayout]:
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    content = QWidget()
+    content.setObjectName("listContent")
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(0, 0, 8, 0)
+    layout.setSpacing(10)
+    scroll.setWidget(content)
+    return scroll, layout
 
 
 class KnowledgePage(QWidget):
-    """Manage workspace knowledge sources, documents, and retrieval policy."""
+    """管理数据源、文件知识库与 DataLink；操作通过信号桥接到 SecRuntime。"""
 
     back_requested = Signal()
     refresh_requested = Signal()
     save_requested = Signal(object)
     test_source_requested = Signal(str)
-    preview_source_requested = Signal(str, str)
-    upload_requested = Signal(str, str)
+    upload_requested = Signal(str)
     delete_document_requested = Signal(str)
     preview_document_requested = Signal(str)
+    toggle_source_requested = Signal(str, bool)
+    toggle_document_requested = Signal(str, bool)
+    mcp_toggle_requested = Signal(str, bool)
+    schema_requested = Signal(str)
+    table_preview_requested = Signal(str, str)
 
     _SEGMENTS = (
         ("sources", "数据源"),
         ("files", "文件知识库"),
-        ("policy", "检索策略"),
+        ("datalink", "DataLink"),
     )
 
     def __init__(self) -> None:
         super().__init__()
         self._config = WorkspaceKnowledgeConfig()
-        self._mcp_servers: tuple[tuple[str, str], ...] = ()
-        self._documents_data: tuple[object, ...] = ()
-        self._retrieval_mode = "keyword"
-        self.setStyleSheet(
-            "QLabel { color: #202124; background: transparent; }"
-            "QLabel#subtle { color: #8a9099; font-size: 11px; }"
-            "QFrame#segmented { background: #eef0f3; border: 1px solid #e4e7ec;"
-            "border-radius: 18px; }"
-            "QPushButton#segment { background: transparent; color: #5b6472;"
-            "border: 0; border-radius: 14px; padding: 7px 16px;"
-            "font-weight: 500; }"
-            "QPushButton#segment:hover { color: #202124; }"
-            "QPushButton#segment:checked { background: white; color: #202124;"
-            "font-weight: 600; border: 1px solid #e1e4e8; }"
-            "QFrame#knowledgeCard { background: white; border: 1px solid #e1e4e8;"
-            "border-radius: 10px; }"
-            "QFrame#knowledgeForm { background: #eef1f5; border: 1px solid #e1e4e8;"
-            "border-radius: 10px; }"
-            "QListWidget { background: transparent; border: 0; outline: 0; }"
-            "QListWidget::item { background: white; color: #303640;"
-            "border: 1px solid #e1e4e8; border-radius: 8px;"
-            "padding: 10px 12px; margin: 3px 1px; }"
-            "QListWidget::item:selected { background: #edf2fa;"
-            "border-color: #a8b8cf; color: #202124; }"
-            "QScrollArea, QWidget#knowledgeScrollContent { background: transparent;"
-            "border: 0; }"
-            "QCheckBox { color: #414854; spacing: 7px; }"
-            "QSpinBox { background: white; color: #202124; padding: 5px 8px;"
-            "border: 1px solid #dfe3ea; border-radius: 7px; }"
-            "QPushButton { border-radius: 8px; }"
-        )
+        self._documents = ()
+        self._mcp_servers = ()
+        self._schema_tables = ()
+        self._detail_source_id = None
+        self._detail_document_id = None
+        self._detail_server_id = None
+        self.setStyleSheet(_STYLE)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+
         header = QHBoxLayout()
         back = QPushButton("返回对话")
         back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
@@ -100,12 +143,15 @@ class KnowledgePage(QWidget):
         header.addWidget(back)
         layout.addLayout(header)
 
-        subtitle = QLabel("管理工作区可检索的数据源、文件知识库和检索策略。")
+        subtitle = QLabel(
+            "数据库连接、上传文件和 MCP 服务各自成为一张子卡片，可独立开关；"
+            "对话中按需自动检索，无需统一策略配置。"
+        )
         subtitle.setObjectName("subtle")
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
 
-        self._status = QLabel("知识管理默认关闭。")
+        self._status = QLabel("")
         self._status.setObjectName("subtle")
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
@@ -114,34 +160,11 @@ class KnowledgePage(QWidget):
         self._stack = QStackedWidget()
         self._stack.addWidget(self._build_sources_page())
         self._stack.addWidget(self._build_files_page())
-        self._stack.addWidget(self._build_policy_page())
+        self._stack.addWidget(self._build_datalink_page())
         layout.addWidget(self._stack, 1)
 
-        footer = QHBoxLayout()
-        footer.addStretch()
-        self._save = QPushButton("保存配置")
-        self._save.setObjectName("primary")
-        footer.addWidget(self._save)
-        layout.addLayout(footer)
-
-        self._add_source.clicked.connect(self._prompt_add_source)
-        self._edit_source.clicked.connect(self._edit_selected_source)
-        self._toggle_source.clicked.connect(self._toggle_selected_source)
-        self._remove_source.clicked.connect(self._remove_selected_source)
-        self._test_source.clicked.connect(self._test_selected_source)
-        self._upload.clicked.connect(self._upload_file)
-        self._delete_document.clicked.connect(self._delete_selected_document)
-        self._refresh.clicked.connect(self.refresh_requested)
-        self._save.clicked.connect(self._save_config)
-        self._sources.currentRowChanged.connect(self._update_actions)
-        self._documents.currentRowChanged.connect(self._update_actions)
-        self._file_source.currentIndexChanged.connect(self._render_documents)
-        self._preview_source.clicked.connect(self._preview_selected_source)
-        self._preview_file.clicked.connect(self._preview_file_source)
-        self._preview_document.clicked.connect(self._preview_selected_document)
         self._segments["sources"].setChecked(True)
         self._stack.setCurrentIndex(0)
-        self._update_actions()
 
     def _build_segmented(self) -> QFrame:
         container = QFrame()
@@ -167,360 +190,517 @@ class KnowledgePage(QWidget):
 
     def _build_sources_page(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(10)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
 
-        card = QFrame()
-        card.setObjectName("knowledgeCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(14, 12, 14, 12)
-        heading = QLabel("第一步 · 创建并接入知识来源")
-        heading.setStyleSheet("font-weight: 600;")
-        card_layout.addWidget(heading)
-        description = QLabel(
-            "数据库使用只读表白名单，DataLink 复用 MCP Server；创建时配置访问方式，"
-            "之后可测试连接并预览检索结果。"
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbarCard")
+        row = QHBoxLayout(toolbar)
+        row.setContentsMargins(12, 12, 12, 12)
+        row.setSpacing(8)
+        note = QLabel("一个数据库连接 = 一张卡片；只读查询其表的 schema 与数据预览。")
+        note.setObjectName("subtle")
+        note.setWordWrap(True)
+        row.addWidget(note, 1)
+        self._add_source = QPushButton("添加数据源")
+        self._add_source.setObjectName("primary")
+        self._add_source.clicked.connect(self._prompt_add_source)
+        self._source_refresh = QPushButton("刷新")
+        self._source_refresh.clicked.connect(self.refresh_requested)
+        row.addWidget(self._add_source)
+        row.addWidget(self._source_refresh)
+        page_layout.addWidget(toolbar)
+
+        self._sources_stack = QStackedWidget()
+        self._sources_list, self._sources_cards = _scroll_page()
+        self._sources_stack.addWidget(self._sources_list)
+        self._sources_stack.addWidget(self._build_source_detail())
+        page_layout.addWidget(self._sources_stack, 1)
+        return page
+
+    def _build_source_detail(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        nav = QHBoxLayout()
+        back = QPushButton("返回数据源列表")
+        back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
+        back.clicked.connect(
+            lambda: self._sources_stack.setCurrentIndex(0)
         )
-        description.setObjectName("subtle")
-        description.setWordWrap(True)
-        card_layout.addWidget(description)
-        actions = QHBoxLayout()
-        self._add_source = QPushButton("添加来源")
-        self._edit_source = QPushButton("配置/编辑")
-        self._toggle_source = QPushButton("启用/停用")
-        self._remove_source = QPushButton("移除来源")
-        self._test_source = QPushButton("测试连接")
-        for button in (
-            self._add_source,
-            self._edit_source,
-            self._toggle_source,
-            self._remove_source,
-            self._test_source,
-        ):
-            actions.addWidget(button)
-        actions.addStretch()
-        card_layout.addLayout(actions)
-        self._sources = QListWidget()
-        card_layout.addWidget(self._sources, 1)
+        nav.addWidget(back)
+        nav.addStretch()
+        self._detail_source_title = QLabel("")
+        self._detail_source_title.setStyleSheet("font-weight: 600;")
+        nav.addWidget(self._detail_source_title)
+        layout.addLayout(nav)
+
+        self._schema_label = QLabel("")
+        self._schema_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._schema_label.setWordWrap(True)
+        layout.addWidget(self._schema_label)
+
         preview_row = QHBoxLayout()
-        self._source_query = QLineEdit()
-        self._source_query.setPlaceholderText(
-            "输入检索词，预览数据库查询或 DataLink 返回内容"
-        )
-        self._preview_source = QPushButton("检索预览")
-        preview_row.addWidget(self._source_query, 1)
-        preview_row.addWidget(self._preview_source)
-        card_layout.addLayout(preview_row)
-        self._source_preview = QPlainTextEdit()
-        self._source_preview.setReadOnly(True)
-        self._source_preview.setPlaceholderText(
-            "选择数据库或 DataLink 来源并输入检索词，预览命中结果。"
-        )
-        self._source_preview.setMaximumHeight(180)
-        card_layout.addWidget(self._source_preview)
-        layout.addWidget(card, 1)
+        preview_row.addWidget(QLabel("选择表"))
+        self._table_combo = QComboBox()
+        self._table_combo.currentIndexChanged.connect(self._preview_selected_table)
+        preview_row.addWidget(self._table_combo, 1)
+        self._preview_table = QPushButton("预览数据")
+        self._preview_table.clicked.connect(self._preview_selected_table)
+        preview_row.addWidget(self._preview_table)
+        layout.addLayout(preview_row)
+
+        self._table_preview = QPlainTextEdit()
+        self._table_preview.setReadOnly(True)
+        self._table_preview.setPlaceholderText("选择表后点击「预览数据」查看只读采样。")
+        layout.addWidget(self._table_preview, 1)
         return page
 
     def _build_files_page(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 0, 0)
-        card = QFrame()
-        card.setObjectName("knowledgeCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(14, 12, 14, 12)
-        heading = QLabel("第二步 · 上传、切片与索引预览")
-        heading.setStyleSheet("font-weight: 600;")
-        card_layout.addWidget(heading)
-        description = QLabel(
-            "支持 TXT、CSV、XLSX、Parquet 和 PDF。上传后查看实际切片，并用查询词"
-            "对比向量/关键词检索结果。原件按当前存储模式保存在对象存储或工作区。"
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
+
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbarCard")
+        row = QHBoxLayout(toolbar)
+        row.setContentsMargins(12, 12, 12, 12)
+        row.setSpacing(8)
+        note = QLabel(
+            "上传 TXT、CSV、XLSX、Parquet 或 PDF，后台自动解析、切片并索引；"
+            "每个文件成为一张子卡片。"
         )
-        description.setObjectName("subtle")
-        description.setWordWrap(True)
-        card_layout.addWidget(description)
-        source_row = QHBoxLayout()
-        source_row.addWidget(QLabel("文件知识库"))
-        self._file_source = QComboBox()
-        source_row.addWidget(self._file_source, 1)
-        card_layout.addLayout(source_row)
-        actions = QHBoxLayout()
+        note.setObjectName("subtle")
+        note.setWordWrap(True)
+        row.addWidget(note, 1)
         self._upload = QPushButton("上传文件")
-        self._preview_document = QPushButton("查看切片")
-        self._delete_document = QPushButton("删除文档")
-        self._refresh = QPushButton("刷新")
-        for button in (
-            self._upload,
-            self._preview_document,
-            self._delete_document,
-            self._refresh,
-        ):
-            actions.addWidget(button)
-        actions.addStretch()
-        card_layout.addLayout(actions)
-        self._documents = QListWidget()
-        card_layout.addWidget(self._documents, 1)
-        preview_row = QHBoxLayout()
-        self._file_query = QLineEdit()
-        self._file_query.setPlaceholderText("输入问题或关键词，预览检索命中")
-        self._preview_file = QPushButton("检索预览")
-        preview_row.addWidget(self._file_query, 1)
-        preview_row.addWidget(self._preview_file)
-        card_layout.addLayout(preview_row)
-        self._file_preview = QPlainTextEdit()
-        self._file_preview.setReadOnly(True)
-        self._file_preview.setPlaceholderText(
-            "选择文件查看切片，或输入检索词预览向量检索结果。"
-        )
-        self._file_preview.setMaximumHeight(220)
-        card_layout.addWidget(self._file_preview)
-        layout.addWidget(card)
+        self._upload.setObjectName("primary")
+        self._upload.clicked.connect(self._upload_file)
+        self._file_refresh = QPushButton("刷新")
+        self._file_refresh.clicked.connect(self.refresh_requested)
+        row.addWidget(self._upload)
+        row.addWidget(self._file_refresh)
+        page_layout.addWidget(toolbar)
+
+        self._files_stack = QStackedWidget()
+        self._files_list, self._document_cards = _scroll_page()
+        self._files_stack.addWidget(self._files_list)
+        self._files_stack.addWidget(self._build_document_detail())
+        page_layout.addWidget(self._files_stack, 1)
         return page
 
-    def _build_policy_page(self) -> QWidget:
+    def _build_document_detail(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+        nav = QHBoxLayout()
+        back = QPushButton("返回文件列表")
+        back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
+        back.clicked.connect(lambda: self._files_stack.setCurrentIndex(0))
+        nav.addWidget(back)
+        nav.addStretch()
+        self._detail_document_title = QLabel("")
+        self._detail_document_title.setStyleSheet("font-weight: 600;")
+        nav.addWidget(self._detail_document_title)
+        layout.addLayout(nav)
 
-        card = QFrame()
-        card.setObjectName("knowledgeCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(16, 14, 16, 14)
-        heading = QLabel("第三步 · 工作区检索策略")
-        heading.setStyleSheet("font-weight: 600;")
-        card_layout.addWidget(heading)
-        form = QFormLayout()
-        self._enabled = QCheckBox("启用工作区知识检索")
-        self._top_k = QSpinBox()
-        self._top_k.setRange(1, 100)
-        self._budget = QSpinBox()
-        self._budget.setRange(128, 100_000)
-        form.addRow("检索状态", self._enabled)
-        form.addRow("最多返回结果数", self._top_k)
-        form.addRow("证据 Token 预算", self._budget)
-        card_layout.addLayout(form)
-        self._retrieval_mode_label = QLabel("当前检索方式：关键词检索")
-        self._retrieval_mode_label.setObjectName("subtle")
-        card_layout.addWidget(self._retrieval_mode_label)
-        self._chat_usage = QLabel(
-            "第四步 · 保存启用后，对话 Agent 可调用 knowledge_search 获取证据并作为"
-            "上下文；检索结果会附带来源引用。工作区关闭或来源停用时不会参与对话检索。"
-        )
-        self._chat_usage.setObjectName("subtle")
-        self._chat_usage.setWordWrap(True)
-        card_layout.addWidget(self._chat_usage)
-        layout.addWidget(card)
+        original_label = QLabel("原文预览")
+        original_label.setStyleSheet("font-weight: 600;")
+        layout.addWidget(original_label)
+        self._document_original = QPlainTextEdit()
+        self._document_original.setReadOnly(True)
+        layout.addWidget(self._document_original, 1)
 
-        sync_card = QFrame()
-        sync_card.setObjectName("knowledgeCard")
-        sync_layout = QVBoxLayout(sync_card)
-        sync_layout.setContentsMargins(16, 14, 16, 14)
-        sync_title = QLabel("同步策略")
-        sync_title.setStyleSheet("font-weight: 600;")
-        sync_layout.addWidget(sync_title)
-        sync_note = QLabel(
-            "数据库和 DataLink 来源在检索时实时查询。文件知识库当前通过手动上传更新；"
-            "目录监视和定时/后台同步尚未启用。"
+        chunk_label = QLabel("切片效果")
+        chunk_label.setStyleSheet("font-weight: 600;")
+        layout.addWidget(chunk_label)
+        self._document_chunks = QPlainTextEdit()
+        self._document_chunks.setReadOnly(True)
+        layout.addWidget(self._document_chunks, 1)
+        return page
+
+    def _build_datalink_page(self) -> QWidget:
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
+
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbarCard")
+        row = QHBoxLayout(toolbar)
+        row.setContentsMargins(12, 12, 12, 12)
+        note = QLabel(
+            "每个 MCP 服务器一张卡片；开关直接控制其在对话中暴露的数据查询接口。"
         )
-        sync_note.setObjectName("subtle")
-        sync_note.setWordWrap(True)
-        sync_layout.addWidget(sync_note)
-        layout.addWidget(sync_card)
+        note.setObjectName("subtle")
+        note.setWordWrap(True)
+        row.addWidget(note, 1)
+        self._mcp_refresh = QPushButton("刷新")
+        self._mcp_refresh.clicked.connect(self.refresh_requested)
+        row.addWidget(self._mcp_refresh)
+        page_layout.addWidget(toolbar)
+
+        self._datalink_stack = QStackedWidget()
+        self._datalink_list, self._mcp_cards = _scroll_page()
+        self._datalink_stack.addWidget(self._datalink_list)
+        self._datalink_stack.addWidget(self._build_datalink_detail())
+        page_layout.addWidget(self._datalink_stack, 1)
+        return page
+
+    def _build_datalink_detail(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        nav = QHBoxLayout()
+        back = QPushButton("返回服务器列表")
+        back.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
+        back.clicked.connect(lambda: self._datalink_stack.setCurrentIndex(0))
+        nav.addWidget(back)
+        nav.addStretch()
+        self._detail_server_title = QLabel("")
+        self._detail_server_title.setStyleSheet("font-weight: 600;")
+        nav.addWidget(self._detail_server_title)
+        layout.addLayout(nav)
+        self._mcp_detail = QLabel("")
+        self._mcp_detail.setTextFormat(Qt.TextFormat.PlainText)
+        self._mcp_detail.setWordWrap(True)
+        layout.addWidget(self._mcp_detail)
         layout.addStretch()
         return page
+
+    # ------------------------------------------------------------------ data
 
     def set_data(self, data: object) -> None:
         if not isinstance(data, dict):
             return
-        mcp_servers = data.get("mcp_servers", ())
         self._mcp_servers = tuple(
-            (str(server.get("id", "")), str(server.get("name", server.get("id", ""))))
-            for server in mcp_servers
+            server for server in data.get("mcp_servers", ())
             if isinstance(server, dict)
         )
-        self._documents_data = tuple(data.get("documents", ()))
-        self._retrieval_mode = str(data.get("retrieval_mode", "keyword"))
-        self._retrieval_mode_label.setText(
-            "当前检索方式：" + (
-                "关键词 + 向量混合检索"
-                if self._retrieval_mode == "hybrid_vector"
-                else "关键词检索"
-            )
-        )
+        self._documents = tuple(data.get("documents", ()))
         config = data.get("config")
         if isinstance(config, WorkspaceKnowledgeConfig):
             self._config = config
-            self._enabled.setChecked(config.enabled)
-            self._top_k.setValue(config.top_k)
-            self._budget.setValue(config.token_budget)
-            self._sources.clear()
-            current_source_id = self._file_source.currentData()
-            self._file_source.blockSignals(True)
-            self._file_source.clear()
-            source_status = data.get("source_status", {})
-            for source in config.sources:
-                status = (
-                    source_status.get(source.id, "")
-                    if isinstance(source_status, dict)
-                    else ""
-                )
-                label = (
-                    f"{source.name} · {source.kind} · "
-                    f"{'启用' if source.enabled else '停用'}"
-                )
-                if status:
-                    label += f" · {status}"
-                item = QListWidgetItem(label)
-                item.setData(Qt.ItemDataRole.UserRole, source.id)
-                item.setData(Qt.ItemDataRole.UserRole + 1, source.kind)
-                item.setData(Qt.ItemDataRole.UserRole + 2, source.enabled)
-                self._sources.addItem(item)
-                if source.kind == "file_kb":
-                    self._file_source.addItem(source.name, source.id)
-            if current_source_id is not None:
-                index = self._file_source.findData(current_source_id)
-                if index >= 0:
-                    self._file_source.setCurrentIndex(index)
-            self._file_source.blockSignals(False)
 
+        self._render_sources()
         self._render_documents()
-        self._status.setText(str(data.get("message", "配置已加载。")))
-        self._update_actions()
-
-    def _render_documents(self, *_args: object) -> None:
-        selected_source_id = self._file_source.currentData()
-        self._documents.clear()
-        for document in self._documents_data:
-            if selected_source_id is not None and document.source_id != selected_source_id:
-                continue
-            label = (
-                f"{document.filename} · {document.status} · "
-                f"{document.chunk_count} 个片段"
-            )
-            if document.error:
-                label += f" · {document.error}"
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, document.id)
-            item.setData(Qt.ItemDataRole.UserRole + 1, document.source_id)
-            self._documents.addItem(item)
-        self._update_actions()
+        self._render_mcp()
+        message = str(data.get("message", ""))
+        if message:
+            self._status.setText(message)
+            self._status.setStyleSheet("color: #8a9099;")
 
     def set_result(self, message: str, kind: str) -> None:
+        if not message:
+            return
         self._status.setText(message)
         self._status.setStyleSheet(
-            "color: #b42318;" if kind == "error" else "color: #8a9099;"
+            "color: #b42318;" if kind == "error" else "color: #1a7f37;"
         )
+        # 无论成败，结束上传中的状态。
+        self._upload.setEnabled(True)
+        self._upload.setText("上传文件")
 
-    def _prompt_add_source(self) -> None:
-        source = self._source_dialog()
+    # ------------------------------------------------------------- rendering
+
+    def _render_sources(self) -> None:
+        _clear_layout(self._sources_cards)
+        database_sources = [
+            source for source in self._config.sources if source.kind == "database"
+        ]
+        if not database_sources:
+            self._sources_cards.addWidget(
+                _subtle("暂无数据库来源。点击「添加数据源」创建一个只读数据库连接。")
+            )
+        for source in database_sources:
+            frame, body = _card()
+            row = QHBoxLayout()
+            title = QLabel(source.name)
+            title.setStyleSheet("font-weight: 600; color: #202124;")
+            row.addWidget(title, 1)
+            switch = Switch()
+            switch.setChecked(source.enabled)
+            switch.toggled.connect(
+                lambda checked, sid=source.id: self.toggle_source_requested.emit(
+                    sid, checked
+                )
+            )
+            row.addWidget(switch)
+            body.addLayout(row)
+            tables = tuple(source.settings.get("tables", ()))
+            body.addWidget(_subtle(
+                f"只读数据库 · 允许 {len(tables)} 张表：{', '.join(tables) if tables else '—'}"
+            ))
+            actions = QHBoxLayout()
+            test = QPushButton("测试连接")
+            test.clicked.connect(
+                lambda _checked=False, sid=source.id: self.test_source_requested.emit(sid)
+            )
+            enter = QPushButton("进入详情")
+            enter.setObjectName("primary")
+            enter.clicked.connect(
+                lambda _checked=False, sid=source.id: self._enter_source(sid)
+            )
+            remove = QPushButton("移除")
+            remove.clicked.connect(
+                lambda _checked=False, sid=source.id: self._remove_source(sid)
+            )
+            actions.addWidget(test)
+            actions.addWidget(enter)
+            actions.addWidget(remove)
+            actions.addStretch()
+            body.addLayout(actions)
+            self._sources_cards.addWidget(frame)
+        self._sources_cards.addStretch()
+
+    def _render_documents(self, *_args: object) -> None:
+        _clear_layout(self._document_cards)
+        documents = tuple(self._documents)
+        if not documents:
+            self._document_cards.addWidget(
+                _subtle("还没有文件。点击「上传文件」自动解析、切片并索引。")
+            )
+        for document in documents:
+            frame, body = _card()
+            row = QHBoxLayout()
+            title = QLabel(document.filename)
+            title.setStyleSheet("font-weight: 600; color: #202124;")
+            row.addWidget(title, 1)
+            switch = Switch()
+            switch.setChecked(document.enabled)
+            switch.toggled.connect(
+                lambda checked, did=document.id: self.toggle_document_requested.emit(
+                    did, checked
+                )
+            )
+            row.addWidget(switch)
+            body.addLayout(row)
+            meta = f"{document.status} · {document.chunk_count} 个片段"
+            if document.error:
+                meta += f" · {document.error}"
+            body.addWidget(_subtle(meta))
+            actions = QHBoxLayout()
+            enter = QPushButton("进入详情")
+            enter.setObjectName("primary")
+            enter.clicked.connect(
+                lambda _checked=False, did=document.id: self._enter_document(did)
+            )
+            delete = QPushButton("删除")
+            delete.clicked.connect(
+                lambda _checked=False, did=document.id: self.delete_document_requested.emit(
+                    did
+                )
+            )
+            actions.addWidget(enter)
+            actions.addWidget(delete)
+            actions.addStretch()
+            body.addLayout(actions)
+            self._document_cards.addWidget(frame)
+        self._document_cards.addStretch()
+
+    def _render_mcp(self) -> None:
+        _clear_layout(self._mcp_cards)
+        if not self._mcp_servers:
+            self._mcp_cards.addWidget(
+                _subtle("暂无 MCP 服务器。请在「工具管理」中配置 MCP Server。")
+            )
+        for server in self._mcp_servers:
+            server_id = str(server.get("server_id") or server.get("id") or "")
+            name = str(server.get("name") or server_id or "未命名")
+            enabled = bool(server.get("enabled", False))
+            status = str(server.get("status", "unknown"))
+            frame, body = _card()
+            row = QHBoxLayout()
+            title = QLabel(name)
+            title.setStyleSheet("font-weight: 600; color: #202124;")
+            row.addWidget(title, 1)
+            switch = Switch()
+            switch.setChecked(enabled)
+            switch.toggled.connect(
+                lambda checked, sid=server_id: self.mcp_toggle_requested.emit(
+                    sid, checked
+                )
+            )
+            row.addWidget(switch)
+            body.addLayout(row)
+            body.addWidget(_subtle(f"服务器 ID：{server_id} · 状态：{status}"))
+            actions = QHBoxLayout()
+            detail = QPushButton("查看状态")
+            detail.clicked.connect(
+                lambda _checked=False, sid=server_id, sname=name, st=status: (
+                    self._enter_mcp(sid, sname, st)
+                )
+            )
+            actions.addWidget(detail)
+            actions.addStretch()
+            body.addLayout(actions)
+            self._mcp_cards.addWidget(frame)
+        self._mcp_cards.addStretch()
+
+    # ------------------------------------------------------------ navigation
+
+    def _enter_source(self, source_id: str) -> None:
+        source = next(
+            (item for item in self._config.sources if item.id == source_id), None
+        )
         if source is None:
             return
-        self._replace_source(source)
+        self._detail_source_id = source_id
+        self._detail_source_title.setText(source.name)
+        self._schema_tables = ()
+        self._schema_label.setText("正在读取表结构…")
+        self._table_combo.clear()
+        self._table_preview.clear()
+        self._sources_stack.setCurrentIndex(1)
+        self.schema_requested.emit(source_id)
 
-    def _edit_selected_source(self) -> None:
-        item = self._sources.currentItem()
-        if item is None:
-            return
-        source_id = str(item.data(Qt.ItemDataRole.UserRole))
-        existing = next(
-            (source for source in self._config.sources if source.id == source_id),
-            None,
+    def _enter_document(self, document_id: str) -> None:
+        document = next(
+            (item for item in self._documents if item.id == document_id), None
         )
-        if existing is None:
+        self._detail_document_id = document_id
+        self._detail_document_title.setText(
+            document.filename if document is not None else ""
+        )
+        self._document_original.setPlainText("正在读取原文…")
+        self._document_chunks.setPlainText("正在读取切片…")
+        self._files_stack.setCurrentIndex(1)
+        self.preview_document_requested.emit(document_id)
+
+    def _enter_mcp(self, server_id: str, name: str, status: str) -> None:
+        self._detail_server_id = server_id
+        self._detail_server_title.setText(name)
+        self._mcp_detail.setText(
+            f"服务器 ID：{server_id}\n当前状态：{status}\n\n"
+            "DataLink 直接暴露该 MCP 服务器的数据查询接口；开关关闭后其工具将从"
+            "对话能力中移除。"
+        )
+        self._datalink_stack.setCurrentIndex(1)
+
+    def _preview_selected_table(self, *_args: object) -> None:
+        table_name = self._table_combo.currentData()
+        if not table_name or self._detail_source_id is None:
             return
-        source = self._source_dialog(existing)
+        self._table_preview.setPlainText("正在读取只读数据预览…")
+        self.table_preview_requested.emit(self._detail_source_id, str(table_name))
+
+    # --------------------------------------------------------------- preview
+
+    def set_preview(self, data: object) -> None:
+        if not isinstance(data, dict):
+            return
+        kind = data.get("kind")
+        if kind == "error":
+            message = str(data.get("message", "预览失败。"))
+            self._schema_label.setText(message)
+            self._table_preview.setPlainText(message)
+            self._document_original.setPlainText(message)
+            self._document_chunks.setPlainText(message)
+            self.set_result(message, "error")
+            return
+        if kind == "schema":
+            tables = tuple(data.get("schema", ()))
+            self._schema_tables = tables
+            self._table_combo.blockSignals(True)
+            self._table_combo.clear()
+            for table in tables:
+                self._table_combo.addItem(table.table, table.table)
+            self._table_combo.blockSignals(False)
+            if not tables:
+                self._schema_label.setText("该数据源没有可访问的表。")
+            else:
+                self._schema_label.setText(
+                    f"共 {len(tables)} 张表，选择后点击「预览数据」查看只读采样。"
+                )
+                self._preview_selected_table()
+            return
+        if kind == "table":
+            preview = data.get("preview")
+            if preview is None:
+                return
+            self._table_preview.setPlainText(self._render_table_preview(preview))
+            return
+        if kind == "document":
+            self._render_document_preview(data)
+            return
+
+    def _render_table_preview(self, preview) -> str:
+        columns = tuple(getattr(preview, "columns", ()))
+        rows = tuple(getattr(preview, "rows", ()))
+        lines = [f"表：{getattr(preview, 'table', '')} · {len(rows)} 行"]
+        if columns:
+            lines.append(" | ".join(str(column) for column in columns))
+        for row in rows:
+            lines.append(" | ".join(str(value) for value in row))
+        return "\n".join(lines)
+
+    def _render_document_preview(self, data: dict) -> None:
+        sections = tuple(data.get("sections", ()))
+        chunks = tuple(data.get("chunks", ()))
+        original_lines = []
+        for section in sections:
+            location = f" · {section.location}" if getattr(section, "location", None) else ""
+            original_lines.append(
+                f"[原文{location}]\n{getattr(section, 'text', '')}"
+            )
+        self._document_original.setPlainText(
+            "\n\n".join(original_lines) if original_lines else "该文件无可预览原文。"
+        )
+        if not chunks:
+            self._document_chunks.setPlainText("该文档尚无可预览的已索引切片。")
+            return
+        chunk_lines = [f"切片预览：当前显示前 {len(chunks)} 段"]
+        for chunk in chunks:
+            location = f" · {chunk.location}" if getattr(chunk, "location", None) else ""
+            chunk_lines.append(
+                f"\n[切片 {chunk.chunk_index + 1}{location}]\n{chunk.text}"
+            )
+        self._document_chunks.setPlainText("\n".join(chunk_lines))
+
+    # ---------------------------------------------------------------- actions
+
+    def _prompt_add_source(self) -> None:
+        source = self._source_dialog(None)
         if source is not None:
             self._replace_source(source)
 
     def _source_dialog(
         self,
-        existing: KnowledgeSourceConfig | None = None,
+        existing: KnowledgeSourceConfig | None,
     ) -> KnowledgeSourceConfig | None:
         dialog = QDialog(self)
-        dialog.setWindowTitle("配置知识来源" if existing else "添加知识来源")
+        dialog.setWindowTitle("配置数据源" if existing else "添加数据源")
+        dialog.setStyleSheet(_STYLE)
         dialog.setMinimumWidth(460)
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
         name = QLineEdit(existing.name if existing else "")
-        kind = QComboBox()
-        kind_options = (
-            ("只读数据库", "database"),
-            ("文件知识库", "file_kb"),
-            ("DataLink（MCP）", "datalink"),
-        )
-        for label, kind_value in kind_options:
-            kind.addItem(label, kind_value)
-        if existing is not None:
-            kind.setCurrentIndex(kind.findData(existing.kind))
-            kind.setEnabled(False)
-        form.addRow("知识库名称", name)
-        form.addRow("知识库类型", kind)
-        layout.addLayout(form)
-
-        detail = QStackedWidget()
-        database_page = QWidget()
-        database_form = QFormLayout(database_page)
+        form.addRow("数据源名称", name)
         url_env = QLineEdit()
         tables = QPlainTextEdit()
-        tables.setPlaceholderText("每行一个表名；只允许这些表参与检索")
+        tables.setPlaceholderText("每行一个表名；只允许这些表参与只读查询")
         tables.setMaximumHeight(100)
-        database_note = QLabel(
+        database_note = _subtle(
             "连接 URL 只从指定环境变量读取；请使用只读数据库账号。"
         )
-        database_note.setObjectName("subtle")
-        database_note.setWordWrap(True)
-        database_form.addRow("URL 环境变量名", url_env)
-        database_form.addRow("允许检索的表", tables)
-        database_form.addRow(database_note)
-        detail.addWidget(database_page)
-
-        file_page = QWidget()
-        file_layout = QVBoxLayout(file_page)
-        file_note = QLabel(
-            "创建后在“文件与索引”页上传 TXT、CSV、XLSX、Parquet 或 PDF，"
-            "再查看切片与检索预览。"
-        )
-        file_note.setObjectName("subtle")
-        file_note.setWordWrap(True)
-        file_layout.addWidget(file_note)
-        detail.addWidget(file_page)
-
-        datalink_page = QWidget()
-        datalink_form = QFormLayout(datalink_page)
-        mcp_server = QComboBox()
-        for server_id, server_name in self._mcp_servers:
-            mcp_server.addItem(f"{server_name} ({server_id})", server_id)
-        if not self._mcp_servers:
-            mcp_server.addItem("请先在工具管理中配置 MCP Server", "")
-            mcp_server.setEnabled(False)
-        datalink_form.addRow("MCP Server", mcp_server)
-        detail.addWidget(datalink_page)
+        form.addRow("URL 环境变量名", url_env)
+        form.addRow("允许查询的表", tables)
+        form.addRow(database_note)
+        layout.addLayout(form)
 
         if existing is not None:
-            if existing.kind == "database":
-                url_env.setText(str(existing.settings.get("url_env", "")))
-                tables.setPlainText(
-                    "\n".join(str(table) for table in existing.settings.get("tables", ()))
-                )
-            elif existing.kind == "datalink":
-                server_index = mcp_server.findData(
-                    existing.settings.get("mcp_server_id", "")
-                )
-                if server_index < 0:
-                    mcp_server.addItem(
-                        str(existing.settings.get("mcp_server_id", "")),
-                        existing.settings.get("mcp_server_id", ""),
-                    )
-                    server_index = mcp_server.count() - 1
-                mcp_server.setCurrentIndex(server_index)
-        kind.currentIndexChanged.connect(detail.setCurrentIndex)
-        detail.setCurrentIndex(kind.currentIndex())
-        layout.addWidget(detail)
+            url_env.setText(str(existing.settings.get("url_env", "")))
+            tables.setPlainText(
+                "\n".join(str(table) for table in existing.settings.get("tables", ()))
+            )
+
         buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save
-            | QDialogButtonBox.StandardButton.Cancel
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -530,53 +710,26 @@ class KnowledgePage(QWidget):
 
         name_value = name.text().strip()
         if not name_value:
-            QMessageBox.warning(self, "来源配置无效", "知识库名称不能为空。")
+            QMessageBox.warning(self, "数据源配置无效", "数据源名称不能为空。")
             return None
-        source_kind = str(kind.currentData())
+        source_id = existing.id if existing else uuid4().hex[:12]
         try:
-            source_id = existing.id if existing else uuid4().hex[:12]
-            if source_kind == "database":
-                table_names = [
-                    table.strip()
-                    for line in tables.toPlainText().splitlines()
-                    for table in line.split(",")
-                    if table.strip()
-                ]
-                source = KnowledgeSourceConfig(
-                    id=source_id,
-                    name=name_value,
-                    kind="database",
-                    enabled=existing.enabled if existing else True,
-                    settings={"url_env": url_env.text().strip(), "tables": table_names},
-                )
-            elif source_kind == "file_kb":
-                source = KnowledgeSourceConfig(
-                    id=source_id,
-                    name=name_value,
-                    kind="file_kb",
-                    enabled=existing.enabled if existing else True,
-                    settings=dict(existing.settings) if existing else {},
-                )
-            else:
-                server_id = str(mcp_server.currentData() or "")
-                if not server_id:
-                    QMessageBox.warning(
-                        self,
-                        "无法添加 DataLink",
-                        "请先在工具管理中配置并启用 MCP 服务。",
-                    )
-                    return
-                source = KnowledgeSourceConfig(
-                    id=source_id,
-                    name=name_value,
-                    kind="datalink",
-                    enabled=existing.enabled if existing else True,
-                    settings={"mcp_server_id": server_id},
-                )
+            table_names = [
+                table.strip()
+                for line in tables.toPlainText().splitlines()
+                for table in line.split(",")
+                if table.strip()
+            ]
+            return KnowledgeSourceConfig(
+                id=source_id,
+                name=name_value,
+                kind="database",
+                enabled=existing.enabled if existing else True,
+                settings={"url_env": url_env.text().strip(), "tables": table_names},
+            )
         except (TypeError, ValueError) as error:
-            QMessageBox.warning(self, "来源配置无效", str(error))
+            QMessageBox.warning(self, "数据源配置无效", str(error))
             return None
-        return source
 
     def _replace_source(self, source: KnowledgeSourceConfig) -> None:
         sources = tuple(
@@ -585,20 +738,10 @@ class KnowledgePage(QWidget):
         )
         if not any(candidate.id == source.id for candidate in self._config.sources):
             sources = (*sources, source)
-        self._config = WorkspaceKnowledgeConfig(
-            enabled=self._enabled.isChecked(),
-            sources=sources,
-            top_k=self._top_k.value(),
-            token_budget=self._budget.value(),
-            sync_interval_minutes=self._config.sync_interval_minutes,
-        )
+        self._config = WorkspaceKnowledgeConfig(sources=sources)
         self._save_config()
 
-    def _remove_selected_source(self) -> None:
-        item = self._sources.currentItem()
-        if item is None:
-            return
-        source_id = item.data(Qt.ItemDataRole.UserRole)
+    def _remove_source(self, source_id: str) -> None:
         source = next(
             (candidate for candidate in self._config.sources if candidate.id == source_id),
             None,
@@ -614,184 +757,17 @@ class KnowledgePage(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self._config = WorkspaceKnowledgeConfig(
-            enabled=self._enabled.isChecked(),
             sources=tuple(
-                source for source in self._config.sources if source.id != source_id
-            ),
-            top_k=self._config.top_k,
-            token_budget=self._config.token_budget,
-            sync_interval_minutes=self._config.sync_interval_minutes,
-        )
-        self._save_config()
-
-    def _toggle_selected_source(self) -> None:
-        item = self._sources.currentItem()
-        if item is None:
-            return
-        source_id = item.data(Qt.ItemDataRole.UserRole)
-        self._config = WorkspaceKnowledgeConfig(
-            enabled=self._enabled.isChecked(),
-            sources=tuple(
-                KnowledgeSourceConfig(
-                    id=source.id,
-                    name=source.name,
-                    kind=source.kind,
-                    enabled=not source.enabled if source.id == source_id else source.enabled,
-                    settings=source.settings,
-                )
-                for source in self._config.sources
-            ),
-            top_k=self._config.top_k,
-            token_budget=self._config.token_budget,
-            sync_interval_minutes=self._config.sync_interval_minutes,
+                candidate for candidate in self._config.sources
+                if candidate.id != source_id
+            )
         )
         self._save_config()
 
     def _save_config(self) -> None:
-        self._config = WorkspaceKnowledgeConfig(
-            enabled=self._enabled.isChecked(),
-            sources=self._config.sources,
-            top_k=self._top_k.value(),
-            token_budget=self._budget.value(),
-            sync_interval_minutes=self._config.sync_interval_minutes,
-        )
         self.save_requested.emit(self._config)
 
-    def _test_selected_source(self) -> None:
-        item = self._sources.currentItem()
-        if item is not None:
-            self.test_source_requested.emit(
-                str(item.data(Qt.ItemDataRole.UserRole))
-            )
-
-    def _preview_selected_source(self) -> None:
-        item = self._sources.currentItem()
-        if item is None:
-            QMessageBox.information(self, "检索预览", "请先选择一个知识来源。")
-            return
-        if item.data(Qt.ItemDataRole.UserRole + 1) == "file_kb":
-            QMessageBox.information(
-                self,
-                "检索预览",
-                "文件知识库请在“文件知识库”页查看切片和检索预览。",
-            )
-            return
-        query = self._source_query.text().strip()
-        if not query:
-            QMessageBox.information(self, "检索预览", "请输入检索词。")
-            return
-        self._source_preview.setPlainText("正在查询只读知识来源…")
-        self.preview_source_requested.emit(
-            str(item.data(Qt.ItemDataRole.UserRole)),
-            query,
-        )
-
-    def _preview_file_source(self) -> None:
-        source_id = self._file_source.currentData()
-        query = self._file_query.text().strip()
-        if source_id is None:
-            QMessageBox.information(self, "检索预览", "请先创建文件知识库来源。")
-            return
-        if not query:
-            QMessageBox.information(self, "检索预览", "请输入检索词或问题。")
-            return
-        self._file_preview.setPlainText("正在检索文件切片…")
-        self.preview_source_requested.emit(str(source_id), query)
-
-    def _preview_selected_document(self) -> None:
-        item = self._documents.currentItem()
-        if item is None:
-            QMessageBox.information(self, "切片预览", "请先选择一个文件。")
-            return
-        self._file_preview.setPlainText("正在读取文档切片…")
-        self.preview_document_requested.emit(
-            str(item.data(Qt.ItemDataRole.UserRole))
-        )
-
-    def set_preview(self, data: object) -> None:
-        if not isinstance(data, dict):
-            return
-        kind = data.get("kind")
-        if kind == "error":
-            message = str(data.get("message", "预览失败。"))
-            self._source_preview.setPlainText(message)
-            self._file_preview.setPlainText(message)
-            self.set_result(message, "error")
-            return
-        if kind == "document":
-            chunks = tuple(data.get("chunks", ()))
-            if not chunks:
-                self._file_preview.setPlainText("该文档尚无可预览的已索引切片。")
-                return
-            vector_count = sum(chunk.vector_indexed for chunk in chunks)
-            lines = [
-                f"切片预览：当前显示前 {len(chunks)} 段"
-                + ("；每段均已写入向量索引。" if vector_count == len(chunks)
-                   else f"；{vector_count}/{len(chunks)} 段已有向量。")
-            ]
-            for chunk in chunks:
-                location = f" · {chunk.location}" if chunk.location else ""
-                vector_label = "向量已索引" if chunk.vector_indexed else "未向量化"
-                lines.append(
-                    f"\n[切片 {chunk.chunk_index + 1}{location} · {vector_label}]\n"
-                    f"{chunk.text}"
-                )
-            self._file_preview.setPlainText("\n".join(lines))
-            return
-        if kind != "source":
-            return
-        result = data.get("result")
-        if result is None:
-            return
-        hits = tuple(getattr(result, "hits", ()))
-        errors = tuple(getattr(result, "errors", ()))
-        status = getattr(result, "status", "empty")
-        if errors:
-            rendered = "检索失败：\n" + "\n".join(str(error) for error in errors)
-        elif not hits:
-            rendered = "没有命中结果。"
-        else:
-            mode = str(data.get("retrieval_mode", self._retrieval_mode))
-            rendered_lines = [
-                f"预览结果：{len(hits)} 条 · "
-                + ("关键词 + 向量混合检索" if mode == "hybrid_vector"
-                   else "关键词检索")
-            ]
-            for index, hit in enumerate(hits, start=1):
-                citation = hit.citation
-                location = f" · {citation.location}" if citation.location else ""
-                metadata = hit.metadata or {}
-                similarity = metadata.get("vector_similarity")
-                score_text = (
-                    f" · 向量相似度 {float(similarity):.3f}"
-                    if isinstance(similarity, (int, float))
-                    else ""
-                )
-                rendered_lines.append(
-                    f"\n[{index}] {citation.title}{location}{score_text}\n{hit.text}"
-                )
-            rendered = "\n".join(rendered_lines)
-        source_id = str(data.get("source_id", ""))
-        source = next(
-            (item for item in self._config.sources if item.id == source_id),
-            None,
-        )
-        target = (
-            self._file_preview
-            if source is not None and source.kind == "file_kb"
-            else self._source_preview
-        )
-        target.setPlainText(rendered)
-        if status == "failed":
-            self.set_result("知识来源预览失败。", "error")
-
     def _upload_file(self) -> None:
-        source_id = self._file_source.currentData()
-        if source_id is None:
-            QMessageBox.information(
-                self, "上传文件", "请先创建文件知识库来源。"
-            )
-            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择知识文件",
@@ -799,32 +775,15 @@ class KnowledgePage(QWidget):
             "支持的文件 (*.txt *.csv *.xlsx *.parquet *.pdf)",
         )
         if path:
-            self.upload_requested.emit(
-                str(source_id),
-                path,
-            )
+            self.set_uploading(Path(path).name)
+            self.upload_requested.emit(path)
 
-    def _delete_selected_document(self) -> None:
-        item = self._documents.currentItem()
-        if item is not None:
-            self.delete_document_requested.emit(
-                str(item.data(Qt.ItemDataRole.UserRole))
-            )
-
-    def _update_actions(self, *_args: object) -> None:
-        source = self._sources.currentItem()
-        self._remove_source.setEnabled(source is not None)
-        self._edit_source.setEnabled(source is not None)
-        self._toggle_source.setEnabled(source is not None)
-        self._test_source.setEnabled(source is not None)
-        source_kind = source.data(Qt.ItemDataRole.UserRole + 1) if source else None
-        self._preview_source.setEnabled(
-            source is not None and source_kind != "file_kb"
-        )
-        self._upload.setEnabled(self._file_source.currentData() is not None)
-        self._preview_file.setEnabled(self._file_source.currentData() is not None)
-        self._preview_document.setEnabled(self._documents.currentItem() is not None)
-        self._delete_document.setEnabled(self._documents.currentItem() is not None)
+    def set_uploading(self, filename: str) -> None:
+        """上传期间展示进行中状态并禁用上传按钮，避免重复提交。"""
+        self._status.setText(f"正在上传并索引 {filename}…")
+        self._status.setStyleSheet("color: #1d6ef0;")
+        self._upload.setEnabled(False)
+        self._upload.setText("上传中…")
 
 
 __all__ = ["KnowledgePage"]
