@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments / dependency managers
+.venv/
+venv/
+env/
+ENV/
+
+# uv
+.uv/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.whl
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Cache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Runtime data & local DB
+.sec/
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+
+# Logs & OS/editor detritus
+*.log
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Dev-only / not-yet-settled content
+PLAN.md
+TODO.md
+ARCHITECTURE.md
+.obsidian/

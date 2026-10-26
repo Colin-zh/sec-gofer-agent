@@ -1,0 +1,116 @@
+# sec-agent-sdk
+
+可编程的 AI Agent SDK（从 `sec` 抽取）。提供 Agent 抽象、模型适配、工具生态、
+会话与记忆、多 Agent 编排、安全护栏与可观测性等能力。
+
+> 当前处于**骨架搭建阶段（P0）**：目录结构与各模块文件已就位，文件内仅含头部注释说明，尚未实现具体功能。
+
+## 项目结构
+
+```
+sec-agent-sdk/
+├── src/
+│   └── sec/                       # 核心包（src 布局）
+│       ├── __init__.py            # 顶层包入口，公共 API 出口
+│       ├── py.typed               # PEP 561 类型标记
+│       ├── agent/                 # Agent 抽象与主循环
+│       │   ├── __init__.py
+│       │   ├── agent.py           # Agent 基类/接口
+│       │   ├── loop.py            # ReAct 主循环
+│       │   ├── planner.py         # 规划策略
+│       │   └── runner.py          # 单次运行编排
+│       ├── llm/                   # 模型抽象层
+│       │   ├── __init__.py
+│       │   ├── base.py            # 统一接口基类
+│       │   ├── openai_provider.py # OpenAI 适配器
+│       │   ├── anthropic_provider.py # Anthropic 适配器
+│       │   └── router.py          # 模型路由/fallback
+│       ├── messages/              # 消息与上下文
+│       │   ├── __init__.py
+│       │   ├── message.py         # 消息类型
+│       │   └── context.py         # 上下文窗口管理
+│       ├── tools/                 # 工具生态
+│       │   ├── __init__.py
+│       │   ├── tool.py            # 工具抽象
+│       │   ├── registry.py        # 工具注册表
+│       │   ├── builtin/           # 内置工具
+│       │   │   └── __init__.py
+│       │   └── mcp/               # MCP 适配（可选依赖）
+│       │       └── __init__.py
+│       ├── session/               # 会话与状态机
+│       │   ├── __init__.py
+│       │   ├── session.py         # 会话
+│       │   └── state.py           # 状态机
+│       ├── memory/                # 记忆系统
+│       │   ├── __init__.py
+│       │   ├── short_term.py      # 短期记忆
+│       │   ├── long_term.py       # 长期记忆（RAG）
+│       │   └── working.py         # 工作记忆
+│       ├── storage/               # 持久化层（SQLAlchemy）
+│       │   ├── __init__.py
+│       │   ├── engine.py          # 异步引擎
+│       │   ├── models.py          # ORM 模型
+│       │   ├── session_store.py   # 会话存储
+│       │   └── checkpoint_store.py # 检查点存储
+│       ├── orchestration/         # 多 Agent 编排
+│       │   ├── __init__.py
+│       │   ├── subagent.py        # 子 Agent 委托
+│       │   ├── workflow.py        # 工作流/DAG
+│       │   └── handoff.py         # Agent 交接
+│       ├── guardrails/            # 安全护栏
+│       │   ├── __init__.py
+│       │   ├── input_filter.py    # 输入过滤
+│       │   ├── output_filter.py   # 输出过滤
+│       │   └── policy.py          # 审批策略（HITL）
+│       ├── observability/         # 可观测性
+│       │   ├── __init__.py
+│       │   ├── tracing.py         # 调用链追踪
+│       │   ├── metrics.py         # 指标统计
+│       │   └── logging.py         # 结构化日志
+│       ├── config/                # 配置管理
+│       │   ├── __init__.py
+│       │   └── settings.py
+│       ├── exceptions/            # 异常体系
+│       │   ├── __init__.py
+│       │   └── errors.py
+│       └── utils/                 # 内部工具函数
+│           └── __init__.py
+├── tests/                         # 测试（unit / integration / e2e）
+├── examples/                      # 可运行示例
+├── docs/
+│   └── notes/SecGoferAgent/       # Obsidian 设计文档 vault
+├── .github/workflows/             # CI/CD
+│   ├── ci.yml                     # lint + typecheck + test
+│   └── release.yml                # 发布到 PyPI
+├── pyproject.toml                 # 依赖 / 构建 / 工具配置
+├── README.md
+├── .gitignore
+└── .python-version
+```
+
+## 架构分层
+
+| 层次 | 目录 |
+| --- | --- |
+| 核心抽象 | `agent/`、`messages/` |
+| 执行与编排 | `agent/loop.py`、`orchestration/` |
+| 工具生态 | `tools/` |
+| 状态与持久化 | `session/`、`memory/`、`storage/` |
+| 可观测性与安全 | `observability/`、`guardrails/` |
+| 集成与扩展 | `config/`、`tools/mcp/`、`llm/router.py` |
+| 运行时能力 | `llm/`、`utils/` |
+
+## 开发约定
+
+- **质量工具**：`ruff`（lint + 格式化）+ `pyright`（类型检查）+ `pytest`（测试），均配置于 `pyproject.toml`，CI 强制通过
+- **类型标注**：SDK 对外 API 必须提供类型注解（`py.typed`），作为下游使用者的接口契约
+- **设计文档**：`docs/notes/SecGoferAgent/`（Obsidian vault），与 `src/sec/` 同结构，详见 `通用Agent SDK架构.md`
+
+## 快速开始
+
+```bash
+uv sync --group dev   # 安装运行时依赖 + 开发工具
+uv run ruff check .   # 代码检查
+uv run pyright        # 类型检查
+uv run pytest         # 运行测试
+```
