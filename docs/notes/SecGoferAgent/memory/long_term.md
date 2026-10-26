@@ -20,7 +20,7 @@ tags: [memory, design, rag]
 
 ## 依赖与关系
 
-- 依赖：[[base]]（生成 embedding）、[[engine]]（持久化）
+- 依赖：[[embedding]]（生成向量）、[[engine]]（持久化）
 - 被调用：[[agent]]、[[planner]]
 
 ## 相关

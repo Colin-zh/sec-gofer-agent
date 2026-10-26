@@ -44,7 +44,7 @@ class Usage:
 | 模块 | 用途 |
 | --- | --- |
 | [[message]] | `AssistantMessage.usage` 字段类型 |
-| [[base]] | `chat()` 返回类型的组成部分 |
+| [[base]] | `complete()` 返回类型的组成部分 |
 | [[openai_provider]] / [[anthropic_provider]] | 解析 provider 响应，构造 `Usage` |
 | [[metrics]] | 累计 token、统计成本 |
 | [[loop]] | token 预算判断、会话累计 |

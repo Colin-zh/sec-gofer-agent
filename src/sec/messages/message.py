@@ -5,8 +5,9 @@
 
 本模块职责边界：
 - 角色由各数据类的 Literal 字段固定（无运行时枚举）
-- 仅含消息数据类、ToolCall 与协议序列化
-- Usage 见 messages/usage.py
+- 所有消息的 content 统一为内容块列表（tuple[Content, ...]）
+- 工具调用/结果也作为内容块（ToolUseContent / ToolResultContent）
+- 内容块见 messages/content.py；Usage 见 messages/usage.py
 - 厂商格式转换（to_openai 等）不在此模块，归属 provider 层
 """
 
@@ -17,6 +18,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .content import (
+    Content,
+    TextContent,
+    ThinkingContent,
+    ToolResultContent,
+    ToolUseContent,
+    content_from_dict,
+    content_to_dict,
+)
 from .usage import Usage
 
 type StopReason = Literal[
@@ -28,19 +38,25 @@ type StopReason = Literal[
 ]
 
 
-@dataclass(frozen=True, slots=True)
-class ToolCall:
-    """一次工具调用请求（由 assistant 发起）。
+def _text_of(content: tuple[Content, ...]) -> str:
+    """拼接所有文本内容（TextContent.text 与 ToolResultContent.content）。"""
+    parts: list[str] = []
+    for b in content:
+        if isinstance(b, TextContent):
+            parts.append(b.text)
+        elif isinstance(b, ToolResultContent):
+            parts.append(b.content)
+    return "".join(parts)
 
-    Attributes:
-        id: 本次调用的唯一标识，用于关联后续 tool 结果。
-        name: 工具名称。
-        arguments: 已解析的调用参数（内部统一使用 dict，而非 JSON 字符串）。
-    """
 
-    id: str
-    name: str
-    arguments: dict[str, Any] = field(default_factory=dict)
+def _reasoning_of(content: tuple[Content, ...]) -> str:
+    """拼接所有 ThinkingContent 块。"""
+    return "".join(b.thinking for b in content if isinstance(b, ThinkingContent))
+
+
+def _tool_uses_of(content: tuple[Content, ...]) -> list[ToolUseContent]:
+    """提取所有 ToolUseContent 块。"""
+    return [b for b in content if isinstance(b, ToolUseContent)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,20 +64,20 @@ class SystemMessage:
     """系统指令消息。"""
 
     role: Literal["system"] = field(default="system", init=False)
-    content: str
+    content: tuple[Content, ...] = ()
     timestamp: float = field(default_factory=time.time)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
-        return self.content
+        return _text_of(self.content)
 
     @property
     def reasoning(self) -> str:
         return ""
 
     @property
-    def tool_uses(self) -> list[ToolCall]:
+    def tool_uses(self) -> list[ToolUseContent]:
         return []
 
     def has_tool_use(self) -> bool:
@@ -73,20 +89,20 @@ class UserMessage:
     """用户输入消息。"""
 
     role: Literal["user"] = field(default="user", init=False)
-    content: str
+    content: tuple[Content, ...] = ()
     timestamp: float = field(default_factory=time.time)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
-        return self.content
+        return _text_of(self.content)
 
     @property
     def reasoning(self) -> str:
         return ""
 
     @property
-    def tool_uses(self) -> list[ToolCall]:
+    def tool_uses(self) -> list[ToolUseContent]:
         return []
 
     def has_tool_use(self) -> bool:
@@ -95,11 +111,10 @@ class UserMessage:
 
 @dataclass(frozen=True, slots=True)
 class AssistantMessage:
-    """助手响应消息，携带工具调用、用量与结束原因。"""
+    """助手响应消息，携带内容块、用量与结束原因。"""
 
     role: Literal["assistant"] = field(default="assistant", init=False)
-    content: str | None = None
-    tool_calls: tuple[ToolCall, ...] = ()
+    content: tuple[Content, ...] = ()  # 内容块（含 ToolUseContent）
     usage: Usage | None = None
     stop_reason: StopReason = "stop"
     timestamp: float = field(default_factory=time.time)
@@ -107,18 +122,18 @@ class AssistantMessage:
 
     @property
     def text(self) -> str:
-        return self.content or ""
+        return _text_of(self.content)
 
     @property
     def reasoning(self) -> str:
-        return ""
+        return _reasoning_of(self.content)
 
     @property
-    def tool_uses(self) -> list[ToolCall]:
-        return list(self.tool_calls)
+    def tool_uses(self) -> list[ToolUseContent]:
+        return _tool_uses_of(self.content)
 
     def has_tool_use(self) -> bool:
-        return bool(self.tool_calls)
+        return bool(_tool_uses_of(self.content))
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,23 +141,28 @@ class ToolResultMessage:
     """工具执行结果消息。"""
 
     role: Literal["tool_result"] = field(default="tool_result", init=False)
-    tool_call_id: str
-    tool_name: str
-    content: str
-    is_error: bool = False
+    content: tuple[Content, ...] = ()  # 内容块（含 ToolResultContent）
     timestamp: float = field(default_factory=time.time)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
-        return self.content
+        return _text_of(self.content)
 
     @property
     def reasoning(self) -> str:
         return ""
 
     @property
-    def tool_uses(self) -> list[ToolCall]:
+    def tool_use_id(self) -> str | None:
+        """首个 ToolResultContent 的 tool_use_id（供 loop 匹配工具调用）。"""
+        for b in self.content:
+            if isinstance(b, ToolResultContent):
+                return b.tool_use_id
+        return None
+
+    @property
+    def tool_uses(self) -> list[ToolUseContent]:
         return []
 
     def has_tool_use(self) -> bool:
@@ -157,26 +177,32 @@ class Message:
 
     @classmethod
     def system(cls, content: str) -> SystemMessage:
-        """构造 system 消息。"""
-        return SystemMessage(content=content)
+        """构造 system 消息；str 包装为 TextContent。"""
+        return SystemMessage(content=(TextContent(text=content),))
 
     @classmethod
     def user(cls, content: str) -> UserMessage:
-        """构造 user 消息。"""
-        return UserMessage(content=content)
+        """构造 user 消息；str 包装为 TextContent。"""
+        return UserMessage(content=(TextContent(text=content),))
 
     @classmethod
     def assistant(
         cls,
-        content: str | None = None,
-        tool_calls: tuple[ToolCall, ...] = (),
+        text: str | None = None,  # 包装为 TextContent
+        thinking: str | None = None,  # 包装为 ThinkingContent
+        tool_uses: tuple[ToolUseContent, ...] = (),
         usage: Usage | None = None,
         stop_reason: StopReason = "stop",
     ) -> AssistantMessage:
-        """构造 assistant 消息，可携带并行工具调用、用量与结束原因。"""
+        """构造 assistant 消息；text/thinking/tool_uses 组装为内容块。"""
+        blocks: list[Content] = []
+        if thinking is not None:
+            blocks.append(ThinkingContent(thinking=thinking))
+        if text is not None:
+            blocks.append(TextContent(text=text))
+        blocks.extend(tool_uses)
         return AssistantMessage(
-            content=content,
-            tool_calls=tool_calls,
+            content=tuple(blocks),
             usage=usage,
             stop_reason=stop_reason,
         )
@@ -184,17 +210,19 @@ class Message:
     @classmethod
     def tool(
         cls,
-        tool_call_id: str,
-        tool_name: str,
+        tool_use_id: str,
         content: str,
         is_error: bool = False,
     ) -> ToolResultMessage:
-        """构造 tool 结果消息，回指一次 ToolCall。"""
+        """构造 tool 结果消息；包装为 ToolResultContent。"""
         return ToolResultMessage(
-            tool_call_id=tool_call_id,
-            tool_name=tool_name,
-            content=content,
-            is_error=is_error,
+            content=(
+                ToolResultContent(
+                    tool_use_id=tool_use_id,
+                    content=content,
+                    is_error=is_error,
+                ),
+            )
         )
 
 
@@ -205,52 +233,39 @@ def message_to_dict(message: AnyMessage) -> dict[str, Any]:
     """将消息序列化为可 JSON 编码的字典。"""
     data: dict[str, Any] = {
         "role": message.role,
-        "content": message.content,
+        "content": [content_to_dict(b) for b in message.content],
         "timestamp": message.timestamp,
         "metadata": dict(message.metadata),
     }
     if isinstance(message, AssistantMessage):
-        if message.tool_calls:
-            data["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "name": tc.name,
-                    "arguments": dict(tc.arguments),
-                }
-                for tc in message.tool_calls
-            ]
         if message.usage is not None:
             data["usage"] = _usage_to_dict(message.usage)
         data["stop_reason"] = message.stop_reason
-    elif isinstance(message, ToolResultMessage):
-        data["tool_call_id"] = message.tool_call_id
-        data["tool_name"] = message.tool_name
-        data["is_error"] = message.is_error
     return data
 
 
 def message_from_dict(data: Mapping[str, Any]) -> AnyMessage:
     """按角色还原消息，并对每个字段做严格类型校验。"""
     role = _required_str(data, "role")
+    content = _content_blocks_from(data)
     timestamp = _required_number(data, "timestamp")
     metadata = dict(_required_mapping(data, "metadata"))
 
     if role == "system":
         return SystemMessage(
-            content=_required_str(data, "content"),
+            content=content,
             timestamp=timestamp,
             metadata=metadata,
         )
     if role == "user":
         return UserMessage(
-            content=_required_str(data, "content"),
+            content=content,
             timestamp=timestamp,
             metadata=metadata,
         )
     if role == "assistant":
         return AssistantMessage(
-            content=_optional_str(data, "content"),
-            tool_calls=tuple(_tool_calls_from(data)),
+            content=content,
             usage=_usage_from(data),
             stop_reason=_stop_reason(data.get("stop_reason")),
             timestamp=timestamp,
@@ -258,10 +273,7 @@ def message_from_dict(data: Mapping[str, Any]) -> AnyMessage:
         )
     if role == "tool_result":
         return ToolResultMessage(
-            tool_call_id=_required_str(data, "tool_call_id"),
-            tool_name=_required_str(data, "tool_name"),
-            content=_required_str(data, "content"),
-            is_error=_required_bool(data, "is_error"),
+            content=content,
             timestamp=timestamp,
             metadata=metadata,
         )
@@ -297,23 +309,13 @@ def _usage_from(data: Mapping[str, Any]) -> Usage | None:
     )
 
 
-def _tool_calls_from(data: Mapping[str, Any]) -> list[ToolCall]:
-    value = data.get("tool_calls")
+def _content_blocks_from(data: Mapping[str, Any]) -> tuple[Content, ...]:
+    value = data.get("content")
     if value is None:
-        return []
+        return ()
     if not isinstance(value, list):
-        raise ValueError("tool_calls 必须为列表")
-    result: list[ToolCall] = []
-    for item in value:
-        tc = _mapping(item)
-        result.append(
-            ToolCall(
-                id=_required_str(tc, "id"),
-                name=_required_str(tc, "name"),
-                arguments=dict(_required_mapping(tc, "arguments")),
-            )
-        )
-    return result
+        raise ValueError("content 必须为列表")
+    return tuple(content_from_dict(_mapping(item)) for item in value)
 
 
 def _stop_reason(value: Any) -> StopReason:
@@ -341,15 +343,6 @@ def _required_str(data: Mapping[str, Any], key: str) -> str:
     value = data.get(key)
     if not isinstance(value, str):
         raise ValueError(f"{key} 必须为字符串")
-    return value
-
-
-def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
-    value = data.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"{key} 必须为字符串或 null")
     return value
 
 
