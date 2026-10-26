@@ -1,24 +1,31 @@
 """消息类型定义。
 
-定义 system / user / assistant / tool 等统一消息结构，
+定义按角色区分的独立消息数据类，并通过统一入口 Message 提供工厂方法，
 屏蔽不同模型厂商消息格式的差异，作为内部流转的标准载体。
+
+本模块职责边界：
+- 角色由各数据类的 Literal 字段固定（无运行时枚举）
+- 仅含消息数据类、ToolCall 与协议序列化
+- Usage 见 messages/usage.py
+- 厂商格式转换（to_openai 等）不在此模块，归属 provider 层
 """
 
 from __future__ import annotations
 
-import json
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
+from .usage import Usage
 
-class Role(StrEnum):
-    """消息角色。"""
-
-    SYSTEM = "system"
-    USER = "user"
-    ASSISTANT = "assistant"
-    TOOL = "tool"
+type StopReason = Literal[
+    "stop",  # 正常结束
+    "tool_use",  # 还需调用工具（loop 继续）
+    "length",  # 达到长度上限被截断
+    "error",  # 出错
+    "aborted",  # 被中止
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,164 +44,349 @@ class ToolCall:
 
 
 @dataclass(frozen=True, slots=True)
-class Message:
-    """统一消息类型，是 SDK 内部各模块交换数据的标准载体。
+class SystemMessage:
+    """系统指令消息。"""
 
-    Attributes:
-        role: 消息角色。
-        content: 文本内容；assistant 发起纯工具调用时可为 None。
-        tool_calls: assistant 发起的工具调用（可多个并行）。
-        tool_call_id: tool 角色回指 ToolCall.id。
-        name: tool 角色的工具名称。
-    """
+    role: Literal["system"] = field(default="system", init=False)
+    content: str
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    role: Role
+    @property
+    def text(self) -> str:
+        return self.content
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolCall]:
+        return []
+
+    def has_tool_use(self) -> bool:
+        return False
+
+
+@dataclass(frozen=True, slots=True)
+class UserMessage:
+    """用户输入消息。"""
+
+    role: Literal["user"] = field(default="user", init=False)
+    content: str
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return self.content
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolCall]:
+        return []
+
+    def has_tool_use(self) -> bool:
+        return False
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantMessage:
+    """助手响应消息，携带工具调用、用量与结束原因。"""
+
+    role: Literal["assistant"] = field(default="assistant", init=False)
     content: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
-    tool_call_id: str | None = None
-    name: str | None = None
+    usage: Usage | None = None
+    stop_reason: StopReason = "stop"
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    # ---- 工厂方法 ----
+    @property
+    def text(self) -> str:
+        return self.content or ""
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolCall]:
+        return list(self.tool_calls)
+
+    def has_tool_use(self) -> bool:
+        return bool(self.tool_calls)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultMessage:
+    """工具执行结果消息。"""
+
+    role: Literal["tool_result"] = field(default="tool_result", init=False)
+    tool_call_id: str
+    tool_name: str
+    content: str
+    is_error: bool = False
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return self.content
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolCall]:
+        return []
+
+    def has_tool_use(self) -> bool:
+        return False
+
+
+type AnyMessage = SystemMessage | UserMessage | AssistantMessage | ToolResultMessage
+
+
+class Message:
+    """统一消息入口，工厂方法返回独立的角色类型。"""
 
     @classmethod
-    def system(cls, content: str) -> Message:
+    def system(cls, content: str) -> SystemMessage:
         """构造 system 消息。"""
-        return cls(role=Role.SYSTEM, content=content)
+        return SystemMessage(content=content)
 
     @classmethod
-    def user(cls, content: str) -> Message:
+    def user(cls, content: str) -> UserMessage:
         """构造 user 消息。"""
-        return cls(role=Role.USER, content=content)
+        return UserMessage(content=content)
 
     @classmethod
     def assistant(
         cls,
         content: str | None = None,
         tool_calls: tuple[ToolCall, ...] = (),
-    ) -> Message:
-        """构造 assistant 消息，可携带并行工具调用。"""
-        return cls(role=Role.ASSISTANT, content=content, tool_calls=tool_calls)
-
-    @classmethod
-    def tool(cls, tool_call_id: str, name: str, content: str) -> Message:
-        """构造 tool 结果消息，回指一次 ToolCall。"""
-        return cls(
-            role=Role.TOOL,
+        usage: Usage | None = None,
+        stop_reason: StopReason = "stop",
+    ) -> AssistantMessage:
+        """构造 assistant 消息，可携带并行工具调用、用量与结束原因。"""
+        return AssistantMessage(
             content=content,
-            tool_call_id=tool_call_id,
-            name=name,
+            tool_calls=tool_calls,
+            usage=usage,
+            stop_reason=stop_reason,
         )
 
-    # ---- 校验 ----
+    @classmethod
+    def tool(
+        cls,
+        tool_call_id: str,
+        tool_name: str,
+        content: str,
+        is_error: bool = False,
+    ) -> ToolResultMessage:
+        """构造 tool 结果消息，回指一次 ToolCall。"""
+        return ToolResultMessage(
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            content=content,
+            is_error=is_error,
+        )
 
-    def __post_init__(self) -> None:
-        """构造后自动校验，非法时抛出 ValueError。"""
-        self.validate()
 
-    def validate(self) -> None:
-        """校验单条消息自身合法性，非法时抛出 ValueError。"""
-        if self.role == Role.TOOL:
-            if self.tool_call_id is None or self.name is None:
-                raise ValueError("tool 消息必须同时包含 tool_call_id 和 name")
-        elif self.tool_call_id is not None:
-            raise ValueError("非 tool 消息的 tool_call_id 必须为 None")
+# ---- 序列化 ----
 
-        if self.role != Role.ASSISTANT and self.tool_calls:
-            raise ValueError("只有 assistant 消息可以携带 tool_calls")
 
-    # ---- 序列化 ----
-
-    def to_dict(self) -> dict[str, Any]:
-        """转为可 JSON 化的纯 dict（arguments 浅拷贝，避免共享可变引用）。"""
-        data: dict[str, Any] = {"role": self.role.value, "content": self.content}
-        if self.tool_calls:
+def message_to_dict(message: AnyMessage) -> dict[str, Any]:
+    """将消息序列化为可 JSON 编码的字典。"""
+    data: dict[str, Any] = {
+        "role": message.role,
+        "content": message.content,
+        "timestamp": message.timestamp,
+        "metadata": dict(message.metadata),
+    }
+    if isinstance(message, AssistantMessage):
+        if message.tool_calls:
             data["tool_calls"] = [
                 {
                     "id": tc.id,
                     "name": tc.name,
                     "arguments": dict(tc.arguments),
                 }
-                for tc in self.tool_calls
+                for tc in message.tool_calls
             ]
-        if self.tool_call_id is not None:
-            data["tool_call_id"] = self.tool_call_id
-        if self.name is not None:
-            data["name"] = self.name
-        return data
+        if message.usage is not None:
+            data["usage"] = _usage_to_dict(message.usage)
+        data["stop_reason"] = message.stop_reason
+    elif isinstance(message, ToolResultMessage):
+        data["tool_call_id"] = message.tool_call_id
+        data["tool_name"] = message.tool_name
+        data["is_error"] = message.is_error
+    return data
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Message:
-        """从 dict 还原 Message（构造时自动校验）。"""
-        tool_calls = tuple(
+
+def message_from_dict(data: Mapping[str, Any]) -> AnyMessage:
+    """按角色还原消息，并对每个字段做严格类型校验。"""
+    role = _required_str(data, "role")
+    timestamp = _required_number(data, "timestamp")
+    metadata = dict(_required_mapping(data, "metadata"))
+
+    if role == "system":
+        return SystemMessage(
+            content=_required_str(data, "content"),
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    if role == "user":
+        return UserMessage(
+            content=_required_str(data, "content"),
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    if role == "assistant":
+        return AssistantMessage(
+            content=_optional_str(data, "content"),
+            tool_calls=tuple(_tool_calls_from(data)),
+            usage=_usage_from(data),
+            stop_reason=_stop_reason(data.get("stop_reason")),
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    if role == "tool_result":
+        return ToolResultMessage(
+            tool_call_id=_required_str(data, "tool_call_id"),
+            tool_name=_required_str(data, "tool_name"),
+            content=_required_str(data, "content"),
+            is_error=_required_bool(data, "is_error"),
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    raise ValueError(f"unsupported message role: {role!r}")
+
+
+# ---- 序列化辅助 ----
+
+
+def _usage_to_dict(usage: Usage) -> dict[str, Any]:
+    return {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens,
+        "reasoning_tokens": usage.reasoning_tokens,
+        "cost_usd": usage.cost_usd,
+    }
+
+
+def _usage_from(data: Mapping[str, Any]) -> Usage | None:
+    value = data.get("usage")
+    if value is None:
+        return None
+    usage = _mapping(value)
+    return Usage(
+        input_tokens=_required_int(usage, "input_tokens"),
+        output_tokens=_required_int(usage, "output_tokens"),
+        cache_read_tokens=_optional_int(usage, "cache_read_tokens", 0),
+        cache_write_tokens=_optional_int(usage, "cache_write_tokens", 0),
+        reasoning_tokens=_optional_int(usage, "reasoning_tokens", 0),
+        cost_usd=_optional_number(usage, "cost_usd"),
+    )
+
+
+def _tool_calls_from(data: Mapping[str, Any]) -> list[ToolCall]:
+    value = data.get("tool_calls")
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("tool_calls 必须为列表")
+    result: list[ToolCall] = []
+    for item in value:
+        tc = _mapping(item)
+        result.append(
             ToolCall(
-                id=tc["id"],
-                name=tc["name"],
-                arguments=dict(tc.get("arguments", {})),
+                id=_required_str(tc, "id"),
+                name=_required_str(tc, "name"),
+                arguments=dict(_required_mapping(tc, "arguments")),
             )
-            for tc in data.get("tool_calls", [])
         )
-        return cls(
-            role=Role(data["role"]),
-            content=data.get("content"),
-            tool_calls=tool_calls,
-            tool_call_id=data.get("tool_call_id"),
-            name=data.get("name"),
-        )
+    return result
 
-    # ---- 厂商格式转换 ----
 
-    def to_openai(self) -> dict[str, Any]:
-        """转换为 OpenAI Chat Completions 消息格式。"""
-        result: dict[str, Any] = {"role": self.role.value}
+def _stop_reason(value: Any) -> StopReason:
+    if value is None:
+        return "stop"
+    if value not in ("stop", "tool_use", "length", "error", "aborted"):
+        raise ValueError(f"unsupported stop reason: {value!r}")
+    return value
 
-        if self.role == Role.TOOL:
-            result["tool_call_id"] = self.tool_call_id
-            result["content"] = self.content or ""
-            return result
 
-        if self.role == Role.ASSISTANT and self.tool_calls:
-            result["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.name,
-                        "arguments": json.dumps(tc.arguments, ensure_ascii=False),
-                    },
-                }
-                for tc in self.tool_calls
-            ]
-            if self.content is not None:
-                result["content"] = self.content
-            return result
+# ---- 严格类型校验辅助 ----
 
-        result["content"] = self.content or ""
-        return result
 
-    @classmethod
-    def from_openai(cls, msg: dict[str, Any]) -> Message:
-        """从 OpenAI 消息 dict 解析为 Message。"""
-        role = Role(msg["role"])
+def _mapping(value: Any) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError("期望一个对象")
+    return value
 
-        if role == Role.TOOL:
-            return cls.tool(
-                tool_call_id=msg["tool_call_id"],
-                name=msg.get("name") or "",
-                content=msg.get("content") or "",
-            )
 
-        if role == Role.ASSISTANT:
-            tool_calls = tuple(
-                ToolCall(
-                    id=tc["id"],
-                    name=tc["function"]["name"],
-                    arguments=json.loads(tc["function"].get("arguments") or "{}"),
-                )
-                for tc in msg.get("tool_calls", [])
-            )
-            return cls.assistant(
-                content=msg.get("content"),
-                tool_calls=tool_calls,
-            )
+def _required_mapping(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    return _mapping(data.get(key))
 
-        return cls(role=role, content=msg.get("content"))
+
+def _required_str(data: Mapping[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"{key} 必须为字符串")
+    return value
+
+
+def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{key} 必须为字符串或 null")
+    return value
+
+
+def _required_bool(data: Mapping[str, Any], key: str) -> bool:
+    value = data.get(key)
+    if not isinstance(value, bool):
+        raise ValueError(f"{key} 必须为布尔值")
+    return value
+
+
+def _required_number(data: Mapping[str, Any], key: str) -> float:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{key} 必须为数值")
+    return float(value)
+
+
+def _optional_number(data: Mapping[str, Any], key: str) -> float | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{key} 必须为数值或 null")
+    return float(value)
+
+
+def _required_int(data: Mapping[str, Any], key: str) -> int:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{key} 必须为整数")
+    return value
+
+
+def _optional_int(data: Mapping[str, Any], key: str, default: int) -> int:
+    value = data.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{key} 必须为整数或 null")
+    return value

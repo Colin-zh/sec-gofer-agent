@@ -1,4 +1,4 @@
-# sec-agent-sdk
+# sec-gofer-agent
 
 可编程的 AI Agent SDK（从 `sec` 抽取）。提供 Agent 抽象、模型适配、工具生态、
 会话与记忆、多 Agent 编排、安全护栏与可观测性等能力。
@@ -8,7 +8,7 @@
 ## 项目结构
 
 ```
-sec-agent-sdk/
+sec-gofer-agent/
 ├── src/
 │   └── sec/                       # 核心包（src 布局）
 │       ├── __init__.py            # 顶层包入口，公共 API 出口
