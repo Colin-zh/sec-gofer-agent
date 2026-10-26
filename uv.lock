@@ -1019,7 +1019,7 @@ wheels = [
 ]
 
 [[package]]
-name = "sec-agent-sdk"
+name = "sec-gofer-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
