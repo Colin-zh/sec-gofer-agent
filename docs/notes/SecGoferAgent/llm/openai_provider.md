@@ -6,66 +6,95 @@ tags: [llm, design, provider]
 # OpenAI 适配器设计
 
 > 对应源码：`src/sec/llm/openai_provider.py`
-> 参考 sec-main `providers/openai.py`，**仅作思路参考**。
 
-## 职责
+## 职责（先看这个）
 
-将 OpenAI Chat Completions API 适配为 [[base]] 统一协议：消息/工具转换、流式分片组装、usage/stop_reason 映射、错误规范化。
+**openai_provider = 把 OpenAI API 适配成 [[base]] 的统一协议**。负责四件事：消息/工具转换、流式分片组装、thinking 入站保留、usage/stop_reason 映射。
 
-> 与 sec-main 的差异：本版仅 `AssistantMessage.content` 是块列表（`TextContent`/`ThinkingContent`/`ImageContent`）；system/user/tool 保持 str。块不含工具（工具用独立字段/消息），比 sec-main 简单。
-
-## 核心流程
-
-```
-内部消息 → to_openai 格式 → chat.completions.create(stream=True)
-→ 累积文本/工具分片/usage/finish_reason → 组装 AssistantMessage → Completed
+```python
+provider = OpenAIProvider(api_key=..., model="gpt-4o")
+assistant = await provider.complete(messages, tools)   # 内部消息 → OpenAI 请求 → 内部消息
 ```
 
-## 消息转换
+## 核心抽象（重点代码 + 说明）
 
-| 内部 | OpenAI |
-| --- | --- |
-| `SystemMessage` | `{"role": "system", "content": text}` |
-| `UserMessage` | `{"role": "user", "content": text}` |
-| `AssistantMessage` | `{"role": "assistant", "content": text 拼接\|None, "tool_calls": [...]}`（ToolUseContent → tool_calls；thinking 块 P1 不发送） |
-| `ToolResultMessage` | `{"role": "tool", "tool_call_id": ..., "content": text}` |
+### 1. 消息转换：内部消息 → OpenAI 格式
 
-## 工具转换
+```python
+def _to_openai_messages(messages):
+    # SystemMessage → {"role": "system", "content": text}
+    # AssistantMessage → {"role": "assistant", "content": ..., "tool_calls": [...]}
+    #   ToolUseContent → tool_calls；ThinkingContent 出站跳过
+    # ToolResultMessage → {"role": "tool", "tool_call_id": ..., "content": ...}
+```
 
-`ToolDefinition` → `{"type": "function", "function": {"name", "description", "parameters"}}`
+### 2. 流式分片组装 + thinking 入站保留
 
-## 流式分片组装
+```python
+async for chunk in response_stream:
+    delta = chunk.choices[0].delta
+    if delta.content:                    # 文本增量
+        text_parts.append(delta.content); yield TextDelta(...)
+    reasoning = getattr(delta, "reasoning_content", None)  # thinking 增量
+    if reasoning:
+        reasoning_parts.append(reasoning); yield ReasoningDelta(...)  # 保留，不丢弃
+    # 工具调用分片累积到 buffer，流结束后 json.loads 组装
+```
 
-- **文本**：累积 `delta.content` → yield `TextDelta`
-- **工具调用**：buffer 累积 `partial.id` / `partial.function.name` / `partial.function.arguments`，流结束后 `json.loads` 组装为 `ToolUseContent`
-- **usage**：通过 `stream_options={"include_usage": True}` 获取
-- **finish_reason**：记录最后一个 choice 的 finish_reason
+**关键**：`reasoning_content`（思维链）**入站保留**存 `ThinkingContent`，不丢弃——否则浪费 token 且 TTFT 感知变长。
 
-## 映射
+### 3. usage / finish_reason 映射
 
 | OpenAI | 内部 |
 | --- | --- |
-| `finish_reason=stop` | `StopReason = "stop"` |
-| `finish_reason=length` | `"length"` |
-| `finish_reason=tool_calls` | `"tool_use"` |
-| `finish_reason=content_filter` | `"error"` |
 | `prompt_tokens` / `completion_tokens` | `Usage.input_tokens` / `output_tokens` |
-| `prompt_tokens_details.cached_tokens` | `Usage.cache_read_tokens` |
+| `finish_reason=stop` / `length` / `tool_calls` | `StopReason` = stop / length / tool_use |
 
-## 错误处理
+### 4. 错误分类三档
 
 | 场景 | 处理 |
 | --- | --- |
-| `APIConnectionError` | → `RetryableProviderError` |
-| `APIStatusError` | → 按 HTTP 状态判断（429/5xx 可重试，其余透传） |
-| 非文本内容 / 工具参数非 JSON | → `ProviderProtocolError` |
+| `APIConnectionError` | → `RetryableProviderError`（可重试） |
+| `APIStatusError` 429/5xx | → `RetryableProviderError` |
+| 格式错误（非文本/参数非 JSON） | → `ProviderProtocolError`（不可重试） |
+
+重试由 **SDK 层 `max_retries=3`** 承接（对齐 pi），`RetryableProviderError` 是「重试耗尽后的最终错误」。
+
+## 关键决策
+
+### 决策 1：错误分类三档
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 统一错误 | 所有错误一个 ProviderError | 简单 | 无法区分可重试 | 低 |
+| B. 三档分类 | 连接可重试/状态按 HTTP/协议不可重试 | 重试决策有据 | 分类逻辑 | 高 |
+
+**选择 B**。
+
+### 决策 2：thinking 入站保留，出站跳过
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 入站丢弃 thinking | 只取 text | 简单 | 浪费 token + TTFT 感知变长 | 低 |
+| B. 入站保留 + 出站跳过 | reasoning 增量存 ThinkingContent | 推理不浪费 | 需处理 reasoning 字段 | 高 |
+
+**选择 B**。入站保留（存 ThinkingContent + 流式转发 ReasoningDelta），出站重发历史时才跳过。
+
+## 参考分析（开源框架）
+
+| 框架 | provider 适配 | 借鉴点 |
+| --- | --- | --- |
+| **OpenAI SDK** | `chat.completions.create` 流式 | 流式分片结构 |
+| **LangChain** | `ChatOpenAI` 适配层 | 统一接口适配 |
+
+本设计做「内部消息 ↔ OpenAI 格式」的双向转换 + 流式分片组装，thinking 入站保留是相对 LangChain 的增强点。
 
 ## 相关
 
-- [[base]]
-- [[message]]
-- [[tool]]
-- [[usage]]
-- [[errors]]
+- [[base]]（协议）
+- [[message]]（消息类型）
+- [[tool]]（ToolSpec → function 转换）
+- [[usage]]（Usage 映射）
+- [[errors]]（错误分类）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

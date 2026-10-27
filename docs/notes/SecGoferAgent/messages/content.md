@@ -6,123 +6,102 @@ tags: [messages, design, content]
 # 内容块设计
 
 > 对应源码：`src/sec/messages/content.py`
-> 参考 sec-main `_types/content.py` 的设计思路（独立 dataclass + type 判别 + Union），**仅作思路参考，不照搬**。
 
-## 职责
+## 职责（先看这个）
 
-定义消息内容块，区分文本（text）、思维链（thinking）、图像（image）、文件（file）、工具调用（tool_use）、工具结果（tool_result）。
+**内容块 = 给消息内容加「性质标记」**。一条消息的 `content` 不是裸字符串，而是若干「块」，每块标记自己是什么——普通文本、思维链、图片、工具调用……
 
-## 设计取向
+```python
+content = (
+    ThinkingContent(thinking="让我想想..."),   # 思维链块
+    TextContent(text="答案是 23 度"),          # 文本块
+    ToolUseContent(id="c1", name="weather", arguments={"city": "bj"}),  # 工具调用块
+)
+```
 
-采用 sec-main 的「**独立 dataclass + type 判别 + Union**」，而非「统一类 + kind 字段」：
+好处：一条消息能**混合多种内容**（先说思路、再给答案、同时调工具），且每块的类型在编译期就确定。
 
-- 不同内容块字段不同（`TextContent.text` vs `ImageContent.url/data_type`），独立类类型更精确
-- `type` 字段用 `Literal + init=False` 固定，类型层面杜绝错传
-- 用 `isinstance` 判断块类型，比 `kind` 字符串比较更类型安全
+## 核心抽象（重点代码 + 说明）
 
-## 核心类型
-
-### TextContent
+### 1. 六类内容块：独立 dataclass + `type` 判别
 
 ```python
 @dataclass(frozen=True, slots=True)
 class TextContent:
-    type: Literal["text"] = field(default="text", init=False)
+    type: Literal["text"] = field(default="text", init=False)   # type 固定
     text: str
-```
 
-### ThinkingContent
-
-```python
-@dataclass(frozen=True, slots=True)
-class ThinkingContent:
-    type: Literal["thinking"] = field(default="thinking", init=False)
-    thinking: str
-    signature: str | None = None   # 签名（如 Anthropic thinking_signature）
-    redacted: bool | None = None   # 是否脱敏
-```
-
-### ImageContent
-
-```python
-@dataclass(frozen=True, slots=True)
-class ImageContent:
-    type: Literal["image"] = field(default="image", init=False)
-    url: str          # data URL 或 HTTPS 地址
-    data_type: str    # MIME 类型（image/png 等）
-```
-
-### FileContent
-
-```python
-@dataclass(frozen=True, slots=True)
-class FileContent:
-    type: Literal["file"] = field(default="file", init=False)
-    url: str          # data URL 或 HTTPS 地址
-    data_type: str    # MIME 类型（application/pdf 等）
-```
-
-### ToolUseContent
-
-```python
 @dataclass(frozen=True, slots=True)
 class ToolUseContent:
     type: Literal["tool_use"] = field(default="tool_use", init=False)
-    id: str
-    name: str
-    arguments: dict[str, Any] = field(default_factory=dict)
+    id: str            # 调用 id，关联后续 tool 结果
+    name: str          # 工具名
+    arguments: dict    # 参数
 ```
 
-### ToolResultContent
+六类：`TextContent` / `ThinkingContent` / `ImageContent` / `FileContent` / `ToolUseContent` / `ToolResultContent`。
+
+**设计要点**：`type` 用 `Literal` 固定（类似 [[message]] 的 `role`），块类型用 `isinstance` 判断——比「统一类 + kind 字符串」更类型安全。
+
+### 2. 联合类型 `Content`
 
 ```python
-@dataclass(frozen=True, slots=True)
-class ToolResultContent:
-    type: Literal["tool_result"] = field(default="tool_result", init=False)
-    tool_use_id: str
-    content: str
-    is_error: bool = False
-```
-
-### 联合类型
-
-```python
-Content = (
-    TextContent | ThinkingContent | ImageContent | FileContent
-    | ToolUseContent | ToolResultContent
+type Content = (
+    TextContent | ThinkingContent | ImageContent
+    | FileContent | ToolUseContent | ToolResultContent
 )
 ```
 
-## 边界（工具单一表示）
-
-content 块承载全部内容，**包括工具**，且工具只以 content 块形式存在（无顶层字段双形态）：
-
-- 工具调用 = `ToolUseContent`（在 `AssistantMessage.content` 中）
-- 工具结果 = `ToolResultContent`（在 `ToolResultMessage.content` 中）
-- ✅ 单一表示：无 `tool_calls` 顶层字段、无独立 `is_error`/`tool_name` 字段
-
-## 序列化（按 type 分发）
+### 3. 序列化：按 `type` 分发 + 严格校验
 
 ```python
-def content_to_dict(content: Content) -> dict[str, Any]: ...
-def content_from_dict(data: Mapping[str, Any]) -> Content: ...
-# 按 type 字段分发，未知类型显式报错
+def content_to_dict(content: Content) -> dict: ...      # {"type": "text", "text": "..."}
+def content_from_dict(data) -> Content: ...             # 按 type 分发，未知类型报错
 ```
 
-可选字段（`signature` / `redacted`）仅在非 None 时序列化。
+`from_dict` 对每个字段做严格类型断言，坏数据在入口就报错，而非延迟到下游。
 
-## 使用范围
+## 关键决策
 
-所有消息的 `content` 统一为块列表（`tuple[Content, ...]`）；`str` 仅作为工厂方法的便捷输入，内部包装为 `TextContent`。
+### 决策 1：独立 dataclass + type，而非统一类 + kind
 
-## 演进 roadmap
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 统一类 + kind | `ContentBlock(text, kind)` | 一个类 | 不同块字段各异，kind 字符串判断不类型安全 | 低 |
+| B. 独立 dataclass + type | 每类一个类 | 类型精确，isinstance 判断 | 类数量多 | 高 |
 
-| 特性 | 时机 |
-| --- | --- |
-| 多模态工具结果附件 | P3 工具返回图片时 |
+**选择 B**。不同块字段差异大（`TextContent.text` vs `ImageContent.url`），独立类类型更精确。
+
+### 决策 2：工具进内容块，消除双形态
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 工具用顶层字段 | `tool_calls` 字段 + 独立消息 | 工具与内容分离 | 顺序语义丢失 | 低 |
+| B. 工具进内容块 | ToolUseContent / ToolResultContent | 保留顺序，单一表示 | 需从块提取 | 高 |
+
+**选择 B**。工具调用/结果只以块形式存在，无「顶层字段 + 内容块」双形态。
+
+### 决策 3：严格类型校验
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 宽松解析 | `data.get()` 容错 | 简单 | 坏数据延迟到下游报错 | 低 |
+| B. 严格校验 | 逐字段类型断言 | 入口拦截坏数据 | 辅助函数多 | 高 |
+
+**选择 B**。
+
+## 参考分析（开源框架）
+
+| 框架 | 内容块机制 | 借鉴点 |
+| --- | --- | --- |
+| **Anthropic Claude API** | content 是块数组（`text` / `tool_use` / `thinking` 块） | 独立块 + type 判别 |
+| **OpenAI API** | 消息 content 支持文本 / 多模态 / tool_calls | 工具调用作为内容的一部分 |
+
+本设计借鉴 Anthropic 的「独立块 + type 判别」，但**去掉了工具块与独立消息的双形态**（工具只以块存在）。
 
 ## 相关
 
-- [[message]]
+- [[message]]（消息的 content 用本模块的块）
+- [[tool]]（ToolUseContent 是工具调用的载体）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

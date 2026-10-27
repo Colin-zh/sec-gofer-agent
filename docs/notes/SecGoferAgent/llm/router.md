@@ -5,67 +5,55 @@ tags: [llm, design, router]
 
 # 模型路由设计
 
-> 对应源码：`src/sec/llm/router.py`
-> 参考 sec-main `providers/router.py` 的双 tier 设计，**仅作思路参考**。
+> 对应源码：`src/sec/llm/router.py`（P3 实现）
 
-## 职责
+## 职责（先看这个）
 
-在 main / small 两个模型 tier 之间路由。main 负责核心推理，small 处理低复杂度辅助场景（如摘要、标题生成）。
+**router = 在「主模型」和「小模型」之间选择**。核心推理用主模型，低复杂度辅助场景（摘要、标题）用小模型降本。
 
-## 核心抽象
+```python
+router = ModelRouter(main=big_model, small=cheap_model)
+router.provider("main")    # 核心推理 → 大模型
+router.provider("small")   # 辅助场景 → 小模型（未配置则回退 main）
+```
+
+## 核心抽象（重点代码 + 说明）
 
 ```python
 type ModelTier = Literal["main", "small"]
 
 class ModelRouter:
-    def __init__(
-        self,
-        main: ModelProvider,
-        small: ModelProvider | None = None,
-    ) -> None: ...
-
-    @property
-    def main(self) -> ModelProvider: ...
-
-    @property
-    def small(self) -> ModelProvider | None: ...
-
-    def provider(self, tier: ModelTier = "main") -> ModelProvider: ...
-
-    async def aclose(self) -> None: ...
+    def __init__(self, main, small=None): ...
+    def provider(self, tier="main"): ...   # small 缺失回退 main
+    async def aclose(self): ...            # 关闭两者，id 去重
 ```
 
-## 关键设计
+## 关键决策
 
-### tier 回退
+### 决策 1：双 tier（main / small）
 
-```python
-def provider(self, tier: ModelTier = "main") -> ModelProvider:
-    if tier == "small" and self._small is not None:
-        return self._small
-    return self._main   # small 未配置时透明回退 main
-```
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 单模型 | 所有场景一个模型 | 简单 | 辅助场景也花大模型成本 | 低 |
+| B. 双 tier | main + small | 辅助场景降本 | 多一个 provider | 高 |
 
-`small` 未配置时，所有 `small` 请求透明降级到 `main`——保证辅助场景在无小模型时可用。
+**选择 B**。
 
-### 生命周期
+### 决策 2：small 缺失回退 main
 
-`aclose()` 关闭 main 与 small；同一实例（`id()` 去重）只关闭一次，避免 main/small 指向同一 provider 时重复关闭。
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 报错 | small 未配置抛错 | 显式 | 无小模型时辅助场景不可用 | 低 |
+| B. 回退 main | 透明降级 | 调用方无需判断 | 降级可能超预期 | 高 |
 
-## 设计决策表
+**选择 B**。
 
-| 决策 | 理由 |
+## 参考分析（开源框架）
+
+| 框架 | 参考点 |
 | --- | --- |
-| 双 tier（main/small） | 核心推理与辅助场景分开，辅助场景用便宜小模型降本 |
-| small 缺失回退 main | 无小模型时透明降级，调用方无需判断 |
-| id 去重关闭 | 防止同一 provider 被关两次 |
-
-## 演进 roadmap
-
-| 特性 | 时机 |
-| --- | --- |
-| 按规则/成本/可用性动态路由 | P3 |
-| 失败时跨 tier fallback | P4 |
+| **OpenAI Agents SDK** | 多模型路由（Router） |
+| **LangChain** | LLM 路由与 fallback |
 
 ## 相关
 

@@ -5,60 +5,69 @@ tags: [llm, design, provider]
 
 # Anthropic 适配器设计
 
-> 对应源码：`src/sec/llm/anthropic_provider.py`
-> 参考 sec-main `providers/anthropic.py`，**仅作思路参考**。
+> 对应源码：`src/sec/llm/anthropic_provider.py`（P2 实现）
 
-## 职责
+## 职责（先看这个）
 
-将 Anthropic Messages API 适配为 [[base]] 统一协议。与 OpenAI 适配器的差异集中在**消息格式**（system 独立字段、交替角色、tool_result 用 user 角色）与 **usage/stop_reason 字段命名**。
+**anthropic_provider = 把 Anthropic Messages API 适配成 [[base]] 统一协议**。与 OpenAI 的差异集中在消息格式与字段命名。
 
-## 核心流程
+## 核心抽象（重点代码 + 说明）
 
+### 1. system 提取到独立字段
+
+Anthropic 的 system 不在 messages 里，而是独立的 `system` 字段：
+
+```python
+system, wire_messages = _to_anthropic_messages(messages)
+# SystemMessage 提取到 system 字段（多个用换行拼接），其余消息转 wire 格式
 ```
-内部消息 → 提取 system + 转 anthropic 消息 → messages.stream()
-→ text_stream 转发 TextDelta → get_final_message → 组装 AssistantMessage → Completed
+
+### 2. 角色交替合并
+
+Anthropic 要求消息**角色交替**（不能连续同角色），需合并相邻同角色消息：
+
+```python
+# 相邻 user 合并、相邻 assistant 合并，满足对话序列要求
 ```
 
-## 消息转换
+### 3. 字段命名差异
 
-| 内部 | Anthropic |
+| Anthropic | OpenAI |
 | --- | --- |
-| `SystemMessage` | 提取到独立 `system` 字段（多个 system 用换行拼接） |
-| `UserMessage` | `{"role": "user", "content": [{"type": "text", ...}]}` |
-| `AssistantMessage` | `{"role": "assistant", "content": [text 块 / thinking 块 / tool_use 块]}` |
-| `ToolResultMessage` | `{"role": "user", "content": [{"type": "tool_result", "tool_use_id", "content", "is_error"}]}` |
+| `input_schema` | `parameters` |
+| `stop_reason`（end_turn/max_tokens/tool_use） | `finish_reason` |
+| `cache_read_input_tokens` | `cached_tokens` |
 
-**关键差异**：Anthropic 要求消息**角色交替**（不能连续同角色），需合并相邻同角色消息。
+## 关键决策
 
-## 工具转换
+### 决策 1：system 提取到独立字段
 
-`ToolDefinition` → `{"name", "description", "input_schema"}`（注意字段名是 `input_schema`，非 OpenAI 的 `parameters`）
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. system 作为消息 | 像 OpenAI 放 messages | 统一 | Anthropic 要求独立字段 | 低 |
+| B. 提取到独立字段 | 从 messages 抽出 | 符合协议 | 转换逻辑 | 高 |
 
-## usage / stop_reason 映射
+**选择 B**。
 
-| Anthropic | 内部 |
+### 决策 2：角色交替合并
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 不合并 | 原样转换 | 简单 | 违反角色交替要求 | 低 |
+| B. 合并相邻同角色 | 连续同角色合并 | 符合协议 | 合并逻辑 | 高 |
+
+**选择 B**。
+
+## 参考分析（开源框架）
+
+| 框架 | 参考点 |
 | --- | --- |
-| `stop_reason=end_turn` / `stop_sequence` | `StopReason = "stop"` |
-| `stop_reason=max_tokens` | `"length"` |
-| `stop_reason=tool_use` | `"tool_use"` |
-| `input_tokens` / `output_tokens` | `Usage.input_tokens` / `output_tokens` |
-| `cache_read_input_tokens` | `Usage.cache_read_tokens` |
-| `cache_creation_input_tokens` | `Usage.cache_write_tokens` |
-
-## 错误处理
-
-| 场景 | 处理 |
-| --- | --- |
-| `APIConnectionError` | → `RetryableProviderError` |
-| `APIStatusError` | → 按 HTTP 状态判断 |
-| 无 stop_reason / 不支持的内容块 | → `ProviderProtocolError` |
+| **Anthropic Messages API**（官方文档） | system 独立字段、角色交替、content 块结构 |
 
 ## 相关
 
 - [[base]]
 - [[message]]
-- [[tool]]
 - [[usage]]
-- [[errors]]
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

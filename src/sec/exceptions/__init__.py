@@ -1,4 +1,12 @@
 """exceptions 包 —— 异常体系。
 
-定义 SDK 统一的异常层级，便于调用方精确捕获与错误分类。
+对外导出：SDK 异常层级（基础异常 + Provider 相关异常）。
 """
+
+from sec.exceptions.errors import (
+    ProviderProtocolError,
+    RetryableProviderError,
+    SecError,
+)
+
+__all__ = ["SecError", "RetryableProviderError", "ProviderProtocolError"]

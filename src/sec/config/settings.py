@@ -1,5 +1,150 @@
 """配置定义与加载。
 
-定义 SDK 全局配置模型（模型、密钥、存储、护栏开关等），
-提供从环境变量/文件的加载与运行时覆盖机制。
+定义 SDK 全局配置模型（Settings），提供从环境变量的加载与显式覆盖机制。
+密钥仅从环境变量/显式传入，不落配置文件。
 """
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Any
+
+
+def _first(overrides: dict[str, Any], key: str, env: str, default: Any) -> Any:
+    """优先级：显式 overrides > 环境变量 > 默认值。"""
+    if key in overrides and overrides[key] is not None:
+        return overrides[key]
+    value = os.environ.get(env)
+    if value:
+        return value
+    return default
+
+
+def _as_int(value: Any, default: int) -> int:
+    return default if value is None else int(value)
+
+
+def _as_float(value: Any, default: float) -> float:
+    return default if value is None else float(value)
+
+
+def _as_optional_int(value: Any) -> int | None:
+    return None if value is None else int(value)
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """SDK 全局配置（所有可配置参数）。"""
+
+    # 模型
+    provider: str = "openai"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    openai_base_url: str | None = None
+    anthropic_api_key: str | None = None
+    anthropic_model: str = "claude-sonnet-4-5"
+    # 运行
+    max_steps: int = 10
+    max_output_tokens: int | None = None
+    timeout: float = 60.0
+    max_retries: int = 3
+    # 上下文（P2）
+    context_window_tokens: int = 128000
+    compression_threshold: float = 0.8
+    keep_recent_tokens: int = 20000
+    # 存储（P2）
+    database_url: str | None = None
+    # 护栏（P4）
+    guardrails_enabled: bool = True
+    yolo_mode: bool = False
+    # 观测（P4）
+    tracing_enabled: bool = True
+
+    @classmethod
+    def from_env(cls, **overrides: Any) -> Settings:
+        """从环境变量加载，显式 overrides 优先。
+
+        内部加载 .env（如存在），密钥仅从环境变量/显式传入读取。
+        """
+        from dotenv import load_dotenv
+
+        load_dotenv()
+
+        return cls(
+            provider=_first(overrides, "provider", "SEC_PROVIDER", "openai"),
+            openai_api_key=_first(overrides, "openai_api_key", "OPENAI_API_KEY", None),
+            openai_model=_first(overrides, "openai_model", "OPENAI_MODEL", "gpt-4o-mini"),
+            openai_base_url=_first(overrides, "openai_base_url", "OPENAI_BASE_URL", None),
+            anthropic_api_key=_first(overrides, "anthropic_api_key", "ANTHROPIC_API_KEY", None),
+            anthropic_model=_first(
+                overrides,
+                "anthropic_model",
+                "ANTHROPIC_MODEL",
+                "claude-sonnet-4-5",
+            ),
+            max_steps=_as_int(_first(overrides, "max_steps", "SEC_MAX_STEPS", 10), 10),
+            max_output_tokens=_as_optional_int(
+                _first(
+                    overrides,
+                    "max_output_tokens",
+                    "SEC_MAX_OUTPUT_TOKENS",
+                    None,
+                )
+            ),
+            timeout=_as_float(_first(overrides, "timeout", "SEC_TIMEOUT", 60.0), 60.0),
+            max_retries=_as_int(_first(overrides, "max_retries", "SEC_MAX_RETRIES", 3), 3),
+            context_window_tokens=_as_int(
+                _first(
+                    overrides,
+                    "context_window_tokens",
+                    "SEC_CONTEXT_WINDOW_TOKENS",
+                    128000,
+                ),
+                128000,
+            ),
+            compression_threshold=_as_float(
+                _first(
+                    overrides,
+                    "compression_threshold",
+                    "SEC_COMPRESSION_THRESHOLD",
+                    0.8,
+                ),
+                0.8,
+            ),
+            keep_recent_tokens=_as_int(
+                _first(
+                    overrides,
+                    "keep_recent_tokens",
+                    "SEC_KEEP_RECENT_TOKENS",
+                    20000,
+                ),
+                20000,
+            ),
+            database_url=_first(overrides, "database_url", "SEC_DATABASE_URL", None),
+            guardrails_enabled=_as_bool(
+                _first(
+                    overrides,
+                    "guardrails_enabled",
+                    "SEC_GUARDRAILS_ENABLED",
+                    True,
+                )
+            ),
+            yolo_mode=_as_bool(_first(overrides, "yolo_mode", "SEC_YOLO_MODE", False)),
+            tracing_enabled=_as_bool(
+                _first(
+                    overrides,
+                    "tracing_enabled",
+                    "SEC_TRACING_ENABLED",
+                    True,
+                )
+            ),
+        )

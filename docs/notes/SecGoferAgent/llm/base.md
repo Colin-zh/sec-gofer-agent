@@ -6,52 +6,60 @@ tags: [llm, design, core]
 # 模型统一接口设计
 
 > 对应源码：`src/sec/llm/base.py`
-> 参考 sec-main `_types/providers.py` 的 ModelProvider 协议，**仅作思路参考**。
 
-## 职责
+## 职责（先看这个）
 
-定义模型提供者的统一协议，屏蔽 OpenAI / Anthropic 差异。上层（[[loop]]、[[agent]]）只依赖协议，不依赖具体厂商。
+**base = 模型提供者的「统一插座」**。上层（loop）只依赖这个协议，不关心底层是 OpenAI 还是 Anthropic。
 
-## 核心抽象
+```python
+assistant = await provider.complete(messages, tools)   # 完整响应
+# 或
+async for ev in provider.stream(messages, tools):       # 流式
+    ...  # TextDelta / ReasoningDelta / Completed
+```
 
-### ModelProvider 协议
+## 核心抽象（重点代码 + 说明）
+
+### 1. ModelProvider 协议
 
 ```python
 class ModelProvider(Protocol):
-    """模型提供者统一协议。"""
-
-    async def complete(
-        self,
-        messages: Sequence[AnyMessage],
-        tools: Sequence[ToolDefinition] = (),
-        options: ModelRequestOptions | None = None,
-    ) -> AssistantMessage: ...
-
-    async def stream(
-        self,
-        messages: Sequence[AnyMessage],
-        tools: Sequence[ToolDefinition] = (),
-        options: ModelRequestOptions | None = None,
-    ) -> AsyncIterator[StreamEvent]: ...
-
+    async def complete(self, messages, tools=(), options=None) -> AssistantMessage: ...
+    def stream(self, messages, tools=(), options=None) -> AsyncIterator[StreamEvent]: ...
     async def aclose(self) -> None: ...
 ```
 
-### 流式事件 StreamEvent
+`stream` 是 async generator（`def` 而非 `async def`，返回 `AsyncIterator`），`complete` 是协程。
+
+### 2. 流式事件 StreamEvent
 
 ```python
 @dataclass(frozen=True, slots=True)
-class TextDelta:
-    text: str
-
+class TextDelta: text: str          # 文本增量
 @dataclass(frozen=True, slots=True)
-class Completed:
-    message: AssistantMessage
+class ReasoningDelta: text: str     # 思维链增量
+@dataclass(frozen=True, slots=True)
+class Completed: message: AssistantMessage  # 最终完整消息
 
-type StreamEvent = TextDelta | Completed
+type StreamEvent = TextDelta | ReasoningDelta | Completed
 ```
 
-### 请求选项 ModelRequestOptions
+### 3. complete 复用 stream（单一实现）
+
+```python
+async def complete_from_stream(provider, messages, tools, options) -> AssistantMessage:
+    result = None
+    async for event in provider.stream(messages, tools, options):
+        if isinstance(event, Completed):
+            result = event.message
+    if result is None:
+        raise ProviderProtocolError("stream ended without completion")
+    return result
+```
+
+**关键设计**：`complete` 内部消费 `stream`，避免「完整/流式两套逻辑漂移」。
+
+### 4. 请求选项 ModelRequestOptions
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -60,51 +68,40 @@ class ModelRequestOptions:
     stream_options: dict[str, Any] = field(default_factory=dict)
 ```
 
-## 关键设计
+## 关键决策
 
-### complete 复用 stream
+### 决策 1：Protocol 而非 ABC
 
-`complete` 内部消费 `stream`，收集 `Completed` 事件返回最终消息——**单一实现**，保证完整与流式路径行为一致：
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. ABC 抽象基类 | 强制继承 | 运行时 isinstance 检查 | 耦合继承体系 | 低 |
+| B. Protocol | 结构化子类型 | 可插拔 | 无运行时强制 | 高 |
 
-```python
-async def complete(...) -> AssistantMessage:
-    async for event in self.stream(...):
-        if isinstance(event, Completed):
-            return event.message
-    raise ProviderProtocolError("stream ended without completion")
-```
+**选择 B**。任何满足结构的类都可作 provider，无需继承。
 
-### 错误分类
+### 决策 2：complete 复用 stream
 
-| 错误 | 类型 | 含义 |
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 独立实现 | complete 和 stream 各写一套 | 各自优化 | 两套逻辑易漂移 | 低 |
+| B. complete 消费 stream | 遍历 stream 取最终消息 | 单一实现 | complete 略绕 | 高 |
+
+**选择 B**。
+
+## 参考分析（开源框架）
+
+| 框架 | LLM 抽象 | 借鉴点 |
 | --- | --- | --- |
-| 连接错误 / 可重试状态（429/5xx） | `RetryableProviderError` | 可重试 |
-| 协议格式错误（非文本、参数非 JSON） | `ProviderProtocolError` | 不可重试 |
+| **LangChain** | `BaseChatModel` 抽象基类 | 统一聊天接口 |
+| **OpenAI SDK** | `chat.completions.create` | 流式 + 非流式 API 形态 |
 
-两者定义在 [[errors]]。
-
-## 与 message / usage 的关系
-
-- 入参：`Sequence[AnyMessage]`（[[message]]）
-- 出参：`AssistantMessage`（自带 [[usage]] 与 stop_reason）
-- 工具：`Sequence[ToolDefinition]`（[[tool]]）
-
-## 设计决策表
-
-| 决策 | 理由 |
-| --- | --- |
-| Protocol（非 ABC） | 结构化子类型，与 TokenEstimator 一致，可插拔 |
-| complete 复用 stream | 单一实现，避免两套逻辑漂移 |
-| 返回 AssistantMessage | usage/stop_reason 随消息返回，无需额外包装 |
-| StreamEvent 联合类型 | 文本增量 + 完成事件，覆盖流式全流程 |
+本设计用 Protocol（而非 LangChain 的 ABC）做结构化子类型，用 complete 复用 stream 保证单一实现。
 
 ## 相关
 
+- [[message]]（messages / AssistantMessage）
+- [[usage]]（Usage 随 AssistantMessage 返回）
+- [[openai_provider]] / [[anthropic_provider]]（协议实现）
+- [[router]]（多模型路由）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]
-- [[message]]
-- [[usage]]
-- [[openai_provider]]
-- [[anthropic_provider]]
-- [[router]]
-- [[errors]]

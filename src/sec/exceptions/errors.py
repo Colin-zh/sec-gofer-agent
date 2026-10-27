@@ -1,5 +1,29 @@
 """异常定义。
 
-定义基础异常及各领域异常（模型错误、工具错误、存储错误、护栏拦截等），
-统一错误信息与错误码。
+定义 SDK 基础异常及 Provider 相关异常（可重试 vs 协议错误）。
 """
+
+from __future__ import annotations
+
+
+class SecError(Exception):
+    """SDK 基础异常。"""
+
+
+class RetryableProviderError(SecError):
+    """可重试的 Provider 错误（连接错误、429、5xx）。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+        self.status_code = status_code
+
+
+class ProviderProtocolError(SecError):
+    """Provider 协议格式错误（不可重试）。"""

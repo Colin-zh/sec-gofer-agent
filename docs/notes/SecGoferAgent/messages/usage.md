@@ -1,5 +1,5 @@
 ---
-tags: [usage, design, core]
+tags: [messages, design, usage]
 所属模块: src/sec/messages/usage.py
 ---
 
@@ -7,52 +7,55 @@ tags: [usage, design, core]
 
 > 对应源码：`src/sec/messages/usage.py`
 
-## 职责
+## 职责（先看这个）
 
-定义模型调用产生的 token 用量与成本（`Usage`），被 message、llm、observability 等多模块引用，本身不依赖任何业务模块（**叶子模块**）。
+**Usage = 一次模型调用的「账单」**：用了多少 input/output token、缓存了多少、花了多少钱。
 
-## 为什么独立
+```python
+usage = Usage(input_tokens=100, output_tokens=50)
+usage.total_tokens  # 150
+```
 
-- `Usage` 是**运行时类**，被 provider 构造、metrics 读取、loop 累计，跨多个模块
-- 若放 `llm/base.py`，会导致 `message.py → llm/base.py` 循环 import
-- 「用量/计费」是独立领域，独立成叶子模块消除循环依赖
+它挂在 `AssistantMessage.usage` 上，被 provider 构造、metrics 统计、loop 累计。
 
-> 注：原 `StopReason` 与 `Usage` 曾共处 `types.py`，后拆分——`StopReason` 是 `Literal` 类型别名（运行时即字符串），主要作 `AssistantMessage` 字段标注，已归回 [[message]]。
-
-## 核心类型
-
-### 用量 `Usage`
+## 核心抽象（重点代码 + 说明）
 
 ```python
 @dataclass(frozen=True, slots=True)
 class Usage:
     input_tokens: int
     output_tokens: int
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    reasoning_tokens: int = 0
-    cost_usd: float | None = None   # 成本分项后置
+    cache_read_tokens: int = 0    # 缓存命中
+    cache_write_tokens: int = 0   # 缓存写入
+    reasoning_tokens: int = 0     # 思维链 token
+    cost_usd: float | None = None # 成本（分项后置）
 
     @property
-    def total_tokens(self) -> int: ...
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
 ```
 
-## 引用关系
+- `frozen + slots`：不可变 + 省内存（每轮模型调用都产生一个 Usage）
+- 缓存/推理字段默认 0，成本分项后置
 
-被以下模块引用：
+## 关键决策
 
-| 模块 | 用途 |
-| --- | --- |
-| [[message]] | `AssistantMessage.usage` 字段类型 |
-| [[base]] | `complete()` 返回类型的组成部分 |
-| [[openai_provider]] / [[anthropic_provider]] | 解析 provider 响应，构造 `Usage` |
-| [[metrics]] | 累计 token、统计成本 |
-| [[loop]] | token 预算判断、会话累计 |
+### 决策：Usage 独立成叶子模块
 
-不依赖任何业务模块。
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 放 message.py | 与消息同处 | 少一个文件 | message 承担用量职责 | 低 |
+| B. 放 llm 层 | 用量来自模型调用 | 语义接近 | message → llm 循环 import | 低 |
+| C. 独立 usage.py | 叶子模块 | 无循环，职责清晰 | 多一个文件 | 高 |
+
+**选择 C**。Usage 被 provider 构造、metrics 读取、loop 累计，独立成叶子无循环依赖。
+
+> `StopReason` 是 `Literal` 别名（运行时即字符串），主要作消息字段标注，留在 [[message]] 而非拆到这里。
 
 ## 相关
 
+- [[message]]（AssistantMessage.usage 字段）
+- [[base]]（complete 返回的 AssistantMessage 自带 Usage）
+- [[metrics]]（累计 token / 成本）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]
-- [[message]]

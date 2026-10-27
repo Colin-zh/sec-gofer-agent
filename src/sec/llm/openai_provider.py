@@ -1,5 +1,317 @@
-"""OpenAI 模型适配器。
+"""OpenAI 适配器。
 
-将 OpenAI（及兼容协议）的 API 适配为统一的 LLM 接口，
-负责请求构造、响应解析与流式事件转换。
+将 OpenAI Chat Completions API 适配为统一 ModelProvider 协议：
+消息/工具转换、流式分片组装、thinking 入站保留、usage/stop_reason 映射、错误规范化。
 """
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
+
+from sec.exceptions.errors import ProviderProtocolError, RetryableProviderError
+from sec.llm.base import (
+    Completed,
+    ModelRequestOptions,
+    ReasoningDelta,
+    StreamEvent,
+    TextDelta,
+    complete_from_stream,
+)
+from sec.messages.content import Content, TextContent, ThinkingContent, ToolUseContent
+from sec.messages.message import (
+    AnyMessage,
+    AssistantMessage,
+    StopReason,
+    SystemMessage,
+    ToolResultMessage,
+    UserMessage,
+)
+from sec.messages.usage import Usage
+from sec.tools.tool import ToolSpec
+
+
+@dataclass
+class _ToolCallBuffer:
+    """累积 OpenAI 分片到完整工具调用。"""
+
+    call_id: str = ""
+    name: str = ""
+    arguments: str = ""
+
+
+class OpenAIProvider:
+    """OpenAI Chat Completions 适配器。"""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        base_url: str | None = None,
+        timeout: float = 60.0,
+        max_output_tokens: int | None = None,
+        max_retries: int = 3,
+    ) -> None:
+        self._model = model
+        self._max_output_tokens = max_output_tokens
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            max_retries=max_retries,  # 重试在 provider 层（对齐 pi）
+        )
+
+    async def complete(
+        self,
+        messages: Sequence[AnyMessage],
+        tools: Sequence[ToolSpec] = (),
+        options: ModelRequestOptions | None = None,
+    ) -> AssistantMessage:
+        """完整响应：消费 stream 取最终消息。"""
+        return await complete_from_stream(self, messages, tools, options)
+
+    async def stream(
+        self,
+        messages: Sequence[AnyMessage],
+        tools: Sequence[ToolSpec] = (),
+        options: ModelRequestOptions | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """流式响应：转发文本/思维链增量，结束时产出完整消息。"""
+        wire_messages = _to_openai_messages(messages)
+        wire_tools = _to_openai_tools(tools)
+        opts = options or ModelRequestOptions()
+
+        kwargs: dict[str, Any] = {
+            "model": self._model,
+            "messages": wire_messages,
+            "stream": True,
+            "stream_options": {"include_usage": True, **opts.stream_options},
+        }
+        if wire_tools:
+            kwargs["tools"] = wire_tools
+        max_tokens = opts.max_output_tokens or self._max_output_tokens
+        if max_tokens is not None:
+            kwargs["max_completion_tokens"] = max_tokens
+
+        try:
+            response_stream = await self._client.chat.completions.create(**kwargs)
+        except APIConnectionError as exc:
+            raise RetryableProviderError("OpenAI connection error") from exc
+        except APIStatusError as exc:
+            retryable = _retryable_status_error("OpenAI", exc.status_code, exc.response.headers)
+            if retryable is not None:
+                raise retryable from exc
+            raise
+
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_buffers: dict[int, _ToolCallBuffer] = {}
+        finish_reason: str | None = None
+        usage_raw: dict[str, Any] | None = None
+        saw_choice = False
+
+        try:
+            async for chunk in response_stream:
+                if chunk.usage is not None:
+                    usage_raw = chunk.usage.model_dump(exclude_none=True)
+                if not chunk.choices:
+                    continue
+                saw_choice = True
+                choice = chunk.choices[0]
+                delta = choice.delta
+
+                if delta.content:
+                    if not isinstance(delta.content, str):
+                        raise ProviderProtocolError("non-text Chat Completions content")
+                    text_parts.append(delta.content)
+                    yield TextDelta(delta.content)
+
+                reasoning = getattr(delta, "reasoning_content", None)
+                if reasoning:
+                    reasoning_parts.append(reasoning)
+                    yield ReasoningDelta(reasoning)
+
+                for partial in delta.tool_calls or ():
+                    buffer = tool_buffers.setdefault(partial.index, _ToolCallBuffer())
+                    if partial.id:
+                        buffer.call_id = partial.id
+                    if partial.function is not None:
+                        if partial.function.name:
+                            buffer.name += partial.function.name
+                        if partial.function.arguments:
+                            buffer.arguments += partial.function.arguments
+
+                if choice.finish_reason is not None:
+                    finish_reason = choice.finish_reason
+        except APIConnectionError as exc:
+            raise RetryableProviderError("OpenAI stream connection error") from exc
+        except APIStatusError as exc:
+            retryable = _retryable_status_error("OpenAI", exc.status_code, exc.response.headers)
+            if retryable is not None:
+                raise retryable from exc
+            raise
+        finally:
+            await response_stream.close()
+
+        if not saw_choice or finish_reason is None:
+            raise ProviderProtocolError("stream ended without a completed choice")
+
+        blocks: list[Content] = []
+        if reasoning_parts:
+            blocks.append(ThinkingContent(thinking="".join(reasoning_parts)))
+        if text_parts:
+            blocks.append(TextContent(text="".join(text_parts)))
+        for index in sorted(tool_buffers):
+            partial = tool_buffers[index]
+            if not partial.call_id or not partial.name:
+                raise ProviderProtocolError("tool call without id or name")
+            try:
+                arguments = json.loads(partial.arguments or "{}")
+            except json.JSONDecodeError as exc:
+                raise ProviderProtocolError("invalid JSON tool arguments") from exc
+            if not isinstance(arguments, dict):
+                raise ProviderProtocolError("tool arguments must decode to an object")
+            blocks.append(
+                ToolUseContent(
+                    id=partial.call_id,
+                    name=partial.name,
+                    arguments=arguments,
+                )
+            )
+
+        completed = AssistantMessage(
+            content=tuple(blocks),
+            usage=_from_openai_usage(usage_raw),
+            stop_reason=_openai_stop_reason(finish_reason),
+        )
+        yield Completed(completed)
+
+    async def aclose(self) -> None:
+        """关闭客户端，释放连接池。"""
+        await self._client.close()
+
+
+def _to_openai_messages(messages: Sequence[AnyMessage]) -> list[dict[str, Any]]:
+    """内部消息 → OpenAI 消息格式（出站跳过 ThinkingContent）。"""
+    converted: list[dict[str, Any]] = []
+    for message in messages:
+        if isinstance(message, SystemMessage):
+            converted.append({"role": "system", "content": message.text})
+        elif isinstance(message, UserMessage):
+            converted.append({"role": "user", "content": message.text})
+        elif isinstance(message, AssistantMessage):
+            payload: dict[str, Any] = {
+                "role": "assistant",
+                "content": message.text or None,
+            }
+            if message.tool_uses:
+                payload["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        },
+                    }
+                    for tc in message.tool_uses
+                ]
+            converted.append(payload)
+        elif isinstance(message, ToolResultMessage):
+            converted.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": message.tool_use_id or "",
+                    "content": message.text,
+                }
+            )
+        else:
+            raise ProviderProtocolError(f"unsupported message type: {type(message).__name__!r}")
+    return converted
+
+
+def _to_openai_tools(tools: Sequence[ToolSpec]) -> list[dict[str, Any]]:
+    """ToolSpec → OpenAI 工具格式。"""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.parameters,
+            },
+        }
+        for spec in tools
+    ]
+
+
+def _from_openai_usage(raw: dict[str, Any] | None) -> Usage | None:
+    """OpenAI usage → 内部 Usage。"""
+    if raw is None:
+        return None
+    input_tokens = _int_or_zero(raw.get("prompt_tokens"))
+    output_tokens = _int_or_zero(raw.get("completion_tokens"))
+    details = raw.get("prompt_tokens_details")
+    cache_read = 0
+    if isinstance(details, dict):
+        cache_read = _int_or_zero(details.get("cached_tokens"))
+    return Usage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read,
+    )
+
+
+def _openai_stop_reason(value: str) -> StopReason:
+    """OpenAI finish_reason → 内部 StopReason。"""
+    if value == "stop":
+        return "stop"
+    if value == "length":
+        return "length"
+    if value in ("tool_calls", "function_call"):
+        return "tool_use"
+    if value == "content_filter":
+        return "error"
+    raise ProviderProtocolError(f"unsupported finish reason: {value!r}")
+
+
+def _retryable_status_error(
+    provider_name: str,
+    status_code: int,
+    headers: Any,
+) -> RetryableProviderError | None:
+    """可重试 HTTP 状态（408/409/429/5xx）→ RetryableProviderError。"""
+    if status_code not in (408, 409, 429) and status_code < 500:
+        return None
+    if status_code >= 600:
+        return None
+    return RetryableProviderError(
+        f"{provider_name} retryable HTTP status {status_code}",
+        retry_after_seconds=_retry_after_seconds(headers),
+        status_code=status_code,
+    )
+
+
+def _retry_after_seconds(headers: Any) -> float | None:
+    """解析 Retry-After 头。"""
+    get = getattr(headers, "get", None)
+    if get is None:
+        return None
+    raw = get("retry-after")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_or_zero(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return int(value)

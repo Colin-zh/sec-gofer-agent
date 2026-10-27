@@ -1,5 +1,39 @@
-"""sec-agent-sdk 顶层包入口。
+"""sec-agent-sdk 顶层入口。
 
-sec 是一个可编程的 AI Agent SDK，对外导出 Agent、Tool、Session 等核心公共 API。
-本文件负责收敛各子模块的公开符号，形成统一的对外接口。
+一站式导出核心公共 API，用户可 `from sec import ...` 直接使用。
+
+快速开始：
+
+    from sec import Settings, run, tool, ToolRegistry
+
+    settings = Settings.from_env()
+    registry = ToolRegistry()
+
+    @tool(read_only=True)
+    def get_weather(city: str) -> str: ...
+
+    registry.register(get_weather)
+    result = await run(settings, registry, "助手", "北京几度？")
 """
+
+from sec.agent import Block, Event, EventBus, RunResult, run
+from sec.config import Settings
+from sec.llm import ModelProvider, OpenAIProvider
+from sec.messages import Message, Usage
+from sec.tools import Tool, ToolRegistry, tool
+
+__all__ = [
+    "Settings",
+    "run",
+    "RunResult",
+    "tool",
+    "Tool",
+    "ToolRegistry",
+    "Message",
+    "Usage",
+    "Event",
+    "EventBus",
+    "Block",
+    "ModelProvider",
+    "OpenAIProvider",
+]

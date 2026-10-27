@@ -1,5 +1,18 @@
-"""agent 包 —— Agent 抽象与运行时。
+"""agent 包 —— Agent 运行时。
 
-提供 Agent 基类/接口、ReAct 主循环、规划策略、单次运行编排
-与上下文窗口管理，是 SDK 的核心执行入口。
+对外导出：运行编排（run / RunResult）、主循环（run_loop）、hook（Event / EventBus / Block）。
 """
+
+from sec.agent.hooks import Block, Event, EventBus, HookContext
+from sec.agent.loop import run_loop
+from sec.agent.runner import RunResult, run
+
+__all__ = [
+    "Block",
+    "Event",
+    "EventBus",
+    "HookContext",
+    "run_loop",
+    "RunResult",
+    "run",
+]

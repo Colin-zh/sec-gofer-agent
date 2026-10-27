@@ -1,5 +1,26 @@
 """llm 包 —— 模型抽象层。
 
-屏蔽底层模型差异，提供统一的 chat/stream/structured 接口，
-支持 OpenAI、Anthropic、本地模型及路由/fallback。
+对外导出：统一协议（ModelProvider / 流式事件 / 请求选项）、OpenAI 适配器。
 """
+
+from sec.llm.base import (
+    Completed,
+    ModelProvider,
+    ModelRequestOptions,
+    ReasoningDelta,
+    StreamEvent,
+    TextDelta,
+    complete_from_stream,
+)
+from sec.llm.openai_provider import OpenAIProvider
+
+__all__ = [
+    "Completed",
+    "ModelProvider",
+    "ModelRequestOptions",
+    "ReasoningDelta",
+    "StreamEvent",
+    "TextDelta",
+    "complete_from_stream",
+    "OpenAIProvider",
+]

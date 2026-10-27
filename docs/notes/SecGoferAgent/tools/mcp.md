@@ -9,21 +9,28 @@ tags: [tools, design, mcp]
 
 ## 职责
 
-接入 Model Context Protocol，将外部 MCP 工具服务适配为本地 [[tool]]。
+接入 Model Context Protocol，将外部 MCP 工具服务适配为本地 [[tool]]，复用社区/第三方工具生态。
 
-## 核心设计要点
+## 核心流程
 
-- **客户端**：连接 MCP server（stdio / HTTP / SSE）
-- **工具映射**：MCP tool → 本地 [[tool]]，自动生成 schema
-- **生命周期**：连接建立、心跳、断开与重连
+```
+MCP server（stdio / HTTP / SSE）→ 发现工具 → 映射为 Tool（from_mcp）
+→ 注册进 [[registry]] → 供 loop 调用
+```
+
+## 关键设计
+
+- **映射**：MCP tool → `Tool.from_mcp`（JSON Schema 作为 parameters，`McpExecutor` 内部发请求）
+- **生命周期**：连接建立、心跳、断开、重连
 - **可选依赖**：仅在安装 `mcp` extra 时可用，避免强耦合
 
-## 依赖与关系
+## P 阶段
 
-- 依赖：[[tool]]、外部 mcp 包
-- 被调用：[[registry]]（装配）
+- **P4 实现**（工具生态成熟后接入）
 
 ## 相关
 
+- [[tool]]
+- [[registry]]
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

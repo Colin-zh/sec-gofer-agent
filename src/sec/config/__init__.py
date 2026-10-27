@@ -1,4 +1,8 @@
 """config 包 —— 配置管理。
 
-集中管理 SDK 配置，支持环境变量、配置文件与运行时覆盖。
+对外导出：Settings（全局配置模型 + 环境变量加载）。
 """
+
+from sec.config.settings import Settings
+
+__all__ = ["Settings"]
