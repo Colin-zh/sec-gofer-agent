@@ -74,11 +74,11 @@ class LlmSummarizer:           # 调 LLM 结构化摘要（P2）
 class ContextManager:
     def estimate(...) -> int
     def evaluate(...) -> PressureDecision
-    def assemble(...) -> list[AnyMessage]
+    def assemble(...) -> list[AnyMessage]   # 给模型的完整输入组装器（RAG 检索知识注入点）
     async def compact(...) -> list[AnyMessage]   # 摘要旧 + 保留近期
 ```
 
-> **assemble 接入状态**：P2 未接入 loop（loop 内联拼装 system+历史）；后置由树集成/RAG 触发接入——届时 loop 每次模型调用前改调 `assemble`，内部扩充（system + summary 节点 + 历史 + 工具 + 检索知识）。
+> **assemble 定位**：是「给模型输入的组装器」（system + 历史 + 工具 + 检索知识）。P2 阶段 `session.history()` 已承担「system + 历史」的重建，故 assemble 暂未接入 loop（非死代码，是预留）；**P3 RAG 接入时**，loop 每次模型调用前改调 `assemble`，内部扩充「检索知识注入」（system + 检索知识 + 历史 + 工具）。
 
 ## 关键决策
 
@@ -111,6 +111,8 @@ class ContextManager:
 
 pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（已压缩仍超阈值）时请模型直接收尾，避免死循环压缩。
 
+**时序固定**：先压缩（救），压缩后仍超阈值才 request_final（放弃）——顺序永远是「先救、后放弃」，不反着来。
+
 ### 决策 4：摘要旧消息 + 保留近期（cut point + keep_recent）
 
 对齐 pi：从后往前累积 token，保留 `keepRecentTokens` 近期消息，cut point 之前的旧消息摘要。
@@ -122,7 +124,7 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 | A. 丢弃旧消息 | compact 直接返回摘要+近期 | 简单 | 旧消息永久丢失，无法回溯/审计 |
 | B. 保留在树 | summary 节点 + 旧消息 omitted | 可回溯、可审计 | 需树集成 |
 
-**选择 B**（对齐 pi 的「omitted raw entries remain stored」）。P2 先在消息列表层面压缩；树集成（summary 节点 + `firstKeptEntryId`）后置，届时旧消息仍留在树。
+**选择 B**（对齐 pi 的「omitted raw entries remain stored」）。实时建树：旧消息已在树上（每条 append 落盘），压缩时只「追加 summary 节点 + firstKeptEntryId 标记」到树，不删任何旧消息（见 [[session]] 决策 4）。
 
 ### 决策 6：already_compacted 状态怎么追踪
 
@@ -173,6 +175,16 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 
 **选择 B（P2 中文系数）+ C（后置接 tokenizer）**。
 
+### 决策 11：压缩失败降级为截断式摘要
+
+| 方案 | 思路 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A. 失败保持原样 | catch 异常，不压缩继续 | 简单 | 超长消息继续送模型，撑爆上下文 |
+| B. 失败中止 run | 压缩失败报错退出 | 不撑爆 | 一次摘要失败就中止，脆弱 |
+| C. 降级截断式 | LLM 摘要失败 → TruncatingSummarizer（不调 LLM） | 压缩总能完成，不撑爆 | 降级摘要质量低 |
+
+**选择 C**。TruncatingSummarizer 只拼接文本不调 LLM，理论上不会失败；降级后压缩闭环不破，只有「降级也失败」（几乎不可能）才落到 request_final。
+
 ## 参考分析（开源框架）
 
 | 框架 | 压缩机制 | 借鉴点 |
@@ -186,7 +198,7 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 ## 相关
 
 - [[message]]（新增 SummaryContent / SummaryMessage）
-- [[session]]（后置：summary 节点进树 + omitted 保留）
+- [[session]]（summary 节点进树 + omitted 保留，决策 4 B 方案）
 - [[loop]]（压缩接入点 + session_before_compact 事件）
 - [[short_term]]（窗口裁剪配合）
 - [[long_term]]（边界：跨会话知识）

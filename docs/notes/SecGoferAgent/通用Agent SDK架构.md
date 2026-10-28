@@ -106,7 +106,7 @@ flowchart LR
   - 短期记忆：当前会话的对话历史
   - 长期记忆：向量库 / RAG、用户画像
   - 工作记忆：任务执行过程中的中间状态
-- **检查点/断点续跑**：任务状态序列化，失败后可从中间状态恢复
+- **断点续跑**：会话树实时落盘（每条消息即增量存档）+ FAILED 状态检测，失败后从树恢复，见 [[session]] 核心机制
 
 ## 5. 可观测性与安全（Observability & Safety）
 
@@ -148,9 +148,7 @@ flowchart LR
 
 ## 相关笔记
 
+- [[术语表]] —— 粒度/观测术语统一基准
 - [[项目目录结构]] —— 源码结构与设计文档导航（MOC）
-- [[sec_agent_harness]]
-- [[pi_agent_loop]]
-- [[rag]]
 
 <!-- 注：sec_agent_harness / pi_agent_loop / rag 对应 docs/diagrams 下的 excalidraw 图表，可视需要建立文字笔记 -->

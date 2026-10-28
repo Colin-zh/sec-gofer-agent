@@ -9,7 +9,7 @@ tags: [storage, design, orm]
 
 ## 职责（先看这个）
 
-**models = 数据库的「表结构」**：定义 sessions / messages / checkpoints 三张表的 ORM 映射，承载会话元信息、消息历史、检查点，以及**乐观锁版本号、会话树、usage 汇总**。
+**models = 数据库的「表结构」**：定义 sessions / messages 两张表的 ORM 映射，承载会话元信息、消息历史，以及**乐观锁版本号、会话树、usage 汇总**。
 
 ## 核心抽象（重点代码 + 说明）
 
@@ -44,21 +44,11 @@ class MessageRow(Base):
     __tablename__ = "messages"
     id: str
     session_id: str      # 外键 → sessions.id（索引）
-    parent_id: str | None  # 父消息 id（会话树，P2 线性时恒 None）
+    parent_id: str | None  # 父消息 id（会话树）
+    first_kept_id: str | None  # summary 节点专用：保留起点（firstKeptEntryId，压缩标记）
     role: str            # 消息角色（冗余，便于查询）
     content: str         # JSON 序列化的消息（message_to_dict）
     timestamp: float     # 索引
-```
-
-### 3. CheckpointRow（checkpoints 表）
-
-```python
-class CheckpointRow(Base):
-    __tablename__ = "checkpoints"
-    id: str
-    session_id: str      # 索引
-    state: str           # JSON 序列化的状态快照
-    timestamp: float
 ```
 
 ## 关键决策
@@ -88,8 +78,9 @@ class CheckpointRow(Base):
 | `version` | 并发写冲突校验（多实例一致性） | sec-main 的 expected_version |
 | `active_leaf_id` | 会话树的当前分支 | sec-main 的会话树 |
 | `parent_id` | 消息树形关系 | sec-main 的 entries.parent_id |
+| `first_kept_id` | summary 节点的保留起点（压缩标记） | pi 的 CompactionEntry.firstKeptEntryId |
 
-**现在就建**，避免将来改表结构（P2 线性时 `parent_id`/`active_leaf_id` 恒 None/最新，字段已就位）。
+**现在就建**，避免将来改表结构（P2 线性时 `parent_id`/`active_leaf_id` 恒 None/最新，字段已就位；`first_kept_id` 在 [[context]] 压缩触发时填充）。
 
 ## 参考分析（开源框架）
 
@@ -104,6 +95,6 @@ class CheckpointRow(Base):
 
 - [[engine]]（表建在哪）
 - [[message]]（message_to_dict 序列化）
-- [[session_store]] / [[checkpoint_store]]（读写表）
+- [[session_store]]（读写表）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

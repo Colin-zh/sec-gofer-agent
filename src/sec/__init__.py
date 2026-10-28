@@ -29,7 +29,6 @@ from sec.llm import ModelProvider, OpenAIProvider
 from sec.messages import Message, SummaryMessage, Usage
 from sec.session import Session, SessionStatus
 from sec.storage import (
-    CheckpointStore,
     Database,
     SessionEntry,
     SessionSnapshot,
@@ -63,7 +62,6 @@ __all__ = [
     "SessionStore",
     "SessionEntry",
     "SessionSnapshot",
-    "CheckpointStore",
     "Database",
     "create_store",
 ]

@@ -48,6 +48,7 @@ class SessionStoreProtocol(Protocol):
     async def append(self, session_id, expected_version, entries, active_leaf_id) -> int: ...
     async def delete(self, session_id, expected_version) -> None: ...
     async def update_status(self, session_id, status) -> None: ...
+    async def update_active_leaf(self, session_id, expected_version, active_leaf_id) -> int: ...
 ```
 
 只规定「能干什么」（建会话、加载树、追加节点批次、删除），不规定怎么实现。
@@ -108,6 +109,24 @@ def create_store(settings: Settings, backend: str | None = None) -> SessionStore
 
 多实例并发一致性：后写方版本不匹配被拒。参考 sec-main 的乐观锁 + 门面。
 
+### 决策 4：first_kept_id 持久化，不需要 update_parent
+
+| 方案 | 思路 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A. 重接 parent | 改节点 parent | 回溯简单 | 改写历史、需 update_parent |
+| B. first_kept_id 标记 | summary 节点存保留起点 | 历史不可变、只 append | MessageRow 加一列 |
+
+**选择 B**。对齐 [[session]] 决策 4（B 方案）：summary 节点 `first_kept_id` 存保留起点，只 append 不改历史（不需 update_parent）。
+
+### 决策 5：update_active_leaf 用于 fork（切分支）
+
+| 方案 | 思路 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A. fork 后首次 append 更新 | 不单独持久化切换 | 复用 append | fork 后不 append 则切换丢（崩溃恢复错） |
+| B. update_active_leaf 单独持久化 | fork 时立即更新 active_leaf_id | 切换即时落盘 | 多一个操作 |
+
+**选择 B**。fork 切换 `active_leaf_id` 后立即持久化（乐观锁），崩溃恢复时 active_leaf 正确指向新分支。
+
 ## 参考分析（开源框架）
 
 | 框架 | 会话存储 | 借鉴点 |
@@ -123,6 +142,6 @@ def create_store(settings: Settings, backend: str | None = None) -> SessionStore
 - [[models]]（表结构：messages.parent_id + sessions.active_leaf_id）
 - [[session]]（会话树内存对象）
 - [[engine]]（Database 连接）
-- [[checkpoint_store]]（状态快照，配合断点续跑）
+- [[session]]（会话树内存对象）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

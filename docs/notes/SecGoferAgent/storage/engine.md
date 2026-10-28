@@ -9,7 +9,7 @@ tags: [storage, design, core]
 
 ## 职责（先看这个）
 
-**engine = 数据库的「大门」**：创建异步连接、管理连接池、建表、关连接。其他 storage 模块（models / session_store / checkpoint_store）都从它拿会话。
+**engine = 数据库的「大门」**：创建异步连接、管理连接池、建表、关连接。其他 storage 模块（models / session_store）都从它拿会话。
 
 ```python
 db = Database(url="sqlite+aiosqlite:///sec.db")
@@ -57,6 +57,6 @@ class Database:
 
 - [[settings]]（database_url 来源）
 - [[models]]（ORM 映射）
-- [[session_store]] / [[checkpoint_store]]（消费引擎）
+- [[session_store]]（消费引擎）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

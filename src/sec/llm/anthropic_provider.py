@@ -29,6 +29,7 @@ from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
     StopReason,
+    SummaryMessage,
     SystemMessage,
     ToolResultMessage,
     UserMessage,
@@ -155,6 +156,10 @@ def _to_anthropic_messages(
                             "is_error": block.is_error,
                         }
                     )
+            role = "user"
+        elif isinstance(message, SummaryMessage):
+            # 摘要消息 → user 角色（历史对话摘要，作为对话内容注入）
+            blocks.append({"type": "text", "text": message.text})
             role = "user"
         else:
             raise ProviderProtocolError(f"unsupported message type: {type(message).__name__!r}")

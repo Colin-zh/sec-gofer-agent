@@ -1,7 +1,7 @@
 """ORM 模型定义。
 
-定义 sessions / messages / checkpoints 三张表的 ORM 映射：
-会话元信息（乐观锁版本 + 会话树 + usage 汇总）、消息历史（树 + JSON）、检查点。
+定义 sessions / messages 两张表的 ORM 映射：
+会话元信息（乐观锁版本 + 会话树 + usage 汇总）、消息历史（树 + JSON）。
 """
 
 from __future__ import annotations
@@ -41,17 +41,7 @@ class MessageRow(Base):
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(255), index=True)
     parent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    first_kept_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(50))
     content: Mapped[str] = mapped_column(Text)  # JSON 序列化的消息
     timestamp: Mapped[float] = mapped_column(Float, index=True)
-
-
-class CheckpointRow(Base):
-    """检查点（状态快照）。"""
-
-    __tablename__ = "checkpoints"
-
-    id: Mapped[str] = mapped_column(String(255), primary_key=True)
-    session_id: Mapped[str] = mapped_column(String(255), index=True)
-    state: Mapped[str] = mapped_column(Text)  # JSON 序列化的状态快照
-    timestamp: Mapped[float] = mapped_column(Float)

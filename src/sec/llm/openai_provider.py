@@ -27,6 +27,7 @@ from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
     StopReason,
+    SummaryMessage,
     SystemMessage,
     ToolResultMessage,
     UserMessage,
@@ -230,6 +231,9 @@ def _to_openai_messages(messages: Sequence[AnyMessage]) -> list[dict[str, Any]]:
                     "content": message.text,
                 }
             )
+        elif isinstance(message, SummaryMessage):
+            # 摘要消息 → user 角色（历史对话摘要，作为对话内容注入）
+            converted.append({"role": "user", "content": message.text})
         else:
             raise ProviderProtocolError(f"unsupported message type: {type(message).__name__!r}")
     return converted

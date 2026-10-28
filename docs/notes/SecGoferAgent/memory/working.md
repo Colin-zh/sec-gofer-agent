@@ -21,7 +21,7 @@ tags: [memory, design]
 ## 依赖与关系
 
 - 被调用：[[loop]]、[[planner]]、[[agent]]
-- 关联：[[short_term]]（长期对话）、[[checkpoint_store]]（可选持久化）
+- 关联：[[short_term]]（长期对话）
 
 ## 相关
 

@@ -85,10 +85,10 @@ async def run(
 
     await bus.dispatch(Event.agent_start())
 
-    # 执行（历史作为初始消息）
+    # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
+    resume_turn = session.status == SessionStatus.FAILED
     session.transition(SessionStatus.RUNNING)
     await store.update_status(session.id, str(session.status))
-    initial = session.history()
     try:
         messages = await run_loop(
             bus,
@@ -97,20 +97,17 @@ async def run(
             system_prompt,
             task,
             actual_max_steps,
-            initial_messages=initial,
+            session=session,
+            store=store,
             context_manager=context_manager,
+            resume_turn=resume_turn,
         )
     except Exception:
         session.transition(SessionStatus.FAILED)
         await store.update_status(session.id, str(session.status))
         raise
 
-    # 持久化新增消息（树节点批次 + active_leaf）
-    new_entries = session.append_many(messages[len(initial) :])
-    if new_entries:
-        session.version = await store.append(
-            session.id, session.version, tuple(new_entries), session.active_leaf_id
-        )
+    # 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     session.transition(SessionStatus.DONE)
     await store.update_status(session.id, str(session.status))
 
@@ -151,6 +148,7 @@ def _build_context_manager(settings: Settings, provider: ModelProvider) -> Conte
             compression_threshold=threshold,
         ),
         summarizer=LlmSummarizer(provider),
+        keep_recent_tokens=settings.keep_recent_tokens,
     )
 
 

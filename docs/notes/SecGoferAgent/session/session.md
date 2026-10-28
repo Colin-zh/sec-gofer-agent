@@ -14,9 +14,9 @@ tags: [session, design]
 
 ```python
 session = Session(id="s1")
-session.append(message)                       # 沿当前分支追加一条
-session.append_many([msg1, msg2])            # 批量追加（串成链）
-history = session.history()          # active_leaf 回溯到根 = 给模型的消息序列
+session.append(message)                       # 沿当前分支追加一条（实时建树：每条落盘）
+history = session.history()          # 给模型：firstKeptEntryId 跳过旧消息 + summary 重排
+full = session.full_history()        # 给客户：完整链剔除 system + summary
 new_branch = session.fork(parent_id) # 从历史某点开新分支（后置）
 ```
 
@@ -30,6 +30,7 @@ class SessionEntry:
     id: str                       # 节点唯一 id
     parent_id: str | None         # 父节点；根为 None
     message: AnyMessage           # 消息内容（P2 节点即消息）
+    first_kept_id: str | None = None  # summary 节点专用：保留起点（firstKeptEntryId）
 ```
 
 > `seq`（全局序号）后置分支时再加：区分同层多孩子顺序（见 [[session_store]] 的 models 字段预留）。
@@ -44,9 +45,11 @@ class Session:
     entries: dict[str, SessionEntry]   # 节点索引
     active_leaf_id: str           # 当前分支叶子
 
-    def history(self) -> list[AnyMessage]: ...   # active_leaf 回溯到根
-    def append_many(self, messages) -> list[SessionEntry]: ...  # 批量追加（链）
-    def fork(self, parent_id: str) -> str: ...   # 从历史某点开新分支（后置）
+    def history(self) -> list[AnyMessage]: ...   # 给模型：firstKeptEntryId 跳过旧消息 + summary 重排
+    def full_history(self) -> list[AnyMessage]: ...  # 给客户：完整链剔除 system + summary
+    def append(self, message, parent_id=None) -> SessionEntry: ...  # 单条追加（实时建树）
+    def fork(self, parent_id) -> None: ...   # 切 active_leaf 到历史节点（新分支）
+    def clone(self, new_id) -> Session: ...  # 复制到新会话
 ```
 
 ### 3. 与 storage 的分工
@@ -56,7 +59,63 @@ class Session:
 | 作用 | 运行时快速读写、分支 | 落盘、跨实例共享 |
 | 生命周期 | 一次运行内 | 跨运行、跨实例 |
 
-**模式**：Session 操作后，委托 [[session_store]] 用「批次 append + active_leaf_id」持久化（乐观锁 `version`）。
+**模式（实时建树）**：loop 每条消息 `session.append`（内存）+ `store.append`（落盘），失败不丢；给模型时 `history()` 从树重建。
+
+## 核心机制（技术要点）
+
+### 树 = checkpoint（实时建树兼任断点续跑）
+
+断点续跑（崩溃恢复）需要「消息历史 + 进度标记」。实时建树让树**天然兼任 checkpoint**，无需独立存储：
+
+| checkpoint 要的 | 树的哪部分提供 |
+| --- | --- |
+| 崩溃前有什么消息 | messages 表（每条 append 就 INSERT） |
+| 执行到哪了 | active_leaf_id（树的当前位置） |
+| 是否崩溃过 | status = FAILED |
+
+恢复 = 加载树 + 检测 FAILED + `resume_turn`（跳过重复 user，重新调模型）。
+
+**三方案对比（为何选树 = checkpoint）**：
+
+| 方案 | 做法 | 成本 | 问题 |
+| --- | --- | --- | --- |
+| A. 独立全量快照 | 每步序列化整个消息列表 | O(N²) | 列表越来越长，越到后面越贵 |
+| B. 独立增量快照 | 每次只存新增，恢复时叠加 | O(N) | 要管快照链，实现复杂 |
+| C. **实时建树** | 每条消息 append 落盘 | O(N) | ✅ 简单 |
+
+**快照链由 parent_id 天然提供**（类比 git commit 链）：增量快照要维护的「父指针 + 叠加逻辑」，树的 parent_id 链免费提供——每条 append = 追加快照节点，history() 回溯 = 沿链还原完整状态。
+
+**边界**：前提是「所有状态都是消息」（在树上，被压缩的也 omitted 保留）。若出现「树之外的状态」（working_memory 等），才需独立 checkpoint 补记录。
+
+### 为什么不用 git 做存储（借鉴思想，不复用实现）
+
+会话树和 git 的 commit 树很像（parent 链 = commit 链、fork = branch、summary = squash、append-only = 不可变历史），但**存储不用 git**：
+
+| 区别 | git | 会话树 |
+| --- | --- | --- |
+| 节点存什么 | 文件快照（tree/blob） | 一条消息 |
+| 访问模式 | 低频快照（写完代码才 commit） | 高频 append（每条消息一次 INSERT） |
+| 查询需求 | git log / grep（有限） | SQL 查询（按 session/角色/时间过滤） |
+| 每次开销 | 算 tree hash、存 blob 对象 | 一条 SQL INSERT |
+
+**借鉴的是「思想」，复用数据库实现**：
+
+| git 思想 | 我们的实现 |
+| --- | --- |
+| commit 链（parent 指针） | 消息节点 `parent_id` 链 |
+| HEAD（当前分支头） | `active_leaf_id` |
+| branch（开分支） | `fork`（切 active_leaf） |
+| squash（合并 commit） | `summary`（firstKeptEntryId） |
+| 不可变历史（append-only） | 树只增不改 |
+
+这些思想用数据库的 `parent_id` + `active_leaf_id` 两个字段就实现了，无需 git 的对象存储系统。
+
+**文件版本与消息存储的分工**（对齐 sleuth）：
+
+- 消息（对话内容）→ 数据库（高频 append + SQL 查询）
+- 文件（代码改动回滚）→ git（tree hash 快照，sleuth 的 snapshot）
+
+两者各司其职：会话消息是「消息序列」，用数据库；文件改动是「版本管理」，用 git。
 
 ## 关键决策
 
@@ -79,6 +138,39 @@ class Session:
 
 Session 内存态，持久化委托 [[session_store]]（门面 SQL/内存切换）。
 
+### 决策 4：summary 节点拓扑用「firstKeptEntryId」（对齐 pi，squash 式）
+
+| 方案 | 做法 | 历史 | 完整历史展现 | 回溯 |
+| --- | --- | --- | --- | --- |
+| A1. 复制近期 | summary + 近期消息复制成新分支 | 保留 | 旧分支在 | 简单 |
+| A2. 重接 parent | 改 cut 点 entry 的 parent=summary | **改写**（m3.parent 被改） | **侧枝丢失** | 零改动 |
+| B. firstKeptEntryId | summary 末尾追加 + 标记保留起点 | 保留（parent 永不变） | 线性链全在 | 需重排跳过 |
+
+**选择 B**。三条理由：
+1. **历史不可变**（parent 永不改，对齐 git squash 最佳实践）
+2. **完整历史天然保留**（线性链，客服回看不丢；A2 的侧枝会丢）
+3. **对齐 pi**（CompactionEntry + firstKeptEntryId）
+
+拓扑（线性链）：`root → ... → 旧消息 → cut → 近期 → summary(firstKeptEntryId=cut)`。
+- `history()`（给模型）：跳过 firstKeptEntryId 之前的旧消息，返回 `[system, summary, 近期]`
+- 完整历史（给客户）：从 root 沿链遍历，旧消息全在
+
+### 决策 5：fork = 切换 active_leaf；clone = 复制 entries 到新会话
+
+| 操作 | 语义 | 树操作 | 持久化 |
+| --- | --- | --- | --- |
+| **fork** | 从历史某点开新分支 | `active_leaf_id` 切换到历史节点 | update_active_leaf |
+| **clone** | 复制会话到新 id（隔离） | entries 复制到新 Session | create_session + append 全部 |
+
+```
+fork(parent_id)：root → m1 → m2 → m3 → m4(leaf)
+                    ↦ active_leaf 切到 m2 → 后续 append 从 m2 续（新分支）
+
+clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话独立继续
+```
+
+**关键**：fork 只改 `active_leaf_id`（决策 2 已述），不动历史节点；clone 是「复制」，原会话不受影响。
+
 ## 参考分析（开源框架）
 
 | 框架 | 会话 | 借鉴点 |
@@ -97,7 +189,7 @@ Session 内存态，持久化委托 [[session_store]]（门面 SQL/内存切换�
 ## 相关
 
 - [[state]]（会话状态机，run 级）
-- [[session_store]]（持久化，批次 append + active_leaf）
+- [[session_store]]（持久化，每条 append 落盘 + active_leaf）
 - [[message]]（树节点内容）
 - [[runner]]（运行前恢复、运行后保存）
 - [[通用Agent SDK架构]]

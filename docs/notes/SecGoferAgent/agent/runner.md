@@ -37,7 +37,7 @@ class RunResult:
     session_id: str | None = None           # 会话 id（续跑用）
 ```
 
-### 2. run：组装 + 会话恢复 + 执行 + 持久化
+### 2. run：组装 + 会话恢复 + 执行 + 状态收尾
 
 ```python
 async def run(settings, registry, system_prompt, task, *,
@@ -56,40 +56,37 @@ async def run(settings, registry, system_prompt, task, *,
         await store.create_session(session.id)
     session.transition(SessionStatus.RUNNING)
 
-    # 2. 执行 loop（历史作为初始消息 + 上下文管理器）
-    initial = session.history()
-    messages = await run_loop(..., initial_messages=initial, context_manager=context_manager)
+    # 2. 执行 loop（loop 内每条消息实时 append 到树 + 落盘）
+    messages = await run_loop(..., session=session, store=store, context_manager=context_manager)
 
-    # 3. 持久化新增消息 + 状态收尾
-    new_entries = session.append_many(messages[len(initial):])
-    if new_entries:
-        session.version = await store.append(
-            session.id, session.version, tuple(new_entries), session.active_leaf_id)
+    # 3. 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     session.transition(SessionStatus.DONE)
-    await store.update_status(session.id, str(session.status))   # 状态落盘（异常→FAILED 同样）
+    await store.update_status(session.id, str(session.status))   # 异常→FAILED 同样
 ```
 
-**职责分工**：runner 派发 run 级事件（input / before_agent_start / agent_start / agent_before_settle / agent_end）+ **会话生命周期**（恢复 → RUNNING → 持久化 → DONE/FAILED）；loop 负责 turn/model/tool 级事件。
+**职责分工**：runner 派发 run 级事件 + 会话生命周期（恢复 → RUNNING → DONE/FAILED）；loop 负责 turn/model/tool 级事件 + **消息实时落盘**（每条 append 到树 + store）。
 
-### 3. loop 接 initial_messages（恢复历史）
+### 3. loop 接 session + store（实时建树）
 
 ```python
-async def run_loop(..., initial_messages=None):
-    messages = list(initial_messages) if initial_messages else [Message.system(system_prompt)]
+async def run_loop(..., session, store, context_manager=None):
+    # 每条消息 append 到 session 树（内存）+ store（落盘）
+    # 给模型时 session.history() 重建（含 firstKeptEntryId 跳过）
 ```
 
 首次 run：`initial_messages=None` → 从 `[system]` 开始；恢复 run：传入 `session.history()`（已含 system）。
 
 ## 关键决策
 
-### 决策 1：run 级持久化，step 级断点续跑后置
+### 决策 1：实时建树（每条消息增量 append 落盘），而非 run 级/step 级快照
 
-| 方案 | 思路 | 优点 | 代价 |
-| --- | --- | --- | --- |
-| A. run 级保存 | run 结束一次性 append 批次 | 简单，loop 保持纯 | 崩溃丢中间状态 |
-| B. step 级保存 | loop 每步同步 store | 崩溃可恢复中间状态 | loop 接 session，复杂 |
+| 方案 | 思路 | 落盘成本 | 失败丢消息 | loop 职责 |
+| --- | --- | --- | --- | --- |
+| A. run 级保存 | run 结束一次性 append | O(N) | ❌ 丢（中间态裸奔） | 纯 |
+| B. step 级全量快照 | 每步序列化整个列表 | ❌ O(N²) | ✅ 不丢 | 纯 + 埋多个快照点 |
+| C. 实时建树（pi） | 每条消息增量 INSERT 落盘 | ✅ O(N) | ✅ 不丢 | 碰树 |
 
-**选择 A（P2）**。中间状态恢复交给 [[checkpoint_store]]（后置）；P2 先实现「会话持久化闭环」（run 级）。
+**选择 C**。每条消息一条 INSERT（增量，O(N)），失败不丢；比 B 的全量快照（O(N²)）高效一个量级，且不需管理快照链。代价：loop 碰树（放弃「loop 保持纯」）。
 
 ### 决策 2：session_id 参数（有则恢复，无则新建）
 
@@ -115,6 +112,32 @@ async def run_loop(..., initial_messages=None):
 **选择 C**。`context_manager=None` 且 `settings.context_compression=True` 时自动构建；显式传入用于测试/自定义。
 
 构建逻辑：`compression_threshold`（比例 0.8）× `context_window_tokens` 换算绝对 token，summarizer 用 `LlmSummarizer(provider)`（调 LLM 摘要）。
+
+### 决策 5：压缩在 loop 内直接操作树（summary 节点 append + firstKeptEntryId）
+
+| 方案 | 思路 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A. loop 内操作树 | 压缩时 append summary 节点 + 填 first_kept_id + 落盘 | 实时、不丢 | loop 依赖 Session |
+| B. runner 持久化阶段填充 | run 结束识别 SummaryMessage + 填 first_kept_id | loop 纯 | 需消息列表保留旧消息（延迟建树） |
+
+**选择 A**（实时建树）。压缩时 summary 节点立即 append 到树（parent=当前 leaf）+ firstKeptEntryId=cut + 落盘；旧消息已在树上（实时建树），无需延迟建树保留。
+
+### 决策 6：断点续跑 = FAILED 检测 + resume_turn（树 = checkpoint，见 [[session]] 核心机制）
+
+| 方案 | 恢复动作 | 依赖 | 复杂度 |
+| --- | --- | --- | --- |
+| A. 独立 checkpoint | 每步快照执行状态 | checkpoint_store | O(N²) 快照压力 |
+| B. 树 = checkpoint + resume_turn | 重新调模型（turn 级） | 实时建树 + FAILED | 简单 |
+
+**选择 B**。实时建树已落盘所有消息（每条 = 增量存档），active_leaf 标记进度，status=FAILED 标记崩溃；恢复 = 检测 FAILED → `resume_turn=True`（跳过重复 user 消息）→ 重新调模型。**无需独立 checkpoint**（树之外无状态）。
+
+```
+崩溃 → session.status = FAILED（异常处理置位）
+恢复 run(session_id)：
+  检测 FAILED → resume_turn=True
+  → loop 跳过「append user(task)」（user 已在树上）
+  → 直接调模型（history 复用树，含崩溃前的 assistant/tool）
+```
 
 ## 参考分析（开源框架）
 

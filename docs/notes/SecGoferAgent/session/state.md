@@ -89,7 +89,7 @@ def transition(self, target: SessionStatus) -> None:
 - [[session]]（Session.status 用本状态机）
 - [[runner]]（run 生命周期驱动状态迁移）
 - [[loop]]（RUNNING 内部，turn/step 事件不改变状态）
-- [[checkpoint_store]]（断点续跑：从 RUNNING 恢复）
+- [[state]]（状态机，FAILED 标记崩溃，恢复 = 重新调模型）
 - [[policy]]（审批挂起 → WAITING_INPUT，后置）
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]

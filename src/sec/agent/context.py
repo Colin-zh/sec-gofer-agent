@@ -15,10 +15,12 @@ from sec.llm.base import ModelProvider
 from sec.messages.message import (
     AnyMessage,
     Message,
+    SummaryMessage,
     SystemMessage,
     ToolResultMessage,
 )
 from sec.messages.usage import Usage
+from sec.storage.session_store import SessionEntry
 from sec.tools.tool import ToolSpec
 
 # ---- Token 估算 ----
@@ -189,10 +191,10 @@ def _serialize(messages: Sequence[AnyMessage], max_tool_chars: int) -> str:
 
 @dataclass(frozen=True, slots=True)
 class CompactResult:
-    """压缩结果。"""
+    """压缩结果（树层面）。"""
 
-    messages: list[AnyMessage]
-    summary: str
+    summary: SummaryMessage | None  # 摘要消息（None = 无需压缩）
+    cut_entry_id: str | None  # 保留起点（cut 的树节点 id）
     tokens_before: int
     tokens_after: int
     usage: Usage | None = None
@@ -206,10 +208,12 @@ class ContextManager:
         estimator: TokenEstimator | None = None,
         budget: ContextBudget | None = None,
         summarizer: Summarizer | None = None,
+        keep_recent_tokens: int = 20000,
     ) -> None:
         self._estimator = estimator or CharCountEstimator()
         self._budget = budget or ContextBudget(context_window_tokens=128000)
         self._summarizer = summarizer or TruncatingSummarizer()
+        self._keep_recent_tokens = keep_recent_tokens
 
     def estimate(self, messages: Sequence[AnyMessage], tools: Sequence[ToolSpec] = ()) -> int:
         return self._estimator.estimate_tokens(messages, tools)
@@ -233,40 +237,51 @@ class ContextManager:
 
     async def compact(
         self,
-        messages: Sequence[AnyMessage],
-        keep_recent_tokens: int = 20000,
+        entries: Sequence[SessionEntry],
         previous_summary: str | None = None,
     ) -> CompactResult:
-        """压缩：摘要旧消息 + 保留近期（system 恒保留）。"""
-        system = [m for m in messages if isinstance(m, SystemMessage)]
-        rest = [m for m in messages if not isinstance(m, SystemMessage)]
+        """树层面压缩：找 cut，摘要旧消息，返回 summary + cut_entry_id。
 
-        # 从后往前累积，找 cut point（保留 keep_recent_tokens）
-        cut = len(rest)
+        system 不参与 cut（恒保留）；cut 在非 system 消息里从后往前累积。
+        """
+        rest = [e for e in entries if not isinstance(e.message, SystemMessage)]
+        cut_index = len(rest)
         acc = 0
         for i in range(len(rest) - 1, -1, -1):
-            acc += self._estimator.estimate_tokens([rest[i]], ())
-            if acc > keep_recent_tokens:
-                cut = i + 1
+            acc += self._estimator.estimate_tokens([rest[i].message], ())
+            if acc > self._keep_recent_tokens:
+                cut_index = i + 1
                 break
 
-        old = rest[:cut]
-        recent = rest[cut:]
-        if not old:
+        old_entries = list(rest[:cut_index])
+        if not old_entries:
             return CompactResult(
-                messages=list(messages),
-                summary="",
-                tokens_before=self.estimate(messages),
-                tokens_after=self.estimate(messages),
+                summary=None,
+                cut_entry_id=None,
+                tokens_before=self.estimate([e.message for e in entries]),
+                tokens_after=self.estimate([e.message for e in entries]),
             )
 
-        summary = await self._summarizer.summarize(old, previous_summary)
+        summary = await self._summarize_with_fallback(
+            [e.message for e in old_entries], previous_summary
+        )
         summary_msg = Message.summary(summary.text)
-        new_messages = [*system, summary_msg, *recent]
+        cut_entry_id = rest[cut_index].id if cut_index < len(rest) else None
         return CompactResult(
-            messages=new_messages,
-            summary=summary.text,
-            tokens_before=self.estimate(messages),
-            tokens_after=self.estimate(new_messages),
+            summary=summary_msg,
+            cut_entry_id=cut_entry_id,
+            tokens_before=self.estimate([e.message for e in entries]),
+            tokens_after=self.estimate([e.message for e in rest[cut_index:]] + [summary_msg]),
             usage=summary.usage,
         )
+
+    async def _summarize_with_fallback(
+        self,
+        old: Sequence[AnyMessage],
+        previous_summary: str | None,
+    ) -> SummaryResult:
+        """摘要旧消息：LLM 摘要失败时降级为截断式（不调 LLM，总能成功）。"""
+        try:
+            return await self._summarizer.summarize(old, previous_summary)
+        except Exception:
+            return await TruncatingSummarizer().summarize(old)

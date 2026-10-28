@@ -32,6 +32,7 @@ class SessionEntry:
     id: str
     parent_id: str | None
     message: AnyMessage
+    first_kept_id: str | None = None  # summary 节点专用：保留起点（firstKeptEntryId）
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,9 @@ class SessionStoreProtocol(Protocol):
     ) -> int: ...
     async def delete(self, session_id: str, expected_version: int) -> None: ...
     async def update_status(self, session_id: str, status: str) -> None: ...
+    async def update_active_leaf(
+        self, session_id: str, expected_version: int, active_leaf_id: str
+    ) -> int: ...
 
 
 class SessionStore:
@@ -99,6 +103,11 @@ class SessionStore:
     async def update_status(self, session_id: str, status: str) -> None:
         return await self._store.update_status(session_id, status)
 
+    async def update_active_leaf(
+        self, session_id: str, expected_version: int, active_leaf_id: str
+    ) -> int:
+        return await self._store.update_active_leaf(session_id, expected_version, active_leaf_id)
+
 
 class DatabaseSessionStore:
     """SQLAlchemy 实现（生产，落盘，多实例共享）。"""
@@ -123,6 +132,7 @@ class DatabaseSessionStore:
                 id=r.id,
                 parent_id=r.parent_id,
                 message=message_from_dict(json.loads(r.content)),
+                first_kept_id=r.first_kept_id,
             )
             for r in rows
         )
@@ -169,6 +179,7 @@ class DatabaseSessionStore:
                         id=entry.id,
                         session_id=session_id,
                         parent_id=entry.parent_id,
+                        first_kept_id=entry.first_kept_id,
                         role=entry.message.role,
                         content=json.dumps(message_to_dict(entry.message), ensure_ascii=False),
                         timestamp=time.time(),
@@ -216,6 +227,29 @@ class DatabaseSessionStore:
                 update(SessionRow).where(SessionRow.id == session_id).values(status=status)
             )
             await s.commit()
+
+    async def update_active_leaf(
+        self, session_id: str, expected_version: int, active_leaf_id: str
+    ) -> int:
+        async with self._db.session() as s:
+            result = cast(
+                CursorResult[Any],
+                await s.execute(
+                    update(SessionRow)
+                    .where(
+                        SessionRow.id == session_id,
+                        SessionRow.version == expected_version,
+                    )
+                    .values(
+                        version=SessionRow.version + 1,
+                        active_leaf_id=active_leaf_id,
+                    )
+                ),
+            )
+            if result.rowcount == 0:
+                raise VersionConflictError(f"version conflict for session {session_id!r}")
+            await s.commit()
+        return expected_version + 1
 
 
 class InMemorySessionStore:
@@ -280,6 +314,18 @@ class InMemorySessionStore:
             return
         version, _, active_leaf = meta
         self._sessions[session_id] = (version, status, active_leaf)
+
+    async def update_active_leaf(
+        self, session_id: str, expected_version: int, active_leaf_id: str
+    ) -> int:
+        meta = self._sessions.get(session_id)
+        if meta is None:
+            raise ValueError(f"session not found: {session_id!r}")
+        version, status, _ = meta
+        if version != expected_version:
+            raise VersionConflictError(f"version conflict for session {session_id!r}")
+        self._sessions[session_id] = (version + 1, status, active_leaf_id)
+        return version + 1
 
 
 def create_store(settings: Any, backend: str | None = None) -> SessionStore:
