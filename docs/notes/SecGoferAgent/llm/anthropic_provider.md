@@ -5,7 +5,7 @@ tags: [llm, design, provider]
 
 # Anthropic 适配器设计
 
-> 对应源码：`src/sec/llm/anthropic_provider.py`（P2 实现）
+> 对应源码：`src/sec/llm/anthropic_provider.py`（已实现）
 
 ## 职责（先看这个）
 
@@ -38,6 +38,19 @@ Anthropic 要求消息**角色交替**（不能连续同角色），需合并相
 | `stop_reason`（end_turn/max_tokens/tool_use） | `finish_reason` |
 | `cache_read_input_tokens` | `cached_tokens` |
 
+### 4. thinking 入站保留（非流式）
+
+Anthropic 的 thinking 在 final message 的 content 块里（**非流式**，与 OpenAI 的 `reasoning_content` 流式不同），入站保留为 `ThinkingContent`：
+
+```python
+# 入站：response.content 的 thinking 块 → ThinkingContent
+# 出站：assistant 的 ThinkingContent → {"type": "thinking", ...}
+```
+
+### 5. 错误分类三档（与 [[openai_provider]] 一致）
+
+连接错误 → `RetryableProviderError`，429/5xx → `RetryableProviderError`，格式错误 → `ProviderProtocolError`。重试由 SDK 层 `max_retries` 承接。
+
 ## 关键决策
 
 ### 决策 1：system 提取到独立字段
@@ -57,6 +70,15 @@ Anthropic 要求消息**角色交替**（不能连续同角色），需合并相
 | B. 合并相邻同角色 | 连续同角色合并 | 符合协议 | 合并逻辑 | 高 |
 
 **选择 B**。
+
+### 决策 3：错误分类三档（与 openai 一致）
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 统一错误 | 所有错误一个类型 | 简单 | 无法区分可重试 | 低 |
+| B. 三档分类 | 连接可重试/状态按 HTTP/协议不可重试 | 重试决策有据 | 分类逻辑 | 高 |
+
+**选择 B**。与 [[openai_provider]] 保持一致。
 
 ## 参考分析（开源框架）
 

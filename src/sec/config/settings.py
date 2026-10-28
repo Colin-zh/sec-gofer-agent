@@ -61,7 +61,9 @@ class Settings:
     context_window_tokens: int = 128000
     compression_threshold: float = 0.8
     keep_recent_tokens: int = 20000
+    context_compression: bool = False
     # 存储（P2）
+    storage_backend: str = "in_memory"
     database_url: str | None = None
     # 护栏（P4）
     guardrails_enabled: bool = True
@@ -128,6 +130,17 @@ class Settings:
                     20000,
                 ),
                 20000,
+            ),
+            context_compression=_as_bool(
+                _first(
+                    overrides,
+                    "context_compression",
+                    "SEC_CONTEXT_COMPRESSION",
+                    False,
+                )
+            ),
+            storage_backend=_first(
+                overrides, "storage_backend", "SEC_STORAGE_BACKEND", "in_memory"
             ),
             database_url=_first(overrides, "database_url", "SEC_DATABASE_URL", None),
             guardrails_enabled=_as_bool(

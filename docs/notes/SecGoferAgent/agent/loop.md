@@ -23,10 +23,16 @@ tags: [agent, design, loop]
 ### 1. 双层循环结构
 
 ```python
+messages = list(initial_messages) if initial_messages else [Message.system(system_prompt)]
+# initial_messages：恢复的会话历史（含 system）；None 则从 system 开始
+
 while True:                      # 外层：用户消息循环
     messages.append(Message.user(turn_prompt))
 
     while steps < max_steps:     # 内层：模型 ↔ 工具循环
+        if compactor and compactor.evaluate(messages, tools, already_compacted=compacted).action != "allow":
+            # 三级：compact（发 before/after/failed 三类事件）或 request_final（注入收尾提示）
+            messages = await compactor.compact(messages)
         assistant = await 模型调用(...)
         if assistant.tool_uses:
             执行工具，回填结果

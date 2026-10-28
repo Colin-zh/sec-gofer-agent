@@ -2,13 +2,18 @@
 
 事件对象自带 type（字符串，对齐 pi），Event 门面提供工厂方法与事件名常量，
 EventBus 提供 on（订阅）与 dispatch（派发）。handler 签名 (event, ctx)。
+
+为可观测性预留：每个事件对象带 timestamp（tracing 算耗时），
+HookContext 带 trace_id（tracing 关联 span）。
 """
 
 from __future__ import annotations
 
 import inspect
+import time
+import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, overload
 
 
@@ -27,6 +32,7 @@ class HookContext:
     session: Any = None
     progress: Any = None
     cancel: Any = None
+    trace_id: str | None = None  # 一次 run 的唯一标识（tracing 关联 span）
 
 
 # ---- notify 型事件（7 个）----
@@ -35,12 +41,14 @@ class HookContext:
 @dataclass(frozen=True, slots=True)
 class AgentStartEvent:
     type: Literal["agent_start"] = field(default="agent_start", init=False)
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class TurnStartEvent:
     type: Literal["turn_start"] = field(default="turn_start", init=False)
     turn: int
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,12 +56,14 @@ class ProviderStreamEvent:
     type: Literal["provider_stream_event"] = field(default="provider_stream_event", init=False)
     kind: str
     data: Any
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class MessageStartEvent:
     type: Literal["message_start"] = field(default="message_start", init=False)
     role: str
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +72,7 @@ class ToolExecutionStartEvent:
     tool_use_id: str
     name: str
     arguments: dict[str, Any]
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,20 +80,40 @@ class ToolExecutionEndEvent:
     type: Literal["tool_execution_end"] = field(default="tool_execution_end", init=False)
     tool_use_id: str
     is_error: bool
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class AgentEndEvent:
     type: Literal["agent_end"] = field(default="agent_end", init=False)
+    timestamp: float = field(default_factory=time.time)
 
 
-# ---- actionable 型事件（9 个）----
+@dataclass(frozen=True, slots=True)
+class AfterCompactEvent:
+    type: Literal["session_after_compact"] = field(default="session_after_compact", init=False)
+    tokens_before: int
+    tokens_after: int
+    summary: str
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class CompactFailedEvent:
+    type: Literal["session_compact_failed"] = field(default="session_compact_failed", init=False)
+    reason: str
+    error_message: str | None = None
+    timestamp: float = field(default_factory=time.time)
+
+
+# ---- actionable 型事件（10 个）----
 
 
 @dataclass(frozen=True, slots=True)
 class InputEvent:
     type: Literal["input"] = field(default="input", init=False)
     text: str
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,12 +121,14 @@ class BeforeAgentStartEvent:
     type: Literal["before_agent_start"] = field(default="before_agent_start", init=False)
     system_prompt: str
     tools: tuple[Any, ...]
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class ContextEvent:
     type: Literal["context"] = field(default="context", init=False)
     messages: tuple[Any, ...]
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,12 +136,14 @@ class BeforeProviderRequestEvent:
     type: Literal["before_provider_request"] = field(default="before_provider_request", init=False)
     messages: tuple[Any, ...]
     tools: tuple[Any, ...]
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class MessageEndEvent:
     type: Literal["message_end"] = field(default="message_end", init=False)
     message: Any
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,23 +152,36 @@ class ToolCallEvent:
     tool_use_id: str
     name: str
     arguments: dict[str, Any]
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class ToolResultEvent:
     type: Literal["tool_result"] = field(default="tool_result", init=False)
     result: Any
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class TurnEndEvent:
     type: Literal["turn_end"] = field(default="turn_end", init=False)
     stop_reason: str
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
 class AgentBeforeSettleEvent:
     type: Literal["agent_before_settle"] = field(default="agent_before_settle", init=False)
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class BeforeCompactEvent:
+    type: Literal["session_before_compact"] = field(default="session_before_compact", init=False)
+    messages: tuple[Any, ...]
+    tokens_before: int
+    reason: str
+    timestamp: float = field(default_factory=time.time)
 
 
 # ---- Event 门面（事件名常量 + 工厂方法）----
@@ -149,8 +197,11 @@ class Event:
     TOOL_EXECUTION_START = "tool_execution_start"
     TOOL_EXECUTION_END = "tool_execution_end"
     AGENT_END = "agent_end"
+    SESSION_AFTER_COMPACT = "session_after_compact"
+    SESSION_COMPACT_FAILED = "session_compact_failed"
 
     INPUT = "input"
+    SESSION_BEFORE_COMPACT = "session_before_compact"
     BEFORE_AGENT_START = "before_agent_start"
     CONTEXT = "context"
     BEFORE_PROVIDER_REQUEST = "before_provider_request"
@@ -190,6 +241,18 @@ class Event:
     @classmethod
     def agent_end(cls) -> AgentEndEvent:
         return AgentEndEvent()
+
+    @classmethod
+    def after_compact(
+        cls, tokens_before: int, tokens_after: int, summary: str
+    ) -> AfterCompactEvent:
+        return AfterCompactEvent(
+            tokens_before=tokens_before, tokens_after=tokens_after, summary=summary
+        )
+
+    @classmethod
+    def compact_failed(cls, reason: str, error_message: str | None = None) -> CompactFailedEvent:
+        return CompactFailedEvent(reason=reason, error_message=error_message)
 
     # actionable 型工厂
     @classmethod
@@ -232,6 +295,12 @@ class Event:
     def agent_before_settle(cls) -> AgentBeforeSettleEvent:
         return AgentBeforeSettleEvent()
 
+    @classmethod
+    def before_compact(
+        cls, messages: tuple[Any, ...], tokens_before: int, reason: str
+    ) -> BeforeCompactEvent:
+        return BeforeCompactEvent(messages=messages, tokens_before=tokens_before, reason=reason)
+
 
 # ---- EventBus ----
 
@@ -241,7 +310,10 @@ class EventBus:
 
     def __init__(self, context: HookContext | None = None) -> None:
         self._handlers: dict[str, list[Any]] = {}
-        self._context = context or HookContext()
+        ctx = context or HookContext()
+        if ctx.trace_id is None:
+            ctx = replace(ctx, trace_id=uuid.uuid4().hex)
+        self._context = ctx
 
     @overload
     def on(self, event_name: str, handler: Any) -> Callable[[], None]: ...

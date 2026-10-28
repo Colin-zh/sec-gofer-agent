@@ -2,17 +2,28 @@
 
 组装 provider / registry / system prompt，派发 run 级事件，执行 loop，收尾返回。
 provider 默认从 Settings 构造，重试在 provider 层（SDK max_retries）。
+会话持久化：run 开始恢复/创建 Session，结束把新增消息 append 到 SessionStore。
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
+from sec.agent.context import (
+    CharCountEstimator,
+    ContextBudget,
+    ContextManager,
+    LlmSummarizer,
+)
 from sec.agent.hooks import Block, Event, EventBus
 from sec.agent.loop import run_loop
 from sec.config.settings import Settings
 from sec.llm.base import ModelProvider
 from sec.messages.message import AnyMessage, AssistantMessage
+from sec.session.session import Session
+from sec.session.state import SessionStatus
+from sec.storage.session_store import SessionStore, create_store
 from sec.tools.registry import ToolRegistry
 
 
@@ -22,6 +33,7 @@ class RunResult:
 
     messages: list[AnyMessage]
     final: AssistantMessage | None = None
+    session_id: str | None = None  # 会话 id，续跑时传回 run()
 
 
 async def run(
@@ -32,19 +44,30 @@ async def run(
     max_steps: int | None = None,
     bus: EventBus | None = None,
     provider: ModelProvider | None = None,
+    session_id: str | None = None,
+    store: SessionStore | None = None,
+    context_manager: ContextManager | None = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
 
-    provider 缺省时从 settings 构造 OpenAIProvider；显式传入用于测试/多模型。
+    provider 缺省时从 settings 构造；store 缺省时从 settings 创建。
+    session_id 有则恢复会话历史，无则新建；返回 result.session_id 供续跑。
+    context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
     """
     bus = bus or EventBus()
     provider = provider or _build_provider(settings)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
+    store = store or create_store(settings)
+    if context_manager is None and settings.context_compression:
+        context_manager = _build_context_manager(settings, provider)
+
+    # 恢复/创建会话
+    session = await _load_or_create_session(store, session_id)
 
     # Input（可替换输入）
     decision = await bus.dispatch(Event.input(text=task))
     if isinstance(decision, Block):
-        return RunResult(messages=[])
+        return RunResult(messages=[], session_id=session.id)
     if decision is not None:
         task = decision.text
 
@@ -56,13 +79,40 @@ async def run(
         )
     )
     if isinstance(decision, Block):
-        return RunResult(messages=[])
+        return RunResult(messages=[], session_id=session.id)
     if decision is not None:
         system_prompt = decision.system_prompt
 
     await bus.dispatch(Event.agent_start())
 
-    messages = await run_loop(bus, provider, registry, system_prompt, task, actual_max_steps)
+    # 执行（历史作为初始消息）
+    session.transition(SessionStatus.RUNNING)
+    await store.update_status(session.id, str(session.status))
+    initial = session.history()
+    try:
+        messages = await run_loop(
+            bus,
+            provider,
+            registry,
+            system_prompt,
+            task,
+            actual_max_steps,
+            initial_messages=initial,
+            context_manager=context_manager,
+        )
+    except Exception:
+        session.transition(SessionStatus.FAILED)
+        await store.update_status(session.id, str(session.status))
+        raise
+
+    # 持久化新增消息（树节点批次 + active_leaf）
+    new_entries = session.append_many(messages[len(initial) :])
+    if new_entries:
+        session.version = await store.append(
+            session.id, session.version, tuple(new_entries), session.active_leaf_id
+        )
+    session.transition(SessionStatus.DONE)
+    await store.update_status(session.id, str(session.status))
 
     await bus.dispatch(Event.agent_before_settle())
     await bus.dispatch(Event.agent_end())
@@ -73,7 +123,35 @@ async def run(
             final = m
             break
 
-    return RunResult(messages=messages, final=final)
+    return RunResult(messages=messages, final=final, session_id=session.id)
+
+
+async def _load_or_create_session(store: SessionStore, session_id: str | None) -> Session:
+    """恢复已有会话，或新建（含持久化）。"""
+    if session_id:
+        snapshot = await store.load(session_id)
+        if snapshot is not None:
+            return Session.from_snapshot(snapshot)
+        session = Session(id=session_id)
+        await store.create_session(session_id)
+        return session
+    session = Session(id=uuid.uuid4().hex)
+    await store.create_session(session.id)
+    return session
+
+
+def _build_context_manager(settings: Settings, provider: ModelProvider) -> ContextManager:
+    """从 Settings 构建上下文管理器（压缩开启时）。"""
+    threshold = int(settings.context_window_tokens * settings.compression_threshold)
+    return ContextManager(
+        estimator=CharCountEstimator(),
+        budget=ContextBudget(
+            context_window_tokens=settings.context_window_tokens,
+            max_output_tokens=settings.max_output_tokens or 4096,
+            compression_threshold=threshold,
+        ),
+        summarizer=LlmSummarizer(provider),
+    )
 
 
 def _build_provider(settings: Settings) -> ModelProvider:
@@ -90,5 +168,13 @@ def _build_provider(settings: Settings) -> ModelProvider:
             max_retries=settings.max_retries,
         )
     if settings.provider == "anthropic":
-        raise NotImplementedError("anthropic provider is not implemented yet (P2)")
+        from sec.llm.anthropic_provider import AnthropicProvider
+
+        return AnthropicProvider(
+            api_key=settings.anthropic_api_key or "",
+            model=settings.anthropic_model,
+            timeout=settings.timeout,
+            max_output_tokens=settings.max_output_tokens,
+            max_retries=settings.max_retries,
+        )
     raise ValueError(f"unsupported provider: {settings.provider!r}")

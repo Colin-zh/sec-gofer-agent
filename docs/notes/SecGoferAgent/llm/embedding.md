@@ -5,7 +5,7 @@ tags: [llm, design, embedding]
 
 # Embedding 模型设计
 
-> 对应源码：`src/sec/llm/embedding.py`（P3 实现）
+> 对应源码：`src/sec/llm/embedding.py`（已实现）
 
 ## 职责（先看这个）
 
@@ -17,6 +17,8 @@ embeddings = await embedder.embed(["北京天气", "上海天气"])  # → 两�
 
 ## 核心抽象（重点代码 + 说明）
 
+### 1. Embedder 协议与 Embedding 类型
+
 ```python
 class Embedder(Protocol):
     async def embed(self, texts: Sequence[str]) -> list[Embedding]: ...
@@ -24,6 +26,18 @@ class Embedder(Protocol):
 
 type Embedding = tuple[float, ...]   # 向量
 ```
+
+### 2. OpenAICompatibleEmbedder（实现）
+
+```python
+class OpenAICompatibleEmbedder:
+    def __init__(self, *, base_url, model, api_key=None,
+                 timeout=60.0, max_input_tokens=512): ...
+    async def embed(self, texts) -> list[Embedding]: ...  # 失败抛 EmbedderError
+```
+
+- `max_input_tokens`：embedding 输入上限远小于 chat，显式限制
+- 错误用 `EmbedderError`（与 chat 的 `RetryableProviderError` 区分）
 
 ## 关键决策
 
@@ -44,6 +58,15 @@ type Embedding = tuple[float, ...]   # 向量
 | B. OpenAI 兼容 | 指向任意 /embeddings 端点 | 覆盖 Ollama/vLLM/本地 | 依赖 OpenAI 协议 | 高 |
 
 **选择 B**。
+
+### 决策 3：错误用 EmbedderError，与 chat 错误区分
+
+| 方案 | 思路 | 优点 | 代价 | 扩展性 |
+| --- | --- | --- | --- | --- |
+| A. 复用 chat 异常 | RetryableProviderError | 少一个异常 | 语义混淆（embedding 不是 chat） | 低 |
+| B. 独立 EmbedderError | 独立异常类型 | 语义清晰 | 多一个异常 | 高 |
+
+**选择 B**。embedding 与 chat 协议独立，错误类型也应独立。
 
 ## 参考分析（开源框架）
 

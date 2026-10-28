@@ -37,9 +37,11 @@ result = await run(settings, registry, "助手", "北京几度？")  # runner �
 | | `timeout` | 60.0 | 请求超时（秒） | `SEC_TIMEOUT` | P1 |
 | | `max_retries` | 3 | provider 层重试次数（SDK max_retries） | `SEC_MAX_RETRIES` | P1 |
 | 上下文 | `context_window_tokens` | 128000 | 上下文窗口大小 | `SEC_CONTEXT_WINDOW_TOKENS` | P2 |
-| | `compression_threshold` | 0.8 | 压缩阈值（窗口占比） | `SEC_COMPRESSION_THRESHOLD` | P2 |
+| | `compression_threshold` | 0.8 | 压缩阈值（窗口占比，构建时换算绝对 token） | `SEC_COMPRESSION_THRESHOLD` | P2 |
 | | `keep_recent_tokens` | 20000 | 压缩时保留的最近 token | `SEC_KEEP_RECENT_TOKENS` | P2 |
-| 存储 | `database_url` | None | 会话存储 URL（SQLite 等） | `SEC_DATABASE_URL` | P2 |
+| | `context_compression` | False | 压缩开关（默认关，显式开启） | `SEC_CONTEXT_COMPRESSION` | P2 |
+| 存储 | `storage_backend` | `"in_memory"` | 会话存储后端（in_memory / database） | `SEC_STORAGE_BACKEND` | P2 |
+| | `database_url` | None | 会话存储 URL（SQLite 等） | `SEC_DATABASE_URL` | P2 |
 | 护栏 | `guardrails_enabled` | True | 护栏开关 | `SEC_GUARDRAILS_ENABLED` | P4 |
 | | `yolo_mode` | False | 跳过审批（危险工具也放行） | `SEC_YOLO_MODE` | P4 |
 | 观测 | `tracing_enabled` | True | 追踪开关 | `SEC_TRACING_ENABLED` | P4 |
@@ -104,6 +106,15 @@ P1 只有 openai 可用，anthropic 分支留桩（P2 实现 AnthropicProvider �
 | B. 预留全量参数 | 分组列全 + 标注阶段 | 模块实现时直接消费 | 部分参数暂未用 | 高 |
 
 **选择 B**。配置清单完整、带说明，避免后续反复改 Settings。
+
+### 决策 4：压缩默认关闭，显式开启
+
+| 方案 | 思路 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A. 默认开启 | 无感获得压缩保护 | 开箱即用 | 意外调 LLM 产生摘要成本 |
+| B. 默认关闭 | 显式开启才压缩 | 可控、无意外成本 | 需用户感知开关 |
+
+**选择 B**。压缩会调 LLM（摘要成本），默认关闭避免意外成本；用户显式 `context_compression=True` 开启。
 
 ## 参考分析（开源框架）
 

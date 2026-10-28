@@ -1,9 +1,30 @@
 """agent 包 —— Agent 运行时。
 
-对外导出：运行编排（run / RunResult）、主循环（run_loop）、hook（Event / EventBus / Block）。
+对外导出：运行编排（run / RunResult）、主循环（run_loop）、hook（Event / EventBus / Block）、
+上下文管理（ContextManager / ContextBudget / TokenEstimator / Summarizer）。
 """
 
-from sec.agent.hooks import Block, Event, EventBus, HookContext
+from sec.agent.context import (
+    CharCountEstimator,
+    CompactResult,
+    ContextBudget,
+    ContextManager,
+    LlmSummarizer,
+    PressureDecision,
+    Summarizer,
+    SummaryResult,
+    TokenEstimator,
+    TruncatingSummarizer,
+)
+from sec.agent.hooks import (
+    AfterCompactEvent,
+    BeforeCompactEvent,
+    Block,
+    CompactFailedEvent,
+    Event,
+    EventBus,
+    HookContext,
+)
 from sec.agent.loop import run_loop
 from sec.agent.runner import RunResult, run
 
@@ -15,4 +36,17 @@ __all__ = [
     "run_loop",
     "RunResult",
     "run",
+    "ContextManager",
+    "ContextBudget",
+    "PressureDecision",
+    "TokenEstimator",
+    "CharCountEstimator",
+    "Summarizer",
+    "TruncatingSummarizer",
+    "LlmSummarizer",
+    "SummaryResult",
+    "CompactResult",
+    "BeforeCompactEvent",
+    "AfterCompactEvent",
+    "CompactFailedEvent",
 ]

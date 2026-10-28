@@ -1,12 +1,18 @@
 """exceptions 包 —— 异常体系。
 
-对外导出：SDK 异常层级（基础异常 + Provider 相关异常）。
+对外导出：SDK 异常层级（基础异常 + Provider 相关异常 + Embedding 异常）。
 """
 
 from sec.exceptions.errors import (
+    EmbedderError,
     ProviderProtocolError,
     RetryableProviderError,
     SecError,
 )
 
-__all__ = ["SecError", "RetryableProviderError", "ProviderProtocolError"]
+__all__ = [
+    "SecError",
+    "RetryableProviderError",
+    "ProviderProtocolError",
+    "EmbedderError",
+]

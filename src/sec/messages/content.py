@@ -68,8 +68,22 @@ class ToolResultContent:
     is_error: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class SummaryContent:
+    """历史对话摘要内容块（context 压缩产物）。"""
+
+    type: Literal["summary"] = field(default="summary", init=False)
+    text: str
+
+
 type Content = (
-    TextContent | ThinkingContent | ImageContent | FileContent | ToolUseContent | ToolResultContent
+    TextContent
+    | ThinkingContent
+    | ImageContent
+    | FileContent
+    | ToolUseContent
+    | ToolResultContent
+    | SummaryContent
 )
 
 
@@ -98,6 +112,8 @@ def content_to_dict(content: Content) -> dict[str, Any]:
         result["tool_use_id"] = content.tool_use_id
         result["content"] = content.content
         result["is_error"] = content.is_error
+    elif isinstance(content, SummaryContent):
+        result["text"] = content.text
     else:  # pragma: no cover - 防御性分支
         raise ValueError(f"unsupported content type: {type(content).__name__!r}")
     return result
@@ -136,6 +152,8 @@ def content_from_dict(data: Mapping[str, Any]) -> Content:
             content=_required_str(data, "content"),
             is_error=_required_bool(data, "is_error"),
         )
+    if kind == "summary":
+        return SummaryContent(text=_required_str(data, "text"))
     raise ValueError(f"unsupported content type: {kind!r}")
 
 

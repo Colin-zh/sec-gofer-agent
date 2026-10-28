@@ -1,12 +1,13 @@
 """messages 包 —— 消息与内容块。
 
-对外导出：内容块（6 类）、消息类型（4 类 + 门面）、用量、序列化。
+对外导出：内容块（7 类）、消息类型（5 类 + 门面）、用量、序列化。
 """
 
 from sec.messages.content import (
     Content,
     FileContent,
     ImageContent,
+    SummaryContent,
     TextContent,
     ThinkingContent,
     ToolResultContent,
@@ -19,6 +20,7 @@ from sec.messages.message import (
     AssistantMessage,
     Message,
     StopReason,
+    SummaryMessage,
     SystemMessage,
     ToolResultMessage,
     UserMessage,
@@ -31,6 +33,7 @@ __all__ = [
     "Content",
     "FileContent",
     "ImageContent",
+    "SummaryContent",
     "TextContent",
     "ThinkingContent",
     "ToolResultContent",
@@ -41,6 +44,7 @@ __all__ = [
     "AssistantMessage",
     "Message",
     "StopReason",
+    "SummaryMessage",
     "SystemMessage",
     "ToolResultMessage",
     "UserMessage",

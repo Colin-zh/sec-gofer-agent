@@ -35,9 +35,12 @@ class ToolCallEvent:
     tool_use_id: str      # 数据：哪个调用
     name: str             # 数据：工具名
     arguments: dict       # 数据：参数
+    timestamp: float = field(default_factory=time.time)  # 时间戳（tracing 算耗时）
 ```
 
 `type` 用 `Literal` 固定，和 [[message]] 的 `role` 一个思路——**类型层面杜绝「名和数据错配」**。
+
+每个事件对象带 `timestamp`（自动填充）——为将来 tracing 算「耗时」预留（如 `ToolExecutionEnd.timestamp - ToolExecutionStart.timestamp`）。现在不加，将来加可观测性就要改所有事件结构。
 
 ### 2. Event 门面：统一入口
 
@@ -48,7 +51,15 @@ Event.TOOL_CALL                                    # 常量 "tool_call"（订阅
 Event.tool_call(tool_use_id=..., name=..., ...)     # 工厂 → ToolCallEvent（派发用）
 ```
 
-**16 个事件** = 7 个通知型（只读）+ 9 个干预型（handler 能返回决策）。
+**19 个事件** = 9 个通知型（只读）+ 10 个干预型（handler 能返回决策）。
+
+压缩相关三个事件（对齐 pi 的 compaction 事件生命周期）：
+
+| 事件 | 类型 | 能力 |
+| --- | --- | --- |
+| `session_before_compact` | 干预型 | 可 Block 取消 / 自定义摘要 |
+| `session_after_compact` | 通知型 | 携带压缩前/后 token 数（可观测） |
+| `session_compact_failed` | 通知型 | 携带失败原因（telemetry 配对） |
 
 ### 3. EventBus：on 订阅 / dispatch 派发
 
@@ -80,8 +91,11 @@ class HookContext:
     session: Any = None     # 会话（后续审批/查询用）
     progress: Any = None    # 进度上报
     cancel: Any = None      # 取消信号
+    trace_id: str | None = None  # 一次 run 的唯一标识（tracing 关联 span）
     # 后续扩展：ui、executeTool（对齐 pi 的 ExtensionContext）
 ```
+
+`trace_id` 由 EventBus 构造时自动生成，贯穿一次 run 的所有事件——将来 tracing 靠它把多次 turn、多次工具调用串成一个 trace，不用改事件结构。
 
 ## 关键决策
 
@@ -124,7 +138,7 @@ class HookContext:
 
 ## 事件时序全景（pi 41 个事件，标 P1 是否采用）
 
-> ✏️ = 可干预；✓ = P1 采用，— = P2/P3 按需补。
+> ✏️ = 可干预；✓ = 已采用（P1/P2），— = 未采用/后置。
 
 ### 阶段 1：加载与信任
 
@@ -135,19 +149,19 @@ class HookContext:
 
 ### 阶段 2：会话生命周期
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 3 | `session_start` | 会话 | 会话启动 | — |
-| 4 | `session_info_changed` | 会话 | 会话信息变化 | — |
-| 5 | `session_before_switch` ✏️ | 会话 | 切换会话前 | — |
-| 6 | `session_before_fork` ✏️ | 会话 | fork 前 | — |
-| 7 | `session_before_tree` ✏️ | 会话 | 树导航前 | — |
-| 8 | `session_tree` | 会话 | 树导航完成 | — |
-| 9 | `session_before_compact` ✏️ | 会话 | 压缩前 | — |
-| 10 | `session_compact` | 会话 | 压缩完成 | — |
-| 11 | `session_compact_failed` | 会话 | 压缩失败 | — |
-| 12 | `mcp_servers_change` | 会话 | MCP server 增减 | — |
-| 13 | `session_shutdown` | 会话 | 会话关闭 | — |
+| #   | 事件                          | 类型  | 功能            | P1  |
+| --- | --------------------------- | --- | ------------- | --- |
+| 3   | `session_start`             | 会话  | 会话启动          | —   |
+| 4   | `session_info_changed`      | 会话  | 会话信息变化        | —   |
+| 5   | `session_before_switch` ✏️  | 会话  | 切换会话前         | —   |
+| 6   | `session_before_fork` ✏️    | 会话  | fork 前        | —   |
+| 7   | `session_before_tree` ✏️    | 会话  | 树导航前          | —   |
+| 8   | `session_tree`              | 会话  | 树导航完成         | —   |
+| 9   | `session_before_compact` ✏️ | 会话  | 压缩前           | ✓   |
+| 10  | `session_compact`           | 会话  | 压缩完成          | ✓（本 SDK 命名 `session_after_compact`） |
+| 11  | `session_compact_failed`    | 会话  | 压缩失败          | ✓   |
+| 12  | `mcp_servers_change`        | 会话  | MCP server 增减 | —   |
+| 13  | `session_shutdown`          | 会话  | 会话关闭          | —   |
 
 ### 阶段 3：run 输入与启动
 

@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
+from sec.agent.context import ContextManager
 from sec.agent.hooks import Block, Event, EventBus
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
 from sec.messages.content import ToolUseContent
@@ -32,16 +33,23 @@ async def run_loop(
     task: str,
     max_steps: int,
     user_messages: AsyncIterator[str] | None = None,
+    initial_messages: list[AnyMessage] | None = None,
+    context_manager: ContextManager | None = None,
 ) -> list[AnyMessage]:
     """双层循环。
 
     外层：用户消息（初始 task + user_messages 提供的 steering / follow-up）。
     内层：模型 ↔ 工具循环（一个用户消息触发，直到模型不再调用工具）。
+    initial_messages：恢复的会话历史（含 system）；None 则从 system 开始。
+    context_manager：上下文管理器（可选，None 则不压缩）。
     """
-    messages: list[AnyMessage] = [Message.system(system_prompt)]
+    messages: list[AnyMessage] = (
+        list(initial_messages) if initial_messages else [Message.system(system_prompt)]
+    )
     tools = tuple(registry.specs())
 
     turn_prompt = task
+    compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
 
     while True:  # 外层：用户消息循环
         messages.append(Message.user(turn_prompt))
@@ -57,6 +65,43 @@ async def run_loop(
                 break
             if decision is not None:
                 messages = list(decision.messages)
+
+            # 上下文压缩（context_manager 可选，三类事件 + already_compacted 追踪）
+            if context_manager is not None:
+                pressure = context_manager.evaluate(messages, tools, already_compacted=compacted)
+                if pressure.action == "compact":
+                    tokens_before = context_manager.estimate(messages, tools)
+                    # before 事件（干预型：可 Block 取消）
+                    decision = await bus.dispatch(
+                        Event.before_compact(
+                            messages=tuple(messages),
+                            tokens_before=tokens_before,
+                            reason=pressure.reason,
+                        )
+                    )
+                    if not isinstance(decision, Block):
+                        try:
+                            result = await context_manager.compact(messages)
+                            messages = result.messages
+                            compacted = True
+                            # after 事件（通知型：携带前后 token）
+                            await bus.dispatch(
+                                Event.after_compact(
+                                    tokens_before=result.tokens_before,
+                                    tokens_after=result.tokens_after,
+                                    summary=result.summary,
+                                )
+                            )
+                        except Exception as exc:  # noqa: BLE001 - 压缩失败不中断 run
+                            # failed 事件（通知型：telemetry 配对）
+                            await bus.dispatch(
+                                Event.compact_failed(reason="llm_error", error_message=str(exc))
+                            )
+                elif pressure.action == "request_final":
+                    messages = [
+                        *messages,
+                        Message.user("（上下文接近上限，请直接给出最终结论，不再调用工具）"),
+                    ]
 
             # BeforeProviderRequest（可替换请求）
             decision = await bus.dispatch(

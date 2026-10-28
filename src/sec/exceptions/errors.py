@@ -27,3 +27,11 @@ class RetryableProviderError(SecError):
 
 class ProviderProtocolError(SecError):
     """Provider 协议格式错误（不可重试）。"""
+
+
+class EmbedderError(SecError):
+    """Embedding 调用失败。"""
+
+
+class VersionConflictError(SecError):
+    """乐观锁冲突：版本不匹配，并发写被拒。"""

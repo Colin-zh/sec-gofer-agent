@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from .content import (
     Content,
+    SummaryContent,
     TextContent,
     ThinkingContent,
     ToolResultContent,
@@ -39,13 +40,15 @@ type StopReason = Literal[
 
 
 def _text_of(content: tuple[Content, ...]) -> str:
-    """拼接所有文本内容（TextContent.text 与 ToolResultContent.content）。"""
+    """拼接所有文本内容（TextContent / ToolResultContent / SummaryContent）。"""
     parts: list[str] = []
     for b in content:
         if isinstance(b, TextContent):
             parts.append(b.text)
         elif isinstance(b, ToolResultContent):
             parts.append(b.content)
+        elif isinstance(b, SummaryContent):
+            parts.append(b.text)
     return "".join(parts)
 
 
@@ -169,7 +172,34 @@ class ToolResultMessage:
         return False
 
 
-type AnyMessage = SystemMessage | UserMessage | AssistantMessage | ToolResultMessage
+@dataclass(frozen=True, slots=True)
+class SummaryMessage:
+    """历史对话摘要消息（context 压缩产物）。"""
+
+    role: Literal["summary"] = field(default="summary", init=False)
+    content: tuple[Content, ...] = ()  # 内容块（含 SummaryContent）
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return _text_of(self.content)
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolUseContent]:
+        return []
+
+    def has_tool_use(self) -> bool:
+        return False
+
+
+type AnyMessage = (
+    SystemMessage | UserMessage | AssistantMessage | ToolResultMessage | SummaryMessage
+)
 
 
 class Message:
@@ -225,6 +255,11 @@ class Message:
             )
         )
 
+    @classmethod
+    def summary(cls, text: str) -> SummaryMessage:
+        """构造摘要消息；str 包装为 SummaryContent。"""
+        return SummaryMessage(content=(SummaryContent(text=text),))
+
 
 # ---- 序列化 ----
 
@@ -273,6 +308,12 @@ def message_from_dict(data: Mapping[str, Any]) -> AnyMessage:
         )
     if role == "tool_result":
         return ToolResultMessage(
+            content=content,
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    if role == "summary":
+        return SummaryMessage(
             content=content,
             timestamp=timestamp,
             metadata=metadata,
