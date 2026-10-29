@@ -192,5 +192,5 @@ clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话�
 - [[session_store]]（持久化，每条 append 落盘 + active_leaf）
 - [[message]]（树节点内容）
 - [[runner]]（运行前恢复、运行后保存）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[会话总览]]
+- [[会话总览]]

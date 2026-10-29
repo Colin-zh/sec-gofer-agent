@@ -116,5 +116,5 @@ message_from_dict(d) -> AnyMessage  # 反序列化，逐字段类型断言
 - [[usage]]（Usage 类型）
 - [[loop]]（遍历消息、用 stop_reason 驱动）
 - [[base]]（complete 返回 AssistantMessage）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[消息总览]]
+- [[消息总览]]

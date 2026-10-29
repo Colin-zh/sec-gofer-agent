@@ -38,4 +38,4 @@ class PostgresKeywordSearch(KeywordSearch):
 
 - [[hybrid]]（混合检索：关键词 + 向量）
 - [[vector_store]]（向量检索）
-- [[项目目录结构]]
+- [[检索总览]]

@@ -25,5 +25,5 @@ tags: [observability, design, tracing]
 
 ## 相关
 
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[观测总览]]
+- [[观测总览]]

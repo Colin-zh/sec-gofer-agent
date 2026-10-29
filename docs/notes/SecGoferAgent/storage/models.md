@@ -9,7 +9,7 @@ tags: [storage, design, orm]
 
 ## 职责（先看这个）
 
-**models = 数据库的「表结构」**：定义 sessions / messages 两张表的 ORM 映射，承载会话元信息、消息历史，以及**乐观锁版本号、会话树、usage 汇总**。
+**models = 数据库的「表结构」**：定义 sessions / messages 两张关系表 + 三张向量表（语义/情景/知识）的 ORM 映射，承载会话元信息、消息历史、长期记忆，以及**乐观锁版本号、会话树、usage 汇总**。
 
 ## 核心抽象（重点代码 + 说明）
 
@@ -52,6 +52,33 @@ class MessageRow(Base):
 ```
 
 ## 关键决策
+
+### 决策 0：三张向量表（长期记忆），字段差异总表
+
+三张向量表承载 [[记忆总览]] 的长期记忆（L2 情景 / L3 语义 / 知识库）。**全部独立列**（不用 JSON 存差异，字段 SQL 可查、类型安全）：
+
+| 字段 | semantic | episodic | knowledge | 含义 | 为什么存在/删除 |
+| --- | --- | --- | --- | --- | --- |
+| id | ✅ | ✅ | ✅ | 主键 | 通用 |
+| content | ✅ | ✅ | ✅ | 内容文本 | 通用 |
+| embedding | ✅ | ✅ | ✅ | 归一化向量 | 通用 |
+| type | ✅ | ✅ | ✅ | 内容类型（过滤） | 通用，各表取值不同 |
+| scope | ✅ | ✅ | ✅ | 多租户作用域（过滤） | 通用 |
+| updated_at | ✅ | ✅ | ✅ | 更新时间（首次即创建） | 通用 |
+| expires_at | ✅ | ✅ | ✅ | 过期时间（null=永久） | 通用 |
+| origin | ✅ | ✅ | ❌ | 来源：user/assistant | semantic/episodic 有「谁说的」；knowledge 预灌入无来源，删 |
+| subject | ✅ | ❌ | ❌ | 主语（关于谁） | 只 semantic 有「关于谁」；事件/文档无，删 |
+| confidence | ✅ | ❌ | ❌ | 置信度 | 只 semantic（事实/推断）有可信度问题，删于其他 |
+| session_id | ❌ | ✅ | ❌ | 来源会话 | 只 episodic 追溯「哪次会话」，删于其他 |
+| entry_id | ❌ | ✅ | ❌ | 来源树节点 | 只 episodic 回溯原始消息，删于其他 |
+| kind | ❌ | ✅ | ❌ | 事件类型（message/tool_call/tool_result） | 只 episodic 分事件类型，删于其他 |
+| source | ❌ | ❌ | ✅ | 知识来源文档 | 只 knowledge 标「来自哪」，删于其他 |
+| dedup_key | ❌ | ❌ | ❌ | （已删） | 幂等用向量相似度，不存 hash（见 [[semantic]] 决策 2） |
+
+**共同列**（7 个）：id / content / embedding / type / scope / updated_at / expires_at
+**差异列**：各表按语义需要定义。
+
+> 时间管理：只用 `updated_at`（每次更新刷新，首次即创建）+ `expires_at`（过期），不设单独 created_at/timestamp。
 
 ### 决策 1：消息用 JSON 序列化存储，而非 ORM 逐项映射
 
@@ -96,5 +123,5 @@ class MessageRow(Base):
 - [[engine]]（表建在哪）
 - [[message]]（message_to_dict 序列化）
 - [[session_store]]（读写表）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[存储总览]]
+- [[存储总览]]

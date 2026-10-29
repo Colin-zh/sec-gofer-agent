@@ -57,5 +57,5 @@ class Usage:
 - [[message]]（AssistantMessage.usage 字段）
 - [[base]]（complete 返回的 AssistantMessage 自带 Usage）
 - [[metrics]]（累计 token / 成本）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[消息总览]]
+- [[消息总览]]

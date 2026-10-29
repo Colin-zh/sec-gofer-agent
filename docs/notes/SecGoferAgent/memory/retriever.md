@@ -75,4 +75,4 @@ class MemoryRetriever:
 - [[gate]]（检索前先门控）
 - [[api]]（门面内部组装 retriever）
 - [[记忆总览]]（组件导航）
-- [[项目目录结构]]
+- [[记忆总览]]

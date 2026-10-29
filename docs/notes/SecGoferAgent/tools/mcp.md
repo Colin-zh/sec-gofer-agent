@@ -32,5 +32,5 @@ MCP server（stdio / HTTP / SSE）→ 发现工具 → 映射为 Tool（from_mcp
 
 - [[tool]]
 - [[registry]]
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[工具总览]]
+- [[工具总览]]

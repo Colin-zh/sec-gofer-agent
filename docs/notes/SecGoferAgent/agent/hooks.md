@@ -228,5 +228,5 @@ class HookContext:
 - [[tool]]（annotations 供审批判断）
 - [[tracing]]（观察型 hook 消费事件）
 - [[policy]]（guardrails 通过 tool_call 接入）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[运行总览]]
+- [[运行总览]]

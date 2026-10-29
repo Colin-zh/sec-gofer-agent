@@ -36,4 +36,4 @@ class HybridSearch:
 - [[vector_store]]（向量）
 - [[keyword]]（关键词）
 - [[reranker]]（混合召回后可精排）
-- [[项目目录结构]]
+- [[检索总览]]

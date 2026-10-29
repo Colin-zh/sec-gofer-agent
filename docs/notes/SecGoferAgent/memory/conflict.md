@@ -76,4 +76,4 @@ class ConflictResolver:
 
 - [[semantic]]（主要消费方，写入时调 detect）
 - [[记忆总览]]（组件导航 + type 分类）
-- [[项目目录结构]]
+- [[记忆总览]]

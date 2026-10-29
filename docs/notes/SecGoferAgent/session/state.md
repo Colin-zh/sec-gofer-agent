@@ -91,5 +91,5 @@ def transition(self, target: SessionStatus) -> None:
 - [[loop]]（RUNNING 内部，turn/step 事件不改变状态）
 - [[state]]（状态机，FAILED 标记崩溃，恢复 = 重新调模型）
 - [[policy]]（审批挂起 → WAITING_INPUT，后置）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[会话总览]]
+- [[会话总览]]

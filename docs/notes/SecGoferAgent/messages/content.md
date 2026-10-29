@@ -103,5 +103,5 @@ def content_from_dict(data) -> Content: ...             # 按 type 分发，未�
 
 - [[message]]（消息的 content 用本模块的块）
 - [[tool]]（ToolUseContent 是工具调用的载体）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[消息总览]]
+- [[消息总览]]

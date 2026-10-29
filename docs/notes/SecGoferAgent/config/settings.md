@@ -133,5 +133,5 @@ P1 只有 openai 可用，anthropic 分支留桩（P2 实现 AnthropicProvider �
 - [[context]]（P2 消费上下文参数）
 - [[engine]]（P2 消费 database_url）
 - [[policy]]（P4 消费护栏参数）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[Sec-Gofer-Agent架构]]
+- [[Sec-Gofer-Agent架构]]

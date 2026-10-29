@@ -169,5 +169,5 @@ loop 不内嵌重试，重试由 provider 层（SDK `max_retries`）承接，详
 - [[tool]] / [[registry]]（工具执行）
 - [[message]]（消息流转）
 - [[session]]（会话树，P2）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[运行总览]]
+- [[运行总览]]

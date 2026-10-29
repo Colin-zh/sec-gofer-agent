@@ -32,22 +32,25 @@ class MemoryEntry:
     id: str
     content: str              # 内容
     type: SemanticType        # ★ 内容类型（semantic 子集，7 种）
-    subject: str | None       # 主语（冲突检测用）
+    subject: str | None       # ★ 关于谁（内容的归属，冲突检测用）
     scope: str = "default"    # 作用域（多租户）
-    origin: MemoryOrigin      # 来源：user=事实 / assistant=推断
-    confidence: Confidence    # 置信度（公共元数据）
-    created_at: float         # 创建时间（公共元数据）
-    updated_at: float         # 更新时间（公共元数据）
-    expires_at: float | None = None  # 过期时间（公共元数据）
-    dedup_key: str            # 幂等去重键
+    origin: MemoryOrigin      # ★ 谁说的（来源：user=事实 / assistant=推断）
+    confidence: Confidence    # 置信度
+    updated_at: float         # 更新时间（首次写入即创建时间）
+    expires_at: float | None = None  # 过期时间（null=永久）
 
 class SemanticStore:
-    async def add(self, entry: MemoryEntry) -> str: ...        # 幂等 + 冲突覆盖
+    async def add(self, entry: MemoryEntry) -> str: ...        # 幂等（向量相似度）+ 冲突覆盖
     async def search(self, query, *, top_k, scope=None, type=None) -> tuple[MemoryEntry, ...]: ...
     async def delete(self, memory_id: str) -> bool: ...
 ```
 
-> **meta 是公共元数据**（见 [[记忆总览]] 的公共元数据节），三层共用，非 semantic 独有。
+> **subject vs origin（两个正交维度）**：
+> - subject = 记忆「关于谁」（内容的归属，如「客户 A」）——冲突检测用（同 subject 才可能冲突）
+> - origin = 记忆「谁说的」（来源，user/assistant）——可信度用（user 比 assistant 可靠）
+> - 一条记忆既有「关于谁」也有「谁说的」，两者正交。
+>
+> **时间管理**：只用 `updated_at`（每次更新刷新，首次写入即创建时间）+ `expires_at`（过期，null=永久），不设单独的 created_at。
 
 ## 关键决策
 
@@ -60,9 +63,24 @@ class SemanticStore:
 
 两者都存但区分；推断被用户纠正后，origin 从 `assistant` 升级为 `user`。
 
-### 决策 2：幂等去重（dedup_key）
+### 决策 2：幂等去重（向量相似度，而非 hash 列）
 
-subject+content 的 hash；重复写入返回既有 id，不重复存。
+| 方案 | 匹配 | 效果 | 代价 |
+| --- | --- | --- | --- |
+| A. dedup_key（hash 列） | content 逐字相同 | 只去逐字重复 | 多一列 |
+| B. 向量相似度（检索 top1） | embedding 相似 | 去逐字 + 语义重复 | 写入时检索一次 |
+
+**选择 B**。写入时本来就要向量化，检索 top1 判相似度是「顺便的」；`相似度 > 阈值（默认 0.95）` 视为重复，更新而非新增。
+
+**幂等分层（三层）**：
+
+| 层级 | 匹配方式 | 解决什么 | 实现 | 状态 |
+| --- | --- | --- | --- | --- |
+| 精确去重 | content 逐字相同 | 逐字重复 | dedup_key / WHERE | 被向量相似度覆盖（逐字→相似度 1.0） |
+| 语义去重 | embedding 相似 | 语义重复（同义改写） | 向量相似度 > 阈值 | ✅ 采用（默认 0.95） |
+| LLM 判断 | 语义判断 | 最准（模糊同义） | LLM 判定 | 后置（成本高） |
+
+阈值可调：1.0=精确，0.9=宽松语义。一个 threshold 参数覆盖前两层。
 
 ### 决策 3：作用域隔离（scope）
 
@@ -90,6 +108,15 @@ subject+content 的 hash；重复写入返回既有 id，不重复存。
 
 P3 先做过期过滤；降级/维护后置。
 
+## 与 procedural 的边界（陈述性 vs 程序性）
+
+| | semantic（L3 语义） | procedural（L4 程序性） |
+| --- | --- | --- |
+| 本质 | 陈述性（是什么，可判对/错） | 程序性（怎么做，可执行） |
+| 例子 | 「客户 A 是 VIP」「喜欢简短」 | 「发布步骤：1.测试 2.部署」 |
+
+判断标准：能问「这句话对吗？」→ 陈述性 → semantic；能问「怎么做？」→ 程序性 → procedural。
+
 ## 参考分析
 
 | 框架 | 语义记忆 | 借鉴点 |
@@ -100,4 +127,4 @@ P3 先做过期过滤；降级/维护后置。
 
 - [[vector_store]]（底层，本 store 基于它）
 - [[记忆总览]]（L3 定位）
-- [[项目目录结构]]
+- [[记忆总览]]

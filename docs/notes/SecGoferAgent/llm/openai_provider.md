@@ -96,5 +96,5 @@ async for chunk in response_stream:
 - [[tool]]（ToolSpec → function 转换）
 - [[usage]]（Usage 映射）
 - [[errors]]（错误分类）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[模型总览]]
+- [[模型总览]]

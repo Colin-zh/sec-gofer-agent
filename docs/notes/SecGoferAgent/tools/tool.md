@@ -131,5 +131,5 @@ class Tool:
 - [[content]]（ToolUseContent / ToolResultContent）
 - [[hooks]]（tool_call / tool_result 事件）
 - [[policy]]（按 annotations 审批）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[工具总览]]
+- [[工具总览]]

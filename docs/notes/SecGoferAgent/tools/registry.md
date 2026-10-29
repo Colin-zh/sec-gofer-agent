@@ -57,5 +57,5 @@ class ToolRegistry:
 - [[builtin]]（内置工具）
 - [[mcp]]（MCP 外部工具）
 - [[openai_provider]]（消费 specs 转厂商格式）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[工具总览]]
+- [[工具总览]]

@@ -50,4 +50,4 @@ class CrossEncoderReranker(Reranker):
 - [[vector_store]]（粗召回）
 - [[retriever]]（记忆检索，可选传 reranker）
 - [[记忆总览]]
-- [[项目目录结构]]
+- [[检索总览]]

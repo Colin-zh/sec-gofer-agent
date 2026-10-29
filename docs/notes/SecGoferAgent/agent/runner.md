@@ -157,5 +157,5 @@ async def run_loop(..., session, store, context_manager=None):
 - [[state]]（状态机，RUNNING/DONE/FAILED）
 - [[context]]（压缩，从 settings 构建）
 - [[hooks]]（EventBus + run 级事件）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[运行总览]]
+- [[运行总览]]

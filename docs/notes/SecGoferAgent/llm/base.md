@@ -103,5 +103,5 @@ class ModelRequestOptions:
 - [[usage]]（Usage 随 AssistantMessage 返回）
 - [[openai_provider]] / [[anthropic_provider]]（协议实现）
 - [[router]]（多模型路由）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[模型总览]]
+- [[模型总览]]

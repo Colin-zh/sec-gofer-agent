@@ -80,5 +80,5 @@ class OpenAICompatibleEmbedder:
 - [[base]]
 - [[记忆总览]]（RAG 写入/检索）
 - [[errors]]
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[模型总览]]
+- [[模型总览]]

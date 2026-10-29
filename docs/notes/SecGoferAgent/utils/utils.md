@@ -24,5 +24,5 @@ tags: [utils, design]
 
 ## 相关
 
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[Sec-Gofer-Agent架构]]
+- [[Sec-Gofer-Agent架构]]

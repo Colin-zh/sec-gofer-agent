@@ -54,4 +54,4 @@ class MemoryGate:
 - [[retriever]]（gate 通过后调检索）
 - [[api]]（门面内部组装 gate）
 - [[记忆总览]]（组件导航）
-- [[项目目录结构]]
+- [[记忆总览]]

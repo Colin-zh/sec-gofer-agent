@@ -143,5 +143,5 @@ def create_store(settings: Settings, backend: str | None = None) -> SessionStore
 - [[session]]（会话树内存对象）
 - [[engine]]（Database 连接）
 - [[session]]（会话树内存对象）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[存储总览]]
+- [[存储总览]]

@@ -58,5 +58,5 @@ class Database:
 - [[settings]]（database_url 来源）
 - [[models]]（ORM 映射）
 - [[session_store]]（消费引擎）
-- [[通用Agent SDK架构]]
-- [[项目目录结构]]
+- [[存储总览]]
+- [[存储总览]]

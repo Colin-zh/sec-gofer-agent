@@ -30,8 +30,10 @@ class EpisodicRecord:
     session_id: str           # 来源会话
     entry_id: str             # 来源树节点（可追溯到 [[session]] 树的原始消息）
     text: str                 # 可检索文本
-    kind: EpisodicKind        # message / tool_call / tool_result（episode 内部的细分）
-    # 公共元数据（见 [[记忆总览]]）：origin / confidence / created_at / expires_at
+    kind: EpisodicKind        # message / tool_call / tool_result（事件类型，过滤字段）
+    origin: str               # 来源（user/assistant/tool）
+    updated_at: float         # 更新时间（首次即创建）
+    expires_at: float | None  # 过期时间（null=永久）
 
 class EpisodicStore:
     async def add(self, record: EpisodicRecord) -> str: ...
@@ -54,4 +56,4 @@ class EpisodicStore:
 - [[vector_store]]（底层）
 - [[session]]（原始消息的归属）
 - [[记忆总览]]（L2 定位）
-- [[项目目录结构]]
+- [[记忆总览]]

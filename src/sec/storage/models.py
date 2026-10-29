@@ -1,7 +1,7 @@
 """ORM 模型定义。
 
-定义 sessions / messages 两张表的 ORM 映射：
-会话元信息（乐观锁版本 + 会话树 + usage 汇总）、消息历史（树 + JSON）。
+定义 sessions / messages 两张关系表 + 三张向量表（语义/情景/知识）的 ORM 映射：
+会话元信息、消息历史（树 + JSON）、长期记忆（向量 + 过滤字段 + metadata）。
 """
 
 from __future__ import annotations
@@ -45,3 +45,55 @@ class MessageRow(Base):
     role: Mapped[str] = mapped_column(String(50))
     content: Mapped[str] = mapped_column(Text)  # JSON 序列化的消息
     timestamp: Mapped[float] = mapped_column(Float, index=True)
+
+
+class SemanticRow(Base):
+    """语义记忆（L3）：事实/偏好等。"""
+
+    __tablename__ = "semantic_memories"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    content: Mapped[str] = mapped_column(Text)  # 内容（事实/偏好文本）
+    embedding: Mapped[str] = mapped_column(Text)  # JSON 序列化的归一化向量
+    type: Mapped[str] = mapped_column(String(50), index=True)  # 过滤：7 种 type
+    scope: Mapped[str] = mapped_column(String(50), index=True, default="default")  # 过滤：多租户
+    origin: Mapped[str] = mapped_column(String(50), index=True)  # 过滤：user/assistant
+    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)  # 过滤：过期
+    subject: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 关于谁
+    confidence: Mapped[str] = mapped_column(String(20), default="high")  # 置信度
+    updated_at: Mapped[float] = mapped_column(Float, index=True)  # 更新时间（首次即创建）
+
+
+class EpisodicRow(Base):
+    """情景记忆（L2）：消息索引。"""
+
+    __tablename__ = "episodic_memories"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    content: Mapped[str] = mapped_column(Text)  # 可检索文本
+    embedding: Mapped[str] = mapped_column(Text)
+    type: Mapped[str] = mapped_column(String(50), index=True)  # 固定 "episode"
+    scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
+    origin: Mapped[str] = mapped_column(String(50), index=True)  # 来源：user/assistant/tool
+    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    session_id: Mapped[str] = mapped_column(String(255), index=True)  # 来源会话
+    entry_id: Mapped[str] = mapped_column(String(255))  # 来源树节点
+    kind: Mapped[str] = mapped_column(
+        String(50), index=True
+    )  # 事件类型：message/tool_call/tool_result
+    updated_at: Mapped[float] = mapped_column(Float, index=True)
+
+
+class KnowledgeRow(Base):
+    """知识库（静态）：预灌入的 FAQ/文档。"""
+
+    __tablename__ = "knowledge"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(Text)
+    type: Mapped[str] = mapped_column(String(50), index=True)
+    scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
+    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 来源文档
+    updated_at: Mapped[float] = mapped_column(Float, index=True)
