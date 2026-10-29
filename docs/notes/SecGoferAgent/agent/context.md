@@ -22,7 +22,7 @@ messages = await mgr.compact(messages)       # 摘要旧消息 + 保留近期
 
 ## 边界：context 压缩 vs 长期记忆
 
-| | context 压缩 | [[long_term]] 长期记忆 |
+| | context 压缩 | [[记忆总览]] 长期记忆 |
 | --- | --- | --- |
 | 目的 | 省 token、防超窗 | 跨会话知识复用 |
 | 范围 | **当前会话内** | **跨会话** |
@@ -200,8 +200,8 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 - [[message]]（新增 SummaryContent / SummaryMessage）
 - [[session]]（summary 节点进树 + omitted 保留，决策 4 B 方案）
 - [[loop]]（压缩接入点 + session_before_compact 事件）
-- [[short_term]]（窗口裁剪配合）
-- [[long_term]]（边界：跨会话知识）
+- [[session]]（L1 工作记忆，窗口裁剪配合）
+- [[记忆总览]]（边界：跨会话知识）
 - [[usage]]（摘要 usage 计入 totals）
 - [[settings]]（窗口/阈值配置）
 - [[通用Agent SDK架构]]

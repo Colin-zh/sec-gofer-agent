@@ -9,7 +9,7 @@ tags: [llm, design, embedding]
 
 ## 职责（先看这个）
 
-**embedding = 把文本变成「向量」**，与 chat 模型协议独立（文本→向量 vs 消息→消息）。消费方是 RAG（[[long_term]] 的知识写入与检索）。
+**embedding = 把文本变成「向量」**，与 chat 模型协议独立（文本→向量 vs 消息→消息）。消费方是 RAG（[[记忆总览]] 的知识写入与检索）。
 
 ```python
 embeddings = await embedder.embed(["北京天气", "上海天气"])  # → 两个向量
@@ -78,7 +78,7 @@ class OpenAICompatibleEmbedder:
 ## 相关
 
 - [[base]]
-- [[long_term]]（RAG 写入/检索）
+- [[记忆总览]]（RAG 写入/检索）
 - [[errors]]
 - [[通用Agent SDK架构]]
 - [[项目目录结构]]
