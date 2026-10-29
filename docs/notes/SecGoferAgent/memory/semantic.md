@@ -28,16 +28,20 @@ SemanticType = Literal[
 ]  # semantic 层的 7 种 type（episode→episodic，procedure/skill→procedural）
 
 @dataclass(frozen=True)
-class MemoryEntry:
-    id: str
+class MemoryEntry:  # 输入对象（add 时构造，id 由底层生成）
     content: str              # 内容
     type: SemanticType        # ★ 内容类型（semantic 子集，7 种）
-    subject: str | None       # ★ 关于谁（内容的归属，冲突检测用）
-    scope: str = "default"    # 作用域（多租户）
     origin: MemoryOrigin      # ★ 谁说的（来源：user=事实 / assistant=推断）
-    confidence: Confidence    # 置信度
-    updated_at: float         # 更新时间（首次写入即创建时间）
+    confidence: Confidence = "high"  # 置信度
+    subject: str | None = None  # 关于谁（内容的归属，冲突检测用）
+    scope: str = "default"    # 作用域（多租户）
     expires_at: float | None = None  # 过期时间（null=永久）
+
+@dataclass(frozen=True)
+class MemoryHit:  # 输出对象（search 返回，含 id + score）
+    id: str
+    entry: MemoryEntry
+    score: float
 
 class SemanticStore:
     async def add(self, entry: MemoryEntry) -> str: ...        # 幂等（向量相似度）+ 冲突覆盖
@@ -45,6 +49,8 @@ class SemanticStore:
     async def delete(self, memory_id: str) -> bool: ...
 ```
 
+> **输入/输出分离**：`MemoryEntry` 是「输入对象」（add 时构造，无 id，`updated_at` 由底层自动生成）；`MemoryHit` 是「输出对象」（search 返回，含 id + score）。
+>
 > **subject vs origin（两个正交维度）**：
 > - subject = 记忆「关于谁」（内容的归属，如「客户 A」）——冲突检测用（同 subject 才可能冲突）
 > - origin = 记忆「谁说的」（来源，user/assistant）——可信度用（user 比 assistant 可靠）

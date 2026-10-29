@@ -15,8 +15,10 @@ classifiers = [
 dependencies = [
     "aiosqlite>=0.22.1",
     "anthropic>=1.13.0",
+    "asyncpg>=0.32.0",
     "jsonschema>=4.23.0",
     "openai>=3.29.0",
+    "pgvector>=0.5.1",
     "python-dotenv>=1.2.4",
     "sqlalchemy[asyncio]>=2.0.48,<2.1",
 ]

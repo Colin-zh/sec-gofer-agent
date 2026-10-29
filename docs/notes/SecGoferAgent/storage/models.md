@@ -66,7 +66,7 @@ class MessageRow(Base):
 | scope | ✅ | ✅ | ✅ | 多租户作用域（过滤） | 通用 |
 | updated_at | ✅ | ✅ | ✅ | 更新时间（首次即创建） | 通用 |
 | expires_at | ✅ | ✅ | ✅ | 过期时间（null=永久） | 通用 |
-| origin | ✅ | ✅ | ❌ | 来源：user/assistant | semantic/episodic 有「谁说的」；knowledge 预灌入无来源，删 |
+| origin | ✅ | ✅ | ❌ | 来源：user/assistant（可空） | semantic/episodic 有「谁说的」；knowledge 预灌入无来源，删 |
 | subject | ✅ | ❌ | ❌ | 主语（关于谁） | 只 semantic 有「关于谁」；事件/文档无，删 |
 | confidence | ✅ | ❌ | ❌ | 置信度 | 只 semantic（事实/推断）有可信度问题，删于其他 |
 | session_id | ❌ | ✅ | ❌ | 来源会话 | 只 episodic 追溯「哪次会话」，删于其他 |
@@ -77,6 +77,11 @@ class MessageRow(Base):
 
 **共同列**（7 个）：id / content / embedding / type / scope / updated_at / expires_at
 **差异列**：各表按语义需要定义。
+
+> **embedding 列的多后端声明**（见 [[vector_store]] 决策 3）：
+> - SQLite：`Text`（JSON 序列化向量），暴力余弦检索
+> - Postgres / openGauss：`with_variant(Vector())`（原生 vector 列，无维度，HNSW 索引）
+> - 两后端能力对齐（都做向量检索），只是存储格式与检索方式不同。
 
 > 时间管理：只用 `updated_at`（每次更新刷新，首次即创建）+ `expires_at`（过期），不设单独 created_at/timestamp。
 
@@ -123,5 +128,4 @@ class MessageRow(Base):
 - [[engine]]（表建在哪）
 - [[message]]（message_to_dict 序列化）
 - [[session_store]]（读写表）
-- [[存储总览]]
 - [[存储总览]]

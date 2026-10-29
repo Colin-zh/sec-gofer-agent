@@ -6,8 +6,17 @@
 
 from __future__ import annotations
 
+from pgvector.sqlalchemy import Vector as PgVector
 from sqlalchemy import Float, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def _embedding_column():
+    """embedding 列：SQLite=Text(JSON)，Postgres=pgvector.Vector。
+
+    with_variant 静态声明，无维度（维度由 embedding 模型决定）。
+    """
+    return Text().with_variant(PgVector(), "postgresql")
 
 
 class Base(DeclarativeBase):
@@ -57,7 +66,9 @@ class SemanticRow(Base):
     embedding: Mapped[str] = mapped_column(Text)  # JSON 序列化的归一化向量
     type: Mapped[str] = mapped_column(String(50), index=True)  # 过滤：7 种 type
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")  # 过滤：多租户
-    origin: Mapped[str] = mapped_column(String(50), index=True)  # 过滤：user/assistant
+    origin: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, index=True
+    )  # 过滤：user/assistant（可空，knowledge 无此列）
     expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)  # 过滤：过期
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 关于谁
     confidence: Mapped[str] = mapped_column(String(20), default="high")  # 置信度
@@ -71,10 +82,12 @@ class EpisodicRow(Base):
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     content: Mapped[str] = mapped_column(Text)  # 可检索文本
-    embedding: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(_embedding_column())
     type: Mapped[str] = mapped_column(String(50), index=True)  # 固定 "episode"
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
-    origin: Mapped[str] = mapped_column(String(50), index=True)  # 来源：user/assistant/tool
+    origin: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, index=True
+    )  # 来源：user/assistant/tool（可空）
     expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     session_id: Mapped[str] = mapped_column(String(255), index=True)  # 来源会话
     entry_id: Mapped[str] = mapped_column(String(255))  # 来源树节点
@@ -91,7 +104,7 @@ class KnowledgeRow(Base):
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     content: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(_embedding_column())
     type: Mapped[str] = mapped_column(String(50), index=True)
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
     expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)

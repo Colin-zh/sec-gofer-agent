@@ -25,19 +25,24 @@ hits = await store.search("之前聊过退款吗？", top_k=3)
 EpisodicKind = Literal["message", "tool_call", "tool_result"]
 
 @dataclass(frozen=True)
-class EpisodicRecord:
-    id: str
+class EpisodicRecord:  # 输入对象（add 时构造，无 id）
     session_id: str           # 来源会话
     entry_id: str             # 来源树节点（可追溯到 [[session]] 树的原始消息）
     text: str                 # 可检索文本
     kind: EpisodicKind        # message / tool_call / tool_result（事件类型，过滤字段）
-    origin: str               # 来源（user/assistant/tool）
-    updated_at: float         # 更新时间（首次即创建）
-    expires_at: float | None  # 过期时间（null=永久）
+    origin: str = "user"      # 来源（user/assistant/tool）
+    scope: str = "default"    # 作用域
+    expires_at: float | None = None  # 过期时间（null=永久）
+
+@dataclass(frozen=True)
+class EpisodicHit:  # 输出对象（search 返回，含 id + score）
+    id: str
+    record: EpisodicRecord
+    score: float
 
 class EpisodicStore:
     async def add(self, record: EpisodicRecord) -> str: ...
-    async def search(self, query, *, top_k, session_id=None) -> tuple[EpisodicRecord, ...]: ...
+    async def search(self, query, *, top_k, session_id=None) -> tuple[EpisodicHit, ...]: ...
 ```
 
 ## 关键决策
@@ -55,5 +60,4 @@ class EpisodicStore:
 
 - [[vector_store]]（底层）
 - [[session]]（原始消息的归属）
-- [[记忆总览]]（L2 定位）
 - [[记忆总览]]
