@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 from sec.llm.base import ModelProvider
 from sec.messages.message import (
     AnyMessage,
+    EvidenceMessage,
     Message,
     SummaryMessage,
     SystemMessage,
@@ -231,9 +232,13 @@ class ContextManager:
         system_prompt: str,
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
+        evidence: Sequence[EvidenceMessage] = (),
     ) -> list[AnyMessage]:
-        """组装完整输入：system prompt + 历史（P2 无检索知识）。"""
-        return [Message.system(system_prompt), *messages]
+        """组装完整输入：system prompt + 检索证据 + 历史。
+
+        检索证据（evidence）是临时上下文，注入在 system 之后、历史之前，不落盘。
+        """
+        return [Message.system(system_prompt), *evidence, *messages]
 
     async def compact(
         self,

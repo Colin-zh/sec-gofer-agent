@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import time
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Protocol
 
 from sec.agent.context import ContextManager
 from sec.agent.hooks import Block, Event, EventBus
@@ -21,13 +23,20 @@ from sec.messages.content import ToolUseContent
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
+    EvidenceMessage,
     Message,
     ToolResultMessage,
 )
 from sec.session.session import Session
 from sec.storage.session_store import SessionStore
 from sec.tools.registry import ToolRegistry
-from sec.tools.tool import Tool, ToolContext
+from sec.tools.tool import Tool, ToolContext, ToolSpec
+
+
+class Retriever(Protocol):
+    """检索最小接口（loop 依赖协议，不直接依赖 memory 包）。"""
+
+    async def retrieve(self, query: str, top_k: int = 5) -> Any: ...
 
 
 async def run_loop(
@@ -42,6 +51,7 @@ async def run_loop(
     user_messages: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     resume_turn: bool = False,
+    memory: Retriever | None = None,
 ) -> list[AnyMessage]:
     """双层循环（实时建树）。
 
@@ -53,22 +63,23 @@ async def run_loop(
     turn_prompt = task
     compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
 
-    # 首次：system 消息进树（session 空时）
-    if session.active_leaf_id is None:
-        await _append_and_persist(session, store, Message.system(system_prompt))
-
     while True:  # 外层：用户消息循环
         if not resume_turn:
             await _append_and_persist(session, store, Message.user(turn_prompt))
         resume_turn = False  # 只跳过第一次（断点续跑：user 已在树上）
+
+        # 检索证据（每 turn 前一次，临时上下文，不落盘）
+        evidence = await _retrieve_evidence(bus, memory, turn_prompt)
 
         steps = 0
         while steps < max_steps:  # 内层：模型 ↔ 工具循环
             steps += 1
             await bus.dispatch(Event.turn_start(turn=steps))
 
-            # 给模型的 context = session.history()（firstKeptEntryId 跳过旧消息）
-            req_messages = session.history()
+            # 给模型的 context = assemble（system + 检索证据 + 历史）
+            req_messages = _assemble_context(
+                context_manager, system_prompt, session.history(), tools, evidence
+            )
 
             # Context（可替换给模型的视图，不改树）
             decision = await bus.dispatch(Event.context(messages=tuple(req_messages)))
@@ -125,7 +136,9 @@ async def run_loop(
                     )
 
             # 重新取给模型的 context（压缩后可能变化）
-            req_messages = session.history()
+            req_messages = _assemble_context(
+                context_manager, system_prompt, session.history(), tools, evidence
+            )
 
             # BeforeProviderRequest（可替换请求）
             decision = await bus.dispatch(
@@ -192,6 +205,73 @@ async def run_loop(
         turn_prompt = follow_up
 
     return session.history()
+
+
+def _assemble_context(
+    context_manager: ContextManager | None,
+    system_prompt: str,
+    history: list[AnyMessage],
+    tools: tuple[ToolSpec, ...],
+    evidence: list[EvidenceMessage],
+) -> list[AnyMessage]:
+    """组装给模型的 context：system + 检索证据 + 历史（无 context_manager 时降级）。"""
+    if context_manager is not None:
+        return context_manager.assemble(system_prompt, history, tools, evidence)
+    return [Message.system(system_prompt), *evidence, *history]
+
+
+_ORIGIN_LABEL = {
+    "user": "用户说的",
+    "assistant": "推断",
+    "tool": "工具",
+}
+
+
+async def _retrieve_evidence(
+    bus: EventBus,
+    memory: Retriever | None,
+    query: str,
+) -> list[EvidenceMessage]:
+    """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。"""
+    if memory is None:
+        return []
+
+    query_hash = hashlib.md5(query.encode()).hexdigest()[:16]
+    await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
+    start = time.monotonic()
+    try:
+        result = await memory.retrieve(query)
+        status = result.status
+        ids = [h.id for h in result.semantic_memories] + [h.id for h in result.episodic_records]
+        scores = [h.score for h in result.semantic_memories] + [
+            h.score for h in result.episodic_records
+        ]
+    except Exception:  # noqa: BLE001 - 检索失败不中断 run
+        result = None
+        status = "failed"
+        ids, scores = [], []
+    latency = time.monotonic() - start
+    await bus.dispatch(
+        Event.retrieve_completed(
+            status=status,
+            result_ids=tuple(ids),
+            scores=tuple(scores),
+            latency=latency,
+            result_count=len(ids),
+            source="memory",
+        )
+    )
+    if status != "ok" or result is None or not ids:
+        return []
+
+    lines = ["相关记忆："]
+    for h in result.semantic_memories:
+        src = _ORIGIN_LABEL.get(h.entry.origin, h.entry.origin)
+        lines.append(f"- [{h.entry.type} | {src} | {h.entry.confidence}] {h.entry.content}")
+    for h in result.episodic_records:
+        src = _ORIGIN_LABEL.get(h.record.origin, h.record.origin)
+        lines.append(f"- [episode | {src}] {h.record.text}")
+    return [Message.evidence("\n".join(lines))]
 
 
 async def _append_and_persist(

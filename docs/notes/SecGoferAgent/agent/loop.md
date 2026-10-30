@@ -30,7 +30,9 @@ while True:                      # 外层：用户消息循环
     resume_turn = False          # 只跳过第一次（后续 turn 正常追加）
 
     while steps < max_steps:     # 内层：模型 ↔ 工具循环
-        req_messages = session.history()   # 从树重建给模型的 context（firstKeptEntryId 跳过旧消息）
+        # 检索证据（每 turn 前一次，临时上下文，不落盘）
+        evidence = await _retrieve_evidence(bus, memory, turn_prompt)
+        req_messages = assemble(system_prompt, session.history(), tools, evidence)  # system + 检索证据 + 历史
         if context_manager and context_manager.evaluate(req_messages, tools, already_compacted=compacted).action != "allow":
             # 压缩：summary 节点 append 到树 + firstKeptEntryId + 落盘（发 before/after/failed 事件）
             await 压缩到树(...)
@@ -51,8 +53,19 @@ while True:                      # 外层：用户消息循环
 - **steering**（中途插入）：内层每次迭代后 `_drain`，若有则作为新用户消息继续内层
 - **follow-up**（完成后追加）：内层结束后 `_drain`，若有则开启新的外层迭代
 - **append_and_persist**：每条消息 append 到 session 树 + store 落盘（实时建树，失败不丢）
-- **session.history()**：从树重建给模型的 context（含 firstKeptEntryId 跳过被摘要旧消息）
+- **assemble**：给模型的 context = system + 检索证据 + 历史。system 不进树（assemble 时加）；检索证据临时（不落盘）；history 含 firstKeptEntryId 跳过被摘要旧消息
 - **resume_turn**：断点续跑标志（见 [[runner]] 决策 6）——崩溃时 user 已在树上，恢复时跳过重复追加
+
+**检索证据注入格式**（每条带来源 + 可信度，让模型判断证据可信度）：
+
+```
+相关记忆：
+- [preference | 用户说的 | high] 客户A喜欢简短回复
+- [preference | 推断 | low] 客户A可能喜欢早上沟通
+- [episode | 工具] 用户查过退款
+```
+
+`type | origin（用户说的/推断/工具）| confidence（high/medium/low）`——对齐「记忆置信度 ≠ 检索分数」，模型可据此判断「事实 vs 推断」。
 
 ### 1.1 steering / follow-up 流程详解
 
@@ -92,9 +105,9 @@ while True:                      # 外层：用户消息循环
 
 共同点：都是 `_drain(user_messages)` 从外部消息流取一条，包装成 `Message.user` 追加。
 
-### 2. 事件派发（loop 负责 14 个事件 = 11 常驻 + 3 压缩）
+### 2. 事件派发（loop 负责 16 个事件 = 11 常驻 + 3 压缩 + 2 检索）
 
-每个关键节点 `bus.dispatch(Event.xxx(...))`，详见 [[hooks]]。loop 负责 turn/model/tool 级事件（runner 另派发 5 个 run 级，合计 19 个）：
+每个关键节点 `bus.dispatch(Event.xxx(...))`，详见 [[hooks]]。loop 负责 turn/model/tool 级事件（runner 另派发 5 个 run 级）：
 
 ```
 常驻（11 个）：
@@ -103,6 +116,9 @@ TurnStart → Context → BeforeProviderRequest → ProviderStreamEvent(流式)
 
 压缩（3 个，仅 context_manager 触发时）：
 BeforeCompact（干预）→ AfterCompact（成功通知）→ CompactFailed（失败通知）
+
+检索（2 个，仅 memory 传入时，每 turn 前）：
+RetrieveStarted → RetrieveCompleted（检索轨迹，可观测，source 区分记忆/知识）
 ```
 
 ### 3. 工具并行派发（read_only 并行）
@@ -169,5 +185,4 @@ loop 不内嵌重试，重试由 provider 层（SDK `max_retries`）承接，详
 - [[tool]] / [[registry]]（工具执行）
 - [[message]]（消息流转）
 - [[session]]（会话树，P2）
-- [[运行总览]]
 - [[运行总览]]

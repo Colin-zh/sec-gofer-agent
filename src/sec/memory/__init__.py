@@ -6,7 +6,7 @@
 from sec.memory.api import Memory
 from sec.memory.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
 from sec.memory.gate import MemoryGate, MemoryGateDecision
-from sec.memory.retriever import MemoryRetrievalResult, MemoryRetriever
+from sec.memory.retriever import EvidenceBundle, Retriever
 from sec.memory.semantic import (
     Confidence,
     MemoryEntry,
@@ -21,13 +21,13 @@ __all__ = [
     "SemanticStore",
     "EpisodicStore",
     "MemoryGate",
-    "MemoryRetriever",
+    "Retriever",
     "MemoryEntry",
     "MemoryHit",
     "EpisodicRecord",
     "EpisodicHit",
     "MemoryGateDecision",
-    "MemoryRetrievalResult",
+    "EvidenceBundle",
     "MemoryOrigin",
     "SemanticType",
     "Confidence",

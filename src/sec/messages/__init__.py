@@ -5,6 +5,7 @@
 
 from sec.messages.content import (
     Content,
+    EvidenceContent,
     FileContent,
     ImageContent,
     SummaryContent,
@@ -18,6 +19,7 @@ from sec.messages.content import (
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
+    EvidenceMessage,
     Message,
     StopReason,
     SummaryMessage,
@@ -31,6 +33,7 @@ from sec.messages.usage import Usage
 
 __all__ = [
     "Content",
+    "EvidenceContent",
     "FileContent",
     "ImageContent",
     "SummaryContent",
@@ -42,6 +45,7 @@ __all__ = [
     "content_to_dict",
     "AnyMessage",
     "AssistantMessage",
+    "EvidenceMessage",
     "Message",
     "StopReason",
     "SummaryMessage",

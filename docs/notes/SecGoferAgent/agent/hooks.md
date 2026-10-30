@@ -51,7 +51,7 @@ Event.TOOL_CALL                                    # 常量 "tool_call"（订阅
 Event.tool_call(tool_use_id=..., name=..., ...)     # 工厂 → ToolCallEvent（派发用）
 ```
 
-**19 个事件** = 9 个通知型（只读）+ 10 个干预型（handler 能返回决策）。
+**21 个事件** = 11 个通知型（只读）+ 10 个干预型（handler 能返回决策）。
 
 压缩相关三个事件（对齐 pi 的 compaction 事件生命周期）：
 
@@ -136,90 +136,96 @@ class HookContext:
 
 本设计以 **pi** 为主要参考：事件自声明能力、`(event, ctx)`、字符串事件名一一对齐。
 
-## 事件时序全景（pi 41 个事件，标 P1 是否采用）
+## 事件时序全景（pi 41 事件 + 检索 2 事件，标本 SDK 是否采用）
 
-> ✏️ = 可干预；✓ = 已采用（P1/P2），— = 未采用/后置。
+> 列说明：**Pi** = pi 的事件能力标记（✏️ 可干预 / 空 通知 / — pi 无此事件）；**Sec** = 本 SDK 采用状态（✓ 已采用 / — 未采用/后置）。
 
 ### 阶段 1：加载与信任
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 1 | `project_trust` ✏️ | 加载/信任 | 项目信任决策 | — |
-| 2 | `resources_discover` ✏️ | 加载/资源 | 资源发现 | — |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `project_trust` | 加载/信任 | 项目信任决策 | ✏️ | — |
+| 2 | `resources_discover` | 加载/资源 | 资源发现 | ✏️ | — |
 
 ### 阶段 2：会话生命周期
 
-| #   | 事件                          | 类型  | 功能            | P1  |
-| --- | --------------------------- | --- | ------------- | --- |
-| 3   | `session_start`             | 会话  | 会话启动          | —   |
-| 4   | `session_info_changed`      | 会话  | 会话信息变化        | —   |
-| 5   | `session_before_switch` ✏️  | 会话  | 切换会话前         | —   |
-| 6   | `session_before_fork` ✏️    | 会话  | fork 前        | —   |
-| 7   | `session_before_tree` ✏️    | 会话  | 树导航前          | —   |
-| 8   | `session_tree`              | 会话  | 树导航完成         | —   |
-| 9   | `session_before_compact` ✏️ | 会话  | 压缩前           | ✓   |
-| 10  | `session_compact`           | 会话  | 压缩完成          | ✓（本 SDK 命名 `session_after_compact`） |
-| 11  | `session_compact_failed`    | 会话  | 压缩失败          | ✓   |
-| 12  | `mcp_servers_change`        | 会话  | MCP server 增减 | —   |
-| 13  | `session_shutdown`          | 会话  | 会话关闭          | —   |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 3 | `session_start` | 会话 | 会话启动 | | — |
+| 4 | `session_info_changed` | 会话 | 会话信息变化 | | — |
+| 5 | `session_before_switch` | 会话 | 切换会话前 | ✏️ | — |
+| 6 | `session_before_fork` | 会话 | fork 前 | ✏️ | — |
+| 7 | `session_before_tree` | 会话 | 树导航前 | ✏️ | — |
+| 8 | `session_tree` | 会话 | 树导航完成 | | — |
+| 9 | `session_before_compact` | 会话 | 压缩前 | ✏️ | ✓ |
+| 10 | `session_compact` | 会话 | 压缩完成 | | ✓（命名 `session_after_compact`） |
+| 11 | `session_compact_failed` | 会话 | 压缩失败 | | ✓ |
+| 12 | `mcp_servers_change` | 会话 | MCP server 增减 | | — |
+| 13 | `session_shutdown` | 会话 | 会话关闭 | | — |
 
 ### 阶段 3：run 输入与启动
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 14 | `input` ✏️ | 输入 | 用户输入（可改） | ✓ |
-| 15 | `before_agent_start` ✏️ | agent | 运行前（可改 prompt/tools） | ✓ |
-| 16 | `agent_start` | agent | 运行开始 | ✓ |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 14 | `input` | 输入 | 用户输入（可改） | ✏️ | ✓ |
+| 15 | `before_agent_start` | agent | 运行前（可改 prompt/tools） | ✏️ | ✓ |
+| 16 | `agent_start` | agent | 运行开始 | | ✓ |
 
-### 阶段 4：turn 循环（模型调用）
+### 阶段 4：turn 循环（模型调用 + 检索）
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 17 | `turn_start` | turn | turn 开始 | ✓ |
-| 18 | `context` ✏️ | 上下文 | 转换消息 | ✓ |
-| 19 | `context_with_system` ✏️ | 上下文 | 完整 transcript | — |
-| 20 | `model_select` | 模型 | 模型选择 | — |
-| 21 | `thinking_level_select` | 模型 | 思考级别选择 | — |
-| 22 | `before_provider_request` ✏️ | provider | 请求前（可改） | ✓ |
-| 23 | `before_provider_headers` | provider | 请求 headers（只读） | — |
-| 24 | `provider_stream_event` | provider | 流式事件（只读） | ✓ |
-| 25 | `after_provider_response` | provider | 响应后 | — |
-| 26 | `message_start` | message | 消息开始 | ✓ |
-| 27 | `message_update` | message | 消息更新 | — |
-| 28 | `message_end` ✏️ | message | 消息结束（可替换） | ✓ |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 17 | `turn_start` | turn | turn 开始 | | ✓ |
+| 18 | `context` | 上下文 | 转换消息 | ✏️ | ✓ |
+| 19 | `context_with_system` | 上下文 | 完整 transcript | ✏️ | — |
+| 20 | `model_select` | 模型 | 模型选择 | | — |
+| 21 | `thinking_level_select` | 模型 | 思考级别选择 | | — |
+| 22 | `before_provider_request` | provider | 请求前（可改） | ✏️ | ✓ |
+| 23 | `before_provider_headers` | provider | 请求 headers（只读） | | — |
+| 24 | `provider_stream_event` | provider | 流式事件（只读） | | ✓ |
+| 25 | `after_provider_response` | provider | 响应后 | | — |
+| 26 | `message_start` | message | 消息开始 | | ✓ |
+| 27 | `message_update` | message | 消息更新 | | — |
+| 28 | `message_end` | message | 消息结束（可替换） | ✏️ | ✓ |
+| 29 | `retrieve_started` | 检索 | 检索开始（source / query_hash / filters / corpus_version） | — | ✓ P3-2 |
+| 30 | `retrieve_completed` | 检索 | 检索完成（result_ids / scores / latency / result_count） | — | ✓ P3-2 |
+
+> **检索事件链（每 turn 前，memory 传入时）**：一次检索 = `started → completed`。`source` 区分记忆/知识（默认 memory）；记 ID / 哈希 / 摘要，不复制全文；query 只存 `query_hash`（脱敏）。
+>
+> 后置：`evidence.selected`（证据选择）+ `answer.completed`（引用追踪）。
 
 ### 阶段 5：工具执行
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 29 | `tool_call` ✏️ | 工具 | 工具调用（可 block/改） | ✓ |
-| 30 | `tool_execution_start` | 工具 | 执行开始 | ✓ |
-| 31 | `tool_execution_update` | 工具 | 执行更新 | — |
-| 32 | `tool_execution_end` | 工具 | 执行结束 | ✓ |
-| 33 | `tool_result` ✏️ | 工具 | 工具结果（可改） | ✓ |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 31 | `tool_call` | 工具 | 工具调用（可 block/改） | ✏️ | ✓ |
+| 32 | `tool_execution_start` | 工具 | 执行开始 | | ✓ |
+| 33 | `tool_execution_update` | 工具 | 执行更新 | | — |
+| 34 | `tool_execution_end` | 工具 | 执行结束 | | ✓ |
+| 35 | `tool_result` | 工具 | 工具结果（可改） | ✏️ | ✓ |
 
 ### 阶段 6：turn 收尾
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 34 | `turn_end` ✏️ | turn | turn 结束（可 continue） | ✓ |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 36 | `turn_end` | turn | turn 结束（可 continue） | ✏️ | ✓ |
 
 ### 阶段 7：run 收尾
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 35 | `agent_before_settle` ✏️ | agent | 收尾前（可 continue） | ✓ |
-| 36 | `agent_settled` | agent | 已收尾 | — |
-| 37 | `agent_end` | agent | 运行结束 | ✓ |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 37 | `agent_before_settle` | agent | 收尾前（可 continue） | ✏️ | ✓ |
+| 38 | `agent_settled` | agent | 已收尾 | | — |
+| 39 | `agent_end` | agent | 运行结束 | | ✓ |
 
 ### 阶段 8：辅助
 
-| # | 事件 | 类型 | 功能 | P1 |
-| --- | --- | --- | --- | --- |
-| 38 | `ui_prompt_start` | UI | UI 提示开始 | — |
-| 39 | `ui_prompt_end` | UI | UI 提示结束 | — |
-| 40 | `user_bash` ✏️ | 输入 | 用户 bash（可拦截） | — |
-| 41 | `cache_warming_decision` ✏️ | 缓存 | 缓存预热决策 | — |
+| # | 事件 | 类型 | 功能 | Pi | Sec |
+| --- | --- | --- | --- | --- | --- |
+| 40 | `ui_prompt_start` | UI | UI 提示开始 | | — |
+| 41 | `ui_prompt_end` | UI | UI 提示结束 | | — |
+| 42 | `user_bash` | 输入 | 用户 bash（可拦截） | ✏️ | — |
+| 43 | `cache_warming_decision` | 缓存 | 缓存预热决策 | ✏️ | — |
 
 ## 相关
 
@@ -228,5 +234,4 @@ class HookContext:
 - [[tool]]（annotations 供审批判断）
 - [[tracing]]（观察型 hook 消费事件）
 - [[policy]]（guardrails 通过 tool_call 接入）
-- [[运行总览]]
 - [[运行总览]]

@@ -3,13 +3,15 @@ tags: [memory, design, rag]
 所属模块: src/sec/memory/semantic.py
 ---
 
-# 语义记忆设计（L3）
+# 语义记忆设计（Semantic）
 
 > 对应源码：`src/sec/memory/semantic.py`（P3 实现）
 
 ## 职责（先看这个）
 
-**SemanticStore = 稳定事实的存储（L3 语义记忆）**：存「是什么」（客户偏好、事实），带来源区分与幂等去重。
+**SemanticStore = 稳定事实的存储（Semantic 语义记忆，个人记忆部分）**：存「是什么」（客户偏好、事实），带来源区分与幂等去重。世界知识（文档/手册）由 knowledge_base 承担——同为 Semantic，**检索统一、录入分路径**（见 [[记忆总览]] 决策 2）。
+
+> type 与 layer 正交：layer=Semantic（本 store），type=内容标签（7 种子集）。
 
 ```python
 store = SemanticStore(vector_store)
@@ -116,7 +118,7 @@ P3 先做过期过滤；降级/维护后置。
 
 ## 与 procedural 的边界（陈述性 vs 程序性）
 
-| | semantic（L3 语义） | procedural（L4 程序性） |
+| | semantic（Semantic 语义） | procedural（Procedural 程序性） |
 | --- | --- | --- |
 | 本质 | 陈述性（是什么，可判对/错） | 程序性（怎么做，可执行） |
 | 例子 | 「客户 A 是 VIP」「喜欢简短」 | 「发布步骤：1.测试 2.部署」 |
@@ -132,5 +134,4 @@ P3 先做过期过滤；降级/维护后置。
 ## 相关
 
 - [[vector_store]]（底层，本 store 基于它）
-- [[记忆总览]]（L3 定位）
-- [[记忆总览]]
+- [[记忆总览]]（Semantic 定位 + 检索统一/录入分路径）

@@ -17,7 +17,7 @@ from sec.agent.context import (
     LlmSummarizer,
 )
 from sec.agent.hooks import Block, Event, EventBus
-from sec.agent.loop import run_loop
+from sec.agent.loop import Retriever, run_loop
 from sec.config.settings import Settings
 from sec.llm.base import ModelProvider
 from sec.messages.message import AnyMessage, AssistantMessage
@@ -47,12 +47,14 @@ async def run(
     session_id: str | None = None,
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
+    memory: Retriever | None = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
 
     provider 缺省时从 settings 构造；store 缺省时从 settings 创建。
     session_id 有则恢复会话历史，无则新建；返回 result.session_id 供续跑。
     context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
+    memory 显式传入时，每 turn 前检索记忆证据注入 context（不落盘）。
     """
     bus = bus or EventBus()
     provider = provider or _build_provider(settings)
@@ -101,6 +103,7 @@ async def run(
             store=store,
             context_manager=context_manager,
             resume_turn=resume_turn,
+            memory=memory,
         )
     except Exception:
         session.transition(SessionStatus.FAILED)

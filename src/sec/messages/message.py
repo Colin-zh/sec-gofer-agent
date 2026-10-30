@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from .content import (
     Content,
+    EvidenceContent,
     SummaryContent,
     TextContent,
     ThinkingContent,
@@ -40,7 +41,7 @@ type StopReason = Literal[
 
 
 def _text_of(content: tuple[Content, ...]) -> str:
-    """拼接所有文本内容（TextContent / ToolResultContent / SummaryContent）。"""
+    """拼接所有文本内容（TextContent / ToolResultContent / SummaryContent / EvidenceContent）。"""
     parts: list[str] = []
     for b in content:
         if isinstance(b, TextContent):
@@ -48,6 +49,8 @@ def _text_of(content: tuple[Content, ...]) -> str:
         elif isinstance(b, ToolResultContent):
             parts.append(b.content)
         elif isinstance(b, SummaryContent):
+            parts.append(b.text)
+        elif isinstance(b, EvidenceContent):
             parts.append(b.text)
     return "".join(parts)
 
@@ -197,8 +200,38 @@ class SummaryMessage:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceMessage:
+    """检索证据消息（检索注入的证据，临时上下文，不落盘）。"""
+
+    role: Literal["evidence"] = field(default="evidence", init=False)
+    content: tuple[Content, ...] = ()  # 内容块（含 EvidenceContent）
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return _text_of(self.content)
+
+    @property
+    def reasoning(self) -> str:
+        return ""
+
+    @property
+    def tool_uses(self) -> list[ToolUseContent]:
+        return []
+
+    def has_tool_use(self) -> bool:
+        return False
+
+
 type AnyMessage = (
-    SystemMessage | UserMessage | AssistantMessage | ToolResultMessage | SummaryMessage
+    SystemMessage
+    | UserMessage
+    | AssistantMessage
+    | ToolResultMessage
+    | SummaryMessage
+    | EvidenceMessage
 )
 
 
@@ -260,6 +293,11 @@ class Message:
         """构造摘要消息；str 包装为 SummaryContent。"""
         return SummaryMessage(content=(SummaryContent(text=text),))
 
+    @classmethod
+    def evidence(cls, text: str) -> EvidenceMessage:
+        """构造检索证据消息；str 包装为 EvidenceContent。"""
+        return EvidenceMessage(content=(EvidenceContent(text=text),))
+
 
 # ---- 序列化 ----
 
@@ -314,6 +352,12 @@ def message_from_dict(data: Mapping[str, Any]) -> AnyMessage:
         )
     if role == "summary":
         return SummaryMessage(
+            content=content,
+            timestamp=timestamp,
+            metadata=metadata,
+        )
+    if role == "evidence":
+        return EvidenceMessage(
             content=content,
             timestamp=timestamp,
             metadata=metadata,

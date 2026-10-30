@@ -3,13 +3,15 @@ tags: [memory, design, rag]
 所属模块: src/sec/memory/episodic.py
 ---
 
-# 情景记忆设计（L2）
+# 情景记忆设计（Episodic）
 
 > 对应源码：`src/sec/memory/episodic.py`（P3 实现）
 
 ## 职责（先看这个）
 
-**EpisodicStore = 消息索引（L2 情景记忆）**：存「发生过什么」（历史事件），供语义检索召回。**原始消息仍由 [[session]] 树保存，这里只建向量索引**。
+**EpisodicStore = 事件索引（Episodic 情景记忆，提炼形态）**：存「发生过什么」（历史事件），供语义检索召回。
+
+> **Episodic 双重身份**：[[session]] 树落盘历史 = Episodic 的「原始形态」（Session 历史 + checkpoint）；本 store = Episodic 的「提炼形态」（从对话提炼 episode summary，只建向量索引）。
 
 > type 是 episode（[[记忆总览]] 的全局分类）；EpisodicRecord 本身即事件，无需 type 字段。**append-only，无冲突**（事件是已发生的，不会矛盾），只有过期清理。
 

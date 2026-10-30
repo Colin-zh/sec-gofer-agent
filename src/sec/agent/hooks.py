@@ -106,6 +106,28 @@ class CompactFailedEvent:
     timestamp: float = field(default_factory=time.time)
 
 
+@dataclass(frozen=True, slots=True)
+class RetrieveStartedEvent:
+    type: Literal["retrieve_started"] = field(default="retrieve_started", init=False)
+    query_hash: str  # 检索词哈希（脱敏，不存明文）
+    source: Literal["memory", "knowledge"] = "memory"  # 检索来源（记忆/知识）
+    filters: tuple[str, ...] = ()  # 过滤条件（scope/type）
+    corpus_version: str | None = None  # 语料版本号
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class RetrieveCompletedEvent:
+    type: Literal["retrieve_completed"] = field(default="retrieve_completed", init=False)
+    status: str  # ok / empty / failed
+    result_ids: tuple[str, ...]  # 命中的记录 ID（不存内容）
+    scores: tuple[float, ...]  # 对应分数
+    latency: float  # 检索耗时（秒）
+    result_count: int  # 命中总数
+    source: Literal["memory", "knowledge"] = "memory"  # 检索来源（记忆/知识）
+    timestamp: float = field(default_factory=time.time)
+
+
 # ---- actionable 型事件（10 个）----
 
 
@@ -199,6 +221,8 @@ class Event:
     AGENT_END = "agent_end"
     SESSION_AFTER_COMPACT = "session_after_compact"
     SESSION_COMPACT_FAILED = "session_compact_failed"
+    RETRIEVE_STARTED = "retrieve_started"
+    RETRIEVE_COMPLETED = "retrieve_completed"
 
     INPUT = "input"
     SESSION_BEFORE_COMPACT = "session_before_compact"
@@ -253,6 +277,37 @@ class Event:
     @classmethod
     def compact_failed(cls, reason: str, error_message: str | None = None) -> CompactFailedEvent:
         return CompactFailedEvent(reason=reason, error_message=error_message)
+
+    @classmethod
+    def retrieve_started(
+        cls,
+        query_hash: str,
+        source: Literal["memory", "knowledge"] = "memory",
+        filters: tuple[str, ...] = (),
+        corpus_version: str | None = None,
+    ) -> RetrieveStartedEvent:
+        return RetrieveStartedEvent(
+            source=source, query_hash=query_hash, filters=filters, corpus_version=corpus_version
+        )
+
+    @classmethod
+    def retrieve_completed(
+        cls,
+        status: str,
+        result_ids: tuple[str, ...],
+        scores: tuple[float, ...],
+        latency: float,
+        result_count: int,
+        source: Literal["memory", "knowledge"] = "memory",
+    ) -> RetrieveCompletedEvent:
+        return RetrieveCompletedEvent(
+            source=source,
+            status=status,
+            result_ids=result_ids,
+            scores=scores,
+            latency=latency,
+            result_count=result_count,
+        )
 
     # actionable 型工厂
     @classmethod

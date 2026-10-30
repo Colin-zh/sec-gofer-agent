@@ -19,6 +19,7 @@ result = await run(
     task="北京几度？",
     session_id="s1",            # 可选：有则恢复会话，无则新建
     context_manager=cm,         # 可选：显式传入；否则从 settings 构建（若开启压缩）
+    memory=memory,              # 可选：传入则每 turn 前检索记忆证据注入（不落盘）
     bus=bus,                    # 事件总线（可选）
 )
 result.final        # 最终 assistant 消息
@@ -42,7 +43,7 @@ class RunResult:
 ```python
 async def run(settings, registry, system_prompt, task, *,
               max_steps=None, bus=None, provider=None,
-              session_id=None, store=None, context_manager=None):
+              session_id=None, store=None, context_manager=None, memory=None):
     store = store or create_store(settings)
     # 0. 构建上下文管理器（显式传入优先，否则从 settings 构建——若开启压缩）
     if context_manager is None and settings.context_compression:
@@ -57,7 +58,7 @@ async def run(settings, registry, system_prompt, task, *,
     session.transition(SessionStatus.RUNNING)
 
     # 2. 执行 loop（loop 内每条消息实时 append 到树 + 落盘）
-    messages = await run_loop(..., session=session, store=store, context_manager=context_manager)
+    messages = await run_loop(..., session=session, store=store, context_manager=context_manager, memory=memory)
 
     # 3. 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     session.transition(SessionStatus.DONE)
@@ -157,5 +158,4 @@ async def run_loop(..., session, store, context_manager=None):
 - [[state]]（状态机，RUNNING/DONE/FAILED）
 - [[context]]（压缩，从 settings 构建）
 - [[hooks]]（EventBus + run 级事件）
-- [[运行总览]]
 - [[运行总览]]

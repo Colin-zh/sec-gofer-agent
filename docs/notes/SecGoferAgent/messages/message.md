@@ -9,20 +9,22 @@ tags: [messages, design, core]
 
 ## 职责（先看这个）
 
-**消息 = 对话里的「一句话」**，按说话人分四种角色，统一用 `Message` 门面构造：
+**消息 = 对话里的「一句话」**，按说话人分六种角色，统一用 `Message` 门面构造：
 
 ```python
 Message.system("你是助手")                    # → SystemMessage
 Message.user("北京几度？")                     # → UserMessage
 Message.assistant(text="我来查", tool_uses=(...))  # → AssistantMessage
 Message.tool(tool_use_id="c1", content="23度")    # → ToolResultMessage
+Message.summary("前文摘要...")                   # → SummaryMessage（压缩产物）
+Message.evidence("检索证据...")                   # → EvidenceMessage（临时，不落盘）
 ```
 
-四种角色是**独立的 dataclass**（不是带 role 字段的单一类），所以「assistant 才有 usage」「tool 才有结果」在类型层面就保证了。
+六种角色是**独立的 dataclass**（不是带 role 字段的单一类），所以「assistant 才有 usage」「tool 才有结果」在类型层面就保证了。
 
 ## 核心抽象（重点代码 + 说明）
 
-### 1. 四个角色类：`role` 用 `Literal` 固定
+### 1. 六个角色类：`role` 用 `Literal` 固定
 
 ```python
 @dataclass(frozen=True, slots=True)

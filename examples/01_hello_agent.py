@@ -29,7 +29,7 @@ async def main() -> None:
 
     # ④ 拿到最终回答（result.final 是最后一条 assistant 消息）
     print(f"最终回答：{result.final.text if result.final else '（无）'}")
-    print(f"消息总数：{len(result.messages)}（system + user + assistant）")
+    print(f"消息总数：{len(result.messages)}（user + assistant）")
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ async def main() -> None:
     print(f"\n第二轮回答：{result2.final.text if result2.final else '（无）'}")
 
     # ④ 验证：第二轮的消息历史包含第一轮（模型记得「北京」的上下文）
-    print(f"\n完整消息数：{len(result2.messages)}（第一轮 3 条 + 第二轮 2 条 = 5 条）")
+    print(f"\n完整消息数：{len(result2.messages)}（第一轮 2 条 + 第二轮 2 条 = 4 条）")
 
     await db.close()
 

@@ -76,6 +76,14 @@ class SummaryContent:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceContent:
+    """检索证据内容块（检索注入的证据，临时上下文，不落盘）。"""
+
+    type: Literal["evidence"] = field(default="evidence", init=False)
+    text: str
+
+
 type Content = (
     TextContent
     | ThinkingContent
@@ -84,6 +92,7 @@ type Content = (
     | ToolUseContent
     | ToolResultContent
     | SummaryContent
+    | EvidenceContent
 )
 
 
@@ -113,6 +122,8 @@ def content_to_dict(content: Content) -> dict[str, Any]:
         result["content"] = content.content
         result["is_error"] = content.is_error
     elif isinstance(content, SummaryContent):
+        result["text"] = content.text
+    elif isinstance(content, EvidenceContent):
         result["text"] = content.text
     else:  # pragma: no cover - 防御性分支
         raise ValueError(f"unsupported content type: {type(content).__name__!r}")
@@ -154,6 +165,8 @@ def content_from_dict(data: Mapping[str, Any]) -> Content:
         )
     if kind == "summary":
         return SummaryContent(text=_required_str(data, "text"))
+    if kind == "evidence":
+        return EvidenceContent(text=_required_str(data, "text"))
     raise ValueError(f"unsupported content type: {kind!r}")
 
 

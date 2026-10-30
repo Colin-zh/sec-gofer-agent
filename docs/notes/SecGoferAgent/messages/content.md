@@ -23,7 +23,7 @@ content = (
 
 ## 核心抽象（重点代码 + 说明）
 
-### 1. 六类内容块：独立 dataclass + `type` 判别
+### 1. 八类内容块：独立 dataclass + `type` 判别
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -39,7 +39,7 @@ class ToolUseContent:
     arguments: dict    # 参数
 ```
 
-六类：`TextContent` / `ThinkingContent` / `ImageContent` / `FileContent` / `ToolUseContent` / `ToolResultContent`。
+八类：`TextContent` / `ThinkingContent` / `ImageContent` / `FileContent` / `ToolUseContent` / `ToolResultContent` / `SummaryContent`（摘要）/ `EvidenceContent`（检索证据）。
 
 **设计要点**：`type` 用 `Literal` 固定（类似 [[message]] 的 `role`），块类型用 `isinstance` 判断——比「统一类 + kind 字符串」更类型安全。
 
@@ -49,6 +49,7 @@ class ToolUseContent:
 type Content = (
     TextContent | ThinkingContent | ImageContent
     | FileContent | ToolUseContent | ToolResultContent
+    | SummaryContent | EvidenceContent
 )
 ```
 
@@ -103,5 +104,4 @@ def content_from_dict(data) -> Content: ...             # 按 type 分发，未�
 
 - [[message]]（消息的 content 用本模块的块）
 - [[tool]]（ToolUseContent 是工具调用的载体）
-- [[消息总览]]
 - [[消息总览]]

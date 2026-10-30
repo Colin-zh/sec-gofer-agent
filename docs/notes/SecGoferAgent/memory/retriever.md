@@ -3,38 +3,38 @@ tags: [memory, design, rag]
 所属模块: src/sec/memory/retriever.py
 ---
 
-# 记忆检索设计
+# 证据检索设计
 
 > 对应源码：`src/sec/memory/retriever.py`（P3 实现）
 
 ## 职责（先看这个）
 
-**MemoryRetriever = 并行检索多层 + 聚合**：同时检索 [[semantic]]（事实）+ [[episodic]]（事件），截断 + 聚合，返回统一结果。
+**Retriever = 并行检索多层 + 聚合为证据**：同时检索 [[semantic]]（事实）+ [[episodic]]（事件），截断 + 聚合，返回统一证据分组（`EvidenceBundle`，可兼容记忆与知识）。
 
 ```python
-retriever = MemoryRetriever(semantic, episodic)
+retriever = Retriever(semantic, episodic)
 result = await retriever.retrieve("客户偏好？", top_k=5)
-# → MemoryRetrievalResult(status="ok", memories=[...], episodes=[...])
+# → EvidenceBundle(status="ok", semantic_memories=[...], episodic_records=[...])
 ```
 
 ## 核心抽象（重点代码 + 说明）
 
 ```python
-MemoryRetrievalStatus = Literal["ok", "empty", "failed"]
+EvidenceStatus = Literal["ok", "empty", "failed"]
 
 @dataclass(frozen=True)
-class MemoryRetrievalResult:
-    status: MemoryRetrievalStatus   # ok=命中 / empty=没命中 / failed=失败
-    memories: tuple[MemoryEntry, ...] = ()
-    episodes: tuple[EpisodicRecord, ...] = ()
+class EvidenceBundle:
+    status: EvidenceStatus   # ok=命中 / empty=没命中 / failed=失败
+    semantic_memories: tuple[MemoryEntry, ...] = ()  # 语义记忆证据
+    episodic_records: tuple[EpisodicRecord, ...] = ()  # 情景记录证据
 
-class MemoryRetriever:
+class Retriever:
     def __init__(
         self,
         semantic: SemanticStoreProtocol,   # 依赖协议，非具体类（可插拔）
         episodic: EpisodicStoreProtocol,
     ): ...
-    async def retrieve(self, query: str, top_k: int = 5) -> MemoryRetrievalResult:
+    async def retrieve(self, query: str, top_k: int = 5) -> EvidenceBundle:
         # 并行检索 semantic + episodic
         # 截断（控制注入 token）+ 聚合
 ```
@@ -58,16 +58,16 @@ class MemoryRetriever:
 
 | 方案 | 思路 | 优点 | 代价 |
 | --- | --- | --- | --- |
-| A. 依赖具体类 | `MemoryRetriever(semantic, episodic)` 具体类型 | 简单 | 换后端（SQLite→pgvector）要改 |
-| B. 依赖协议 | `MemoryRetriever(semantic: SemanticStoreProtocol, ...)` | 可插拔，换后端零改动 | 多定义协议 |
+| A. 依赖具体类 | `Retriever(semantic, episodic)` 具体类型 | 简单 | 换后端（SQLite→pgvector）要改 |
+| B. 依赖协议 | `Retriever(semantic: SemanticStoreProtocol, ...)` | 可插拔，换后端零改动 | 多定义协议 |
 
-**选择 B**。`MemoryRetriever` 依赖 `SemanticStoreProtocol` / `EpisodicStoreProtocol`，换向量库只改 store 实现，retriever 无感。
+**选择 B**。`Retriever` 依赖 `SemanticStoreProtocol` / `EpisodicStoreProtocol`，换向量库只改 store 实现，retriever 无感。
 
 ## 参考分析
 
 | 框架 | 检索 | 借鉴点 |
 | --- | --- | --- |
-| **sec-main** | MemoryRetriever（并行三层 + 截断 + status） | 并行、截断、status 三元 |
+| **sec-main** | MemoryRetriever（并行三层 + 截断 + status） | 并行、截断、status 三元（本 SDK 命名为 Retriever/EvidenceBundle） |
 
 ## 相关
 
@@ -75,4 +75,3 @@ class MemoryRetriever:
 - [[gate]]（检索前先门控）
 - [[api]]（门面内部组装 retriever）
 - [[记忆总览]]（组件导航）
-- [[记忆总览]]

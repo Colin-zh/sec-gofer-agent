@@ -74,11 +74,11 @@ class LlmSummarizer:           # 调 LLM 结构化摘要（P2）
 class ContextManager:
     def estimate(...) -> int
     def evaluate(...) -> PressureDecision
-    def assemble(...) -> list[AnyMessage]   # 给模型的完整输入组装器（RAG 检索知识注入点）
+    def assemble(..., evidence=()) -> list[AnyMessage]   # system + 检索证据 + 历史（P3-2 注入）
     async def compact(...) -> list[AnyMessage]   # 摘要旧 + 保留近期
 ```
 
-> **assemble 定位**：是「给模型输入的组装器」（system + 历史 + 工具 + 检索知识）。P2 阶段 `session.history()` 已承担「system + 历史」的重建，故 assemble 暂未接入 loop（非死代码，是预留）；**P3 RAG 接入时**，loop 每次模型调用前改调 `assemble`，内部扩充「检索知识注入」（system + 检索知识 + 历史 + 工具）。
+> **assemble 定位**：是「给模型输入的组装器」（system + 检索证据 + 历史 + 工具）。P3-2 起 loop 每次模型调用前改调 `assemble`，检索证据以 `EvidenceMessage` 注入在 system 之后、历史之前——**临时上下文，不落盘**（检索轨迹走 [[hooks]] 事件，可观测）。
 
 ## 关键决策
 
@@ -204,5 +204,4 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 - [[记忆总览]]（边界：跨会话知识）
 - [[usage]]（摘要 usage 计入 totals）
 - [[settings]]（窗口/阈值配置）
-- [[运行总览]]
 - [[运行总览]]

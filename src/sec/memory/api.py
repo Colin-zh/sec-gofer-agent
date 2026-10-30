@@ -6,7 +6,7 @@ from sec.llm.base import ModelProvider
 from sec.llm.embedding import Embedder
 from sec.memory.episodic import EpisodicStore
 from sec.memory.gate import MemoryGate
-from sec.memory.retriever import MemoryRetrievalResult, MemoryRetriever
+from sec.memory.retriever import EvidenceBundle, Retriever
 from sec.memory.semantic import SemanticStore
 from sec.storage.engine import Database
 from sec.storage.models import EpisodicRow, SemanticRow
@@ -27,11 +27,11 @@ class Memory:
         semantic = SemanticStore(create_vector_store(embedder, db, SemanticRow, backend))
         episodic = EpisodicStore(create_vector_store(embedder, db, EpisodicRow, backend))
         self._gate = MemoryGate(provider)
-        self._retriever = MemoryRetriever(semantic, episodic)
+        self._retriever = Retriever(semantic, episodic)
 
-    async def retrieve(self, query: str, top_k: int = 5) -> MemoryRetrievalResult:
-        """检索记忆：gate 门控 → 并行检索 → 聚合。"""
+    async def retrieve(self, query: str, top_k: int = 5) -> EvidenceBundle:
+        """检索记忆：gate 门控 → 并行检索 → 聚合为证据。"""
         decision = await self._gate.decide(query)
         if not decision.retrieve:
-            return MemoryRetrievalResult(status="empty")
+            return EvidenceBundle(status="empty")
         return await self._retriever.retrieve(decision.query, top_k)
