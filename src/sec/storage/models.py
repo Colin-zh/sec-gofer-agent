@@ -40,6 +40,7 @@ class SessionRow(Base):
     cost: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[float] = mapped_column(Float, default=0.0)
+    pending_approval: Mapped[str] = mapped_column(Text, default="[]")  # JSON 序列化的待审批队列
 
 
 class MessageRow(Base):

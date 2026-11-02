@@ -17,7 +17,7 @@ from sec.messages.message import (
     SystemMessage,
     UserMessage,
 )
-from sec.session.state import SessionStatus, can_transition
+from sec.session.state import PendingApproval, SessionStatus, can_transition
 from sec.storage.session_store import SessionEntry, SessionSnapshot
 
 
@@ -30,6 +30,7 @@ class Session:
     version: int = 0
     entries: dict[str, SessionEntry] = field(default_factory=dict)
     active_leaf_id: str | None = None
+    pending_approval: tuple[PendingApproval, ...] = ()
 
     @classmethod
     def from_snapshot(cls, snapshot: SessionSnapshot) -> Session:
@@ -40,6 +41,7 @@ class Session:
             version=snapshot.version,
             entries={e.id: e for e in snapshot.entries},
             active_leaf_id=snapshot.active_leaf_id,
+            pending_approval=snapshot.pending_approval,
         )
 
     def history(self) -> list[AnyMessage]:

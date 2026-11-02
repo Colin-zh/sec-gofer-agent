@@ -16,7 +16,7 @@ tags: [observability, design, logging]
 - **结构化**：JSON 或键值日志，便于采集分析
 - **上下文注入**：自动附带 session_id / trace_id / span_id
 - **级别**：DEBUG（调试）/ INFO（运行）/ WARNING（降级）/ ERROR（失败）
-- **脱敏**：日志中遮蔽敏感字段，联动 [[output_filter]] 的脱敏规则
+- **脱敏**：日志中遮蔽敏感字段，联动 [[guard]]（Output Guard）的脱敏规则
 
 ## 依赖与关系
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from contextlib import ExitStack
 from dataclasses import dataclass
+from typing import Any
 
 from sec.agent.context import (
     CharCountEstimator,
@@ -32,11 +33,12 @@ from sec.config.settings import Settings
 from sec.llm.anthropic_provider import AnthropicProvider
 from sec.llm.base import ModelProvider
 from sec.llm.openai_provider import OpenAIProvider
-from sec.messages.message import AnyMessage, AssistantMessage
+from sec.messages.message import AnyMessage, AssistantMessage, Message, ToolResultMessage
 from sec.session.session import Session
-from sec.session.state import SessionStatus
+from sec.session.state import PendingApproval, SessionStatus
 from sec.storage.session_store import SessionStore, create_store
 from sec.tools.registry import ToolRegistry
+from sec.tools.tool import ToolContext
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +50,7 @@ class RunResult:
     session_id: str | None = None  # 会话 id，续跑时传回 run()
     memory_maintenance: tuple[MaintenanceResult, ...] = ()
     procedural_maintenance: tuple[ProceduralMaintenanceResult, ...] = ()
+    approval_pending: bool = False  # 是否有待审批的工具调用（session WAITING_INPUT）
 
 
 async def run(
@@ -114,6 +117,7 @@ async def run(
 
     # 恢复/创建会话
     session = await _load_or_create_session(store, session_id)
+    bus.set_context(HookContext(session=session, store=store))
     if memory_scope is not None:
         session.unconsolidated_turns(memory_scope)
     if procedural_maintenance_threshold is not None:
@@ -142,8 +146,13 @@ async def run(
     await bus.dispatch(Event.agent_start())
 
     # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
+    # 审批恢复：approve/deny 后 RUNNING + pending turn + 末尾 tool_result 也 resume。
     resume_turn = (
         session.status == SessionStatus.FAILED and session.pending_turn_start() is not None
+    ) or (
+        session.status == SessionStatus.RUNNING
+        and session.pending_turn_start() is not None
+        and _last_is_tool_result(session)
     )
     session.transition(SessionStatus.RUNNING)
     await store.update_status(session.id, str(session.status))
@@ -249,8 +258,10 @@ async def run(
         listeners.close()
 
     # 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
-    session.transition(SessionStatus.DONE)
-    await store.update_status(session.id, str(session.status))
+    # WAITING_INPUT（审批挂起）时不转 DONE，等 approve/deny 恢复。
+    if session.status != SessionStatus.WAITING_INPUT:
+        session.transition(SessionStatus.DONE)
+        await store.update_status(session.id, str(session.status))
 
     await bus.dispatch(Event.agent_before_settle())
     await bus.dispatch(Event.agent_end())
@@ -267,6 +278,7 @@ async def run(
         session_id=session.id,
         memory_maintenance=tuple(reports),
         procedural_maintenance=tuple(procedural_reports),
+        approval_pending=session.status == SessionStatus.WAITING_INPUT,
     )
 
 
@@ -282,6 +294,72 @@ async def _load_or_create_session(store: SessionStore, session_id: str | None) -
     session = Session(id=uuid.uuid4().hex)
     await store.create_session(session.id)
     return session
+
+
+def _last_is_tool_result(session: Session) -> bool:
+    """树上最后一个消息是否为工具结果（审批恢复判断）。"""
+    path = session.collect(stop_at_first_kept=False)
+    return bool(path) and isinstance(path[-1].message, ToolResultMessage)
+
+
+async def _resolve_pending(
+    store: SessionStore, session_id: str, tool_use_id: str
+) -> tuple[Session, PendingApproval]:
+    """校验会话处于 WAITING_INPUT 且存在待审批工具，返回 session + 目标。"""
+    snapshot = await store.load(session_id)
+    if snapshot is None:
+        raise ValueError(f"session not found: {session_id!r}")
+    session = Session.from_snapshot(snapshot)
+    if session.status != SessionStatus.WAITING_INPUT:
+        raise ValueError(f"session {session_id!r} is not waiting for approval")
+    target = next((p for p in session.pending_approval if p.tool_use_id == tool_use_id), None)
+    if target is None:
+        raise ValueError(f"no pending approval for tool_use_id {tool_use_id!r}")
+    return session, target
+
+
+async def approve(
+    store: SessionStore,
+    registry: ToolRegistry,
+    session_id: str,
+    tool_use_id: str,
+    arguments: dict[str, Any] | None = None,
+) -> None:
+    """批准待审批工具调用；arguments 非空时按修改后参数执行（采纳建议）。"""
+    session, target = await _resolve_pending(store, session_id, tool_use_id)
+    args = arguments if arguments is not None else target.arguments
+    tool = registry.get(target.name)
+    if tool is None:
+        result_message = Message.tool(tool_use_id, f"tool not found: {target.name}", is_error=True)
+    else:
+        result = await tool.run(args, ToolContext(tool_use_id=tool_use_id))
+        result_message = ToolResultMessage(content=(result,))
+    entry = session.append(result_message)
+    session.version = await store.append(session.id, session.version, (entry,), entry.id)
+    await _finish_approval(store, session, tool_use_id)
+
+
+async def deny(
+    store: SessionStore,
+    session_id: str,
+    tool_use_id: str,
+) -> None:
+    """拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。"""
+    session, target = await _resolve_pending(store, session_id, tool_use_id)
+    result_message = Message.tool(tool_use_id, f"[denied] {target.name} 审批未通过", is_error=True)
+    entry = session.append(result_message)
+    session.version = await store.append(session.id, session.version, (entry,), entry.id)
+    await _finish_approval(store, session, tool_use_id)
+
+
+async def _finish_approval(store: SessionStore, session: Session, tool_use_id: str) -> None:
+    """出队 + WAITING_INPUT → RUNNING（供 approve/deny 复用）。"""
+    session.pending_approval = tuple(
+        p for p in session.pending_approval if p.tool_use_id != tool_use_id
+    )
+    session.transition(SessionStatus.RUNNING)
+    await store.set_pending_approval(session.id, session.pending_approval)
+    await store.update_status(session.id, str(session.status))
 
 
 def _build_context_manager(settings: Settings, provider: ModelProvider) -> ContextManager:

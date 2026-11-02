@@ -24,7 +24,7 @@ await session.transition(SessionStatus.DONE)   # run 完成（非法迁移报错
 class SessionStatus(StrEnum):
     IDLE = "idle"                    # 初始，run 未开始
     RUNNING = "running"              # run 执行中
-    WAITING_INPUT = "waiting_input"  # 审批挂起（policy 后置预留）
+    WAITING_INPUT = "waiting_input"  # 审批挂起（policy ask）
     DONE = "done"                    # run 正常结束
     FAILED = "failed"                # run 异常
     CANCELLED = "cancelled"          # 外部取消
@@ -47,6 +47,28 @@ def transition(self, target: SessionStatus) -> None:
         raise ValueError(f"非法迁移: {self.status} -> {target}")
 ```
 
+### 3. PendingApproval（待审批工具调用）
+
+```python
+@dataclass(frozen=True, slots=True)
+class PendingApproval:
+    tool_use_id: str                          # 工具调用 ID
+    name: str                                 # 工具名
+    arguments: dict[str, Any]                 # 原调用参数
+    suggestion: dict[str, Any] | None = None  # 模型建议的替代参数（approve 可采纳）
+```
+
+`WAITING_INPUT` 状态的配套数据结构：policy `ask` 挂起时，把待审批的工具调用入队（`Session.pending_approval`）+ 落盘（`SessionRow.pending_approval` JSON）。
+
+| 阶段 | 动作 | 位置 |
+| --- | --- | --- |
+| 入队 | `ask` 时构造 + 追加到 `session.pending_approval` | [[api]] 的 `_suspend` |
+| 落盘/恢复 | JSON 序列化到 `SessionRow.pending_approval` | [[session_store]] |
+| 出队 | `approve()/deny()` 按 `tool_use_id` 找到并移除 | [[runner]] |
+| 采纳建议 | `approve(..., arguments=suggestion)` 按修改后参数执行 | [[runner]] |
+
+只存「重放工具调用」所需最小信息（ID + 名字 + 参数 + 建议）；`approve` 时从 registry 重新查工具注解，避免冗余。`frozen + slots` 保证审批内容不可变、不篡改。
+
 ## 关键决策
 
 ### 决策 1：状态机是 run 级，不匹配 loop 的 turn/step
@@ -60,7 +82,7 @@ def transition(self, target: SessionStatus) -> None:
 | RUNNING → DONE | run_loop 正常返回（外层 break） |
 | RUNNING → FAILED | run_loop 抛异常 |
 | RUNNING → CANCELLED | 外部取消 |
-| RUNNING ⇄ WAITING_INPUT | 审批挂起（policy 后置预留，非 loop 内） |
+| RUNNING ⇄ WAITING_INPUT | 审批挂起（policy ask，非 loop 内） |
 | DONE → RUNNING | 续跑（新一轮 run，会话可多次运行） |
 | FAILED → RUNNING | 重试 |
 
@@ -90,6 +112,6 @@ def transition(self, target: SessionStatus) -> None:
 - [[runner]]（run 生命周期驱动状态迁移）
 - [[loop]]（RUNNING 内部，turn/step 事件不改变状态）
 - [[state]]（状态机，FAILED 标记崩溃，恢复 = 重新调模型）
-- [[policy]]（审批挂起 → WAITING_INPUT，后置）
+- [[policy]]（审批挂起 → WAITING_INPUT）
 - [[会话总览]]
 - [[会话总览]]

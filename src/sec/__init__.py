@@ -16,7 +16,7 @@
     result = await run(settings, registry, "助手", "北京几度？")
 """
 
-from sec.agent import Block, Event, EventBus, RunResult, run
+from sec.agent import Block, Event, EventBus, RunResult, approve, deny, run
 from sec.agent.context import (
     CharCountEstimator,
     ContextBudget,
@@ -40,6 +40,8 @@ from sec.tools import Tool, ToolRegistry, tool
 __all__ = [
     "Settings",
     "run",
+    "approve",
+    "deny",
     "RunResult",
     "tool",
     "Tool",

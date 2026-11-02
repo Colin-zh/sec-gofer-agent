@@ -26,7 +26,7 @@ from sec.agent.hooks import (
     HookContext,
 )
 from sec.agent.loop import run_loop
-from sec.agent.runner import RunResult, run
+from sec.agent.runner import RunResult, approve, deny, run
 
 __all__ = [
     "Block",
@@ -36,6 +36,8 @@ __all__ = [
     "run_loop",
     "RunResult",
     "run",
+    "approve",
+    "deny",
     "ContextManager",
     "ContextBudget",
     "PressureDecision",

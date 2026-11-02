@@ -19,10 +19,15 @@ from typing import Any, Literal, overload
 
 @dataclass(frozen=True, slots=True)
 class Block:
-    """干预决策：拦截。可携带替代结果。"""
+    """干预决策：拦截。可携带替代结果。
+
+    refrain=True：禁止继续（停止整个 run，如注入/毒性）；
+    refrain=False：拦截单条（如格式 reject，模型可重试）。
+    """
 
     reason: str = ""
     replacement: Any = None
+    refrain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +37,7 @@ class HookContext:
     session: Any = None
     progress: Any = None
     cancel: Any = None
+    store: Any = None  # 会话存储（审批挂起时 update_status / set_pending_approval）
     trace_id: str | None = None  # 一次 run 的唯一标识（tracing 关联 span）
 
 
@@ -176,6 +182,7 @@ class ToolCallEvent:
     tool_use_id: str
     name: str
     arguments: dict[str, Any]
+    annotations: Any = None  # 工具注解（read_only 等），供审批 policy
     timestamp: float = field(default_factory=time.time)
 
 
@@ -339,8 +346,12 @@ class Event:
         return MessageEndEvent(message=message)
 
     @classmethod
-    def tool_call(cls, tool_use_id: str, name: str, arguments: dict[str, Any]) -> ToolCallEvent:
-        return ToolCallEvent(tool_use_id=tool_use_id, name=name, arguments=arguments)
+    def tool_call(
+        cls, tool_use_id: str, name: str, arguments: dict[str, Any], annotations: Any = None
+    ) -> ToolCallEvent:
+        return ToolCallEvent(
+            tool_use_id=tool_use_id, name=name, arguments=arguments, annotations=annotations
+        )
 
     @classmethod
     def tool_result(cls, result: Any) -> ToolResultEvent:
@@ -373,6 +384,12 @@ class EventBus:
         if ctx.trace_id is None:
             ctx = replace(ctx, trace_id=uuid.uuid4().hex)
         self._context = ctx
+
+    def set_context(self, context: HookContext) -> None:
+        """运行期更新上下文（session/store 在 run 开始后才知道）。"""
+        if context.trace_id is None and self._context.trace_id is not None:
+            context = replace(context, trace_id=self._context.trace_id)
+        self._context = context
 
     @overload
     def on(self, event_name: str, handler: Any) -> Callable[[], None]: ...

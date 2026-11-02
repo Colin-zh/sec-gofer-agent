@@ -209,11 +209,17 @@ async def run_loop(
                 break
             assert assistant is not None
 
-            # MessageEnd（可替换消息）
+            # MessageEnd（可替换消息；Block 区分 reject 重试 / refrain 停止）
             decision = await bus.dispatch(Event.message_end(message=assistant))
             if isinstance(decision, Block):
-                end_reason = "blocked"
-                break
+                if decision.refrain:
+                    end_reason = "refrained"
+                    break  # 禁止继续：停止整个 run
+                # reject：反馈失败原因，模型重试（max_steps 限次）
+                await _append_and_persist(
+                    session, store, Message.user(f"[校验失败] {decision.reason}，请重新生成")
+                )
+                continue
             if decision is not None:
                 assistant = decision.message
 
@@ -244,6 +250,10 @@ async def run_loop(
             )
             session.entries[end_entry.id] = end_entry
         await bus.dispatch(Event.turn_end(stop_reason=end_reason))
+
+        # refrain：禁止继续，立即结束 run（不等 follow-up）
+        if end_reason == "refrained":
+            break
 
         # follow-up：内层结束后检查，若有则开启新的外层迭代
         follow_up = await _drain(user_messages)
@@ -353,11 +363,13 @@ async def _dispatch_tools(
     # 1. 准备阶段：派发 ToolCall（block / 替换参数）
     for tool_use in assistant.tool_uses:
         ordered_ids.append(tool_use.id)
+        tool = registry.get(tool_use.name)
         decision = await bus.dispatch(
             Event.tool_call(
                 tool_use_id=tool_use.id,
                 name=tool_use.name,
                 arguments=tool_use.arguments,
+                annotations=tool.annotations if tool else None,
             )
         )
         if isinstance(decision, Block):
@@ -366,7 +378,6 @@ async def _dispatch_tools(
             )
             continue
         arguments = tool_use.arguments if decision is None else decision
-        tool = registry.get(tool_use.name)
         if tool is None:
             blocked[tool_use.id] = Message.tool(
                 tool_use.id, f"tool not found: {tool_use.name}", is_error=True

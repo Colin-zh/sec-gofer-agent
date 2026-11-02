@@ -1,11 +1,23 @@
 """会话状态机（run 级）。
 
-定义会话生命周期状态 + 合法迁移，对齐 runner 层（非 loop 内部 turn/step）。
+定义会话生命周期状态 + 合法迁移 + 待审批工具调用，对齐 runner 层（非 loop 内部 turn/step）。
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class PendingApproval:
+    """待审批的工具调用（policy ask 挂起时入队）。"""
+
+    tool_use_id: str
+    name: str
+    arguments: dict[str, Any]
+    suggestion: dict[str, Any] | None = None  # 模型建议的替代参数（approve 可采纳）
 
 
 class SessionStatus(StrEnum):

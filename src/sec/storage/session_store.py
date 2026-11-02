@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, replace
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,9 @@ from sec.messages.message import (
 )
 from sec.storage.engine import Database
 from sec.storage.models import MessageRow, SessionRow
+
+if TYPE_CHECKING:
+    from sec.session.state import PendingApproval
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +48,39 @@ class SessionSnapshot:
     status: str
     active_leaf_id: str | None
     entries: tuple[SessionEntry, ...]
+    pending_approval: tuple[PendingApproval, ...] = ()
+
+
+def _pending_to_json(pending: tuple[PendingApproval, ...]) -> str:
+    """待审批队列 → JSON（落盘）。"""
+    return json.dumps(
+        [
+            {
+                "tool_use_id": p.tool_use_id,
+                "name": p.name,
+                "arguments": p.arguments,
+                "suggestion": p.suggestion,
+            }
+            for p in pending
+        ],
+        ensure_ascii=False,
+    )
+
+
+def _pending_from_json(raw: str) -> tuple[Any, ...]:
+    """JSON → 待审批队列（恢复）。"""
+    from sec.session.state import PendingApproval  # 延迟 import（避免 storage↔session 环）
+
+    data = json.loads(raw or "[]")
+    return tuple(
+        PendingApproval(
+            tool_use_id=item["tool_use_id"],
+            name=item["name"],
+            arguments=item["arguments"],
+            suggestion=item.get("suggestion"),
+        )
+        for item in data
+    )
 
 
 class SessionStoreProtocol(Protocol):
@@ -64,6 +100,9 @@ class SessionStoreProtocol(Protocol):
     ) -> int: ...
     async def delete(self, session_id: str, expected_version: int) -> None: ...
     async def update_status(self, session_id: str, status: str) -> None: ...
+    async def set_pending_approval(
+        self, session_id: str, pending: tuple[PendingApproval, ...]
+    ) -> None: ...
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
     ) -> int: ...
@@ -120,6 +159,11 @@ class SessionStore:
 
     async def update_status(self, session_id: str, status: str) -> None:
         return await self._store.update_status(session_id, status)
+
+    async def set_pending_approval(
+        self, session_id: str, pending: tuple[PendingApproval, ...]
+    ) -> None:
+        return await self._store.set_pending_approval(session_id, pending)
 
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
@@ -248,6 +292,7 @@ class DatabaseSessionStore:
             status=row.status,
             active_leaf_id=row.active_leaf_id,
             entries=entries,
+            pending_approval=_pending_from_json(row.pending_approval),
         )
 
     async def append(
@@ -334,6 +379,17 @@ class DatabaseSessionStore:
             )
             await s.commit()
 
+    async def set_pending_approval(
+        self, session_id: str, pending: tuple[PendingApproval, ...]
+    ) -> None:
+        async with self._db.session() as s:
+            await s.execute(
+                update(SessionRow)
+                .where(SessionRow.id == session_id)
+                .values(pending_approval=_pending_to_json(pending))
+            )
+            await s.commit()
+
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
     ) -> int:
@@ -366,6 +422,7 @@ class InMemorySessionStore:
             str, tuple[int, str, str | None]
         ] = {}  # id -> (version, status, active_leaf)
         self._entries: dict[str, dict[str, SessionEntry]] = {}  # session_id -> {entry_id: entry}
+        self._pending: dict[str, tuple[PendingApproval, ...]] = {}  # session_id -> 审批队列
 
     @property
     def database(self) -> None:
@@ -374,6 +431,7 @@ class InMemorySessionStore:
     async def create_session(self, session_id: str, status: str = "idle") -> None:
         self._sessions[session_id] = (0, status, None)
         self._entries[session_id] = {}
+        self._pending[session_id] = ()
 
     async def update_metadata(
         self,
@@ -410,6 +468,7 @@ class InMemorySessionStore:
             status=status,
             active_leaf_id=active_leaf_id,
             entries=tuple(self._entries.get(session_id, {}).values()),
+            pending_approval=self._pending.get(session_id, ()),
         )
 
     async def append(
@@ -448,6 +507,12 @@ class InMemorySessionStore:
             return
         version, _, active_leaf = meta
         self._sessions[session_id] = (version, status, active_leaf)
+
+    async def set_pending_approval(
+        self, session_id: str, pending: tuple[PendingApproval, ...]
+    ) -> None:
+        if session_id in self._sessions:
+            self._pending[session_id] = pending
 
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
