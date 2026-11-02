@@ -29,10 +29,13 @@ while True:                      # 外层：用户消息循环
         await append_and_persist(Message.user(turn_prompt))
     resume_turn = False          # 只跳过第一次（后续 turn 正常追加）
 
+    # 文件行为资源独立于 memory gate；每个外层 turn 加载一次，不落盘
+    snapshot = await procedural.load(procedural_context)  # 配置来源时
+    evidence = await _retrieve_evidence(bus, memory, turn_prompt)
     while steps < max_steps:     # 内层：模型 ↔ 工具循环
-        # 检索证据（每 turn 前一次，临时上下文，不落盘）
-        evidence = await _retrieve_evidence(bus, memory, turn_prompt)
-        req_messages = assemble(system_prompt, session.history(), tools, evidence)  # system + 检索证据 + 历史
+        req_messages = assembler.assemble(
+            system_prompt, session.history(), tools, evidence, procedural=snapshot,
+        )
         if context_manager and context_manager.evaluate(req_messages, tools, already_compacted=compacted).action != "allow":
             # 压缩：summary 节点 append 到树 + firstKeptEntryId + 落盘（发 before/after/failed 事件）
             await 压缩到树(...)
@@ -56,6 +59,8 @@ while True:                      # 外层：用户消息循环
 - **assemble**：给模型的 context = system + 检索证据 + 历史。system 不进树（assemble 时加）；检索证据临时（不落盘）；history 含 firstKeptEntryId 跳过被摘要旧消息
 - **resume_turn**：断点续跑标志（见 [[runner]] 决策 6）——崩溃时 user 已在树上，恢复时跳过重复追加
 
+**Procedural 注入**：可选 procedural.load(procedural_context) 在每个外层 turn 开始时加载文件。loop 将快照交给 ContextManager.assemble，由 context 统一组装行为资源、system、证据与历史，不在 loop 拼接 prompt。未配置 context_manager 时也使用默认 ContextManager 组装，但不启用压力评估/自动压缩。内层多步调用和压缩后的重新组装均复用该快照；下一 turn 或恢复运行时重新加载。不依赖 memory gate，不写入 session，也不作为 EvidenceMessage。context / before_provider_request hooks 仍可检查或替换最终请求。错误向 runner 传播，不静默降级，详见 [[procedural]]。
+
 **检索证据注入格式**（每条带来源 + 可信度，让模型判断证据可信度）：
 
 ```
@@ -65,7 +70,7 @@ while True:                      # 外层：用户消息循环
 - [episode | 工具] 用户查过退款
 ```
 
-`type | origin（用户说的/推断/工具）| confidence（high/medium/low）`——对齐「记忆置信度 ≠ 检索分数」，模型可据此判断「事实 vs 推断」。
+`type | source（用户说的/推断/工具）| confidence（high/medium/low）`——对齐「记忆置信度 ≠ 检索分数」，模型可据此判断「事实 vs 推断」。
 
 ### 1.1 steering / follow-up 流程详解
 

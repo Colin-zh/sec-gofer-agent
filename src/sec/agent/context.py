@@ -190,6 +190,12 @@ def _serialize(messages: Sequence[AnyMessage], max_tool_chars: int) -> str:
 # ---- 门面 ----
 
 
+class ContextFragment(Protocol):
+    """可渲染的行为上下文快照；context 不依赖具体资源来源。"""
+
+    def render(self) -> str: ...
+
+
 @dataclass(frozen=True, slots=True)
 class CompactResult:
     """压缩结果（树层面）。"""
@@ -233,11 +239,17 @@ class ContextManager:
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         evidence: Sequence[EvidenceMessage] = (),
+        *,
+        procedural: ContextFragment | None = None,
     ) -> list[AnyMessage]:
-        """组装完整输入：system prompt + 检索证据 + 历史。
+        """统一组装：基础 system + 行为资源 + 检索证据 + 历史。
 
-        检索证据（evidence）是临时上下文，注入在 system 之后、历史之前，不落盘。
+        行为资源附加到 system；证据在 system 之后、历史之前，均不落盘。
         """
+        if procedural is not None:
+            rendered = procedural.render()
+            if rendered:
+                system_prompt = f"{system_prompt}\n\n{rendered}"
         return [Message.system(system_prompt), *evidence, *messages]
 
     async def compact(

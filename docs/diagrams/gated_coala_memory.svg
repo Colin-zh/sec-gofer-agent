@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1280" viewBox="0 0 1280 1280" role="img" aria-labelledby="title description">
+  <title id="title">Simple Gated CoALA Memory with Knowledge</title>
+  <desc id="description">Design pending confirmation. Existing Memory coordinates indexing and consolidation; ContextManager assembles model input. SessionStore saves original messages and completed-turn markers. Episodic provides vector relevance and SQL recency. Consolidator extracts source-bound facts after N new complete turns. Knowledge is a later static extension of Semantic. Procedural remains file-based. No new runtime, contract package, worker or general memory store.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0 L9 4.5 L0 9 Z" fill="#475569"/></marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #1e293b; }
+      .title { font-size: 30px; font-weight: 700; }
+      .heading { font-size: 22px; font-weight: 700; }
+      .body { font-size: 18px; }
+      .small { font-size: 16px; }
+      .label { font-size: 15px; fill: #475569; }
+      .box { stroke-width: 2; rx: 14; }
+      .edge { fill: none; stroke: #475569; stroke-width: 2.3; marker-end: url(#arrow); stroke-linejoin: round; }
+      .future { fill: none; stroke: #0f766e; stroke-width: 2; stroke-dasharray: 7 6; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1280" height="1280" fill="#f8fafc"/>
+  <text x="40" y="45" class="title">Gated CoALA: existing modules, one clear loop</text>
+  <text x="40" y="77" class="body">Redesigned / pending approval. Memory manages maintenance; ContextManager manages input.</text>
+
+  <path class="edge" d="M380 210 H440"/>
+  <path class="edge" d="M840 210 H900"/>
+  <path class="edge" d="M1070 130 V105 H210 V130"/>
+  <path class="edge" d="M210 280 V390"/>
+  <path class="edge" d="M380 455 H440"/>
+  <path class="edge" d="M640 280 V390"/>
+  <path class="edge" d="M210 560 V680"/>
+  <path class="edge" d="M380 770 H410 V245 H440"/>
+  <path class="edge" d="M640 560 V680"/>
+  <path class="edge" d="M840 725 H870 V245 H840"/>
+  <path class="edge" d="M1070 390 V280"/>
+  <path class="future" d="M800 915 H885 V268 H840"/>
+
+  <rect class="box" x="40" y="130" width="340" height="150" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="60" y="166" class="heading">Runner / Loop</text>
+  <text x="60" y="204" class="body">Model + tools + approval</text>
+  <text x="60" y="235" class="small">Recognize complete outer turns</text>
+  <text x="60" y="261" class="small">Resume / finish: await maintenance</text>
+
+  <rect class="box" x="440" y="130" width="400" height="150" fill="#f0fdfa" stroke="#0f766e"/>
+  <text x="460" y="166" class="heading">Memory / existing facade</text>
+  <text x="460" y="204" class="body">Read gate + Retriever</text>
+  <text x="460" y="235" class="small">maintain: index missing sources</text>
+  <text x="460" y="261" class="small">N new complete turns? Consolidate.</text>
+
+  <rect class="box" x="900" y="130" width="340" height="150" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="920" y="166" class="heading">Working / ContextManager</text>
+  <text x="920" y="204" class="body">System + files + evidence + history</text>
+  <text x="920" y="235" class="small">Deduplicate / evidence budget</text>
+  <text x="920" y="261" class="small">No prompt patches in loop</text>
+
+  <rect class="box" x="40" y="390" width="340" height="170" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="60" y="426" class="heading">SessionStore / SQL</text>
+  <text x="60" y="464" class="body">Original message tree</text>
+  <text x="60" y="496" class="small">Complete turns + consolidated flag</text>
+  <text x="60" y="523" class="small">Source entry IDs / event timestamps</text>
+  <text x="60" y="548" class="small">Compression never replaces originals</text>
+
+  <rect class="box" x="440" y="390" width="400" height="170" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="460" y="426" class="heading">MemoryConsolidator</text>
+  <text x="460" y="464" class="body">Cheaper model: explicit user facts</text>
+  <text x="460" y="496" class="small">Validate source IDs from raw messages</text>
+  <text x="460" y="523" class="small">Write gate / conflict: no blind overwrite</text>
+  <text x="460" y="548" class="small">Failure != valid empty extraction</text>
+
+  <rect class="box" x="900" y="390" width="340" height="170" fill="#fff7ed" stroke="#ea580c"/>
+  <text x="920" y="426" class="heading">Procedural / Files</text>
+  <text x="920" y="464" class="body">USER.md + Execution Rules</text>
+  <text x="920" y="496" class="body">Skill catalog + selected bodies</text>
+  <text x="920" y="523" class="small">Scoped loading / stable snapshots</text>
+  <text x="920" y="548" class="small">Loading never authorizes execution</text>
+
+  <rect class="box" x="40" y="680" width="340" height="160" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="60" y="716" class="heading">Episodic / SQL + Vector</text>
+  <text x="60" y="754" class="body">Vector relevance + SQL recency</text>
+  <text x="60" y="786" class="small">Unique source key: retries do not duplicate</text>
+  <text x="60" y="818" class="small">Original text remains in SessionStore</text>
+
+  <rect class="box" x="440" y="680" width="400" height="300" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="460" y="716" class="heading">Semantic / dynamic + static</text>
+  <rect class="box" x="460" y="739" width="360" height="90" fill="#dcfce7" stroke="#86efac"/>
+  <text x="475" y="771" class="body">Dynamic facts / user profile</text>
+  <text x="475" y="803" class="small">Sources / confirmation / supersedes</text>
+  <rect class="box" x="460" y="850" width="360" height="110" fill="#ccfbf1" stroke="#0f766e" stroke-dasharray="7 6"/>
+  <text x="475" y="882" class="body">Knowledge / static extension</text>
+  <text x="475" y="914" class="small">Documents / manuals / versions</text>
+  <text x="475" y="942" class="small">Independent ingest; unified read later</text>
+
+  <text x="390" y="195" class="label">recall</text>
+  <text x="847" y="195" class="label">refs</text>
+  <text x="600" y="100" class="label">assembled model input</text>
+  <text x="225" y="338" class="label">save messages</text>
+  <text x="650" y="338" class="label">N / flush</text>
+  <text x="385" y="443" class="label">raw</text>
+  <text x="220" y="610" class="label">Memory builds missing indices</text>
+  <text x="650" y="610" class="label">facts + processed turns: one commit</text>
+  <text x="1080" y="338" class="label">always-on / selected files</text>
+
+  <rect class="box" x="900" y="680" width="340" height="300" fill="#f1f5f9" stroke="#64748b"/>
+  <text x="920" y="716" class="heading">Phase 1: small, explicit state</text>
+  <text x="920" y="760" class="body">Existing indices mark indexing done</text>
+  <text x="920" y="799" class="body">One small table: completed turns</text>
+  <text x="920" y="838" class="body">Unprocessed data stays in SQL</text>
+  <text x="920" y="877" class="body">Retry on resume / explicit maintain</text>
+  <text x="920" y="920" class="small">No workers / leases / job queues</text>
+  <text x="920" y="950" class="small">Maintenance failures are returned</text>
+
+  <text x="40" y="1040" class="heading">First milestone</text>
+  <text x="40" y="1080" class="body">Save conversation -&gt; index experiences -&gt; N completed turns -&gt; source-bound facts -&gt; recall next time.</text>
+  <text x="40" y="1118" class="small">Scope filters before top-k. Source deduplication. Atomic updates. No false success on failure.</text>
+  <text x="40" y="1156" class="small">Sequential maintenance per session; forks at completed-turn boundaries. No distributed execution promise.</text>
+  <text x="40" y="1210" class="small">Solid: phase-one paths. Dashed: later Knowledge integration. Rule/skill learning and full audit are deferred.</text>
+  <text x="40" y="1244" class="small">This is a design, not implementation. No new runtime, shared-contract package or general MemoryStore.</text>
+</svg>

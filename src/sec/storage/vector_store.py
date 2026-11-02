@@ -12,7 +12,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import Float, delete, or_, select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.llm.embedding import Embedder
 from sec.storage.engine import Database
@@ -27,11 +30,25 @@ class VectorHit:
     id: str
     content: str
     score: float  # 余弦相似度（归一化后点积即余弦）
-    metadata: dict[str, Any] = field(default_factory=dict)  # 差异字段（origin/subject/...）
+    metadata: dict[str, Any] = field(default_factory=dict)  # 差异字段（source/subject/...）
 
 
 class VectorStore(Protocol):
     """底层向量检索协议（记忆/知识库共用，多实现可插拔）。"""
+
+    async def prepare(self, content: str) -> Vector: ...
+
+    async def add_prepared(
+        self,
+        content: str,
+        embedding: Vector,
+        *,
+        transaction: AsyncSession,
+        type: str,
+        scope: str = "default",
+        expires_at: float | None = None,
+        **extra: Any,
+    ) -> str: ...
 
     async def add(
         self,
@@ -50,12 +67,33 @@ class VectorStore(Protocol):
         *,
         type: str | None = None,
         scope: str | None = None,
-        origin: str | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
 
-    async def search_by_embedding(self, embedding: Vector, top_k: int = 5) -> list[VectorHit]: ...
+    async def search_by_embedding(
+        self,
+        embedding: Vector,
+        top_k: int = 5,
+        *,
+        scope: str | None = None,
+        type: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> list[VectorHit]: ...
 
     async def delete(self, vector_id: str) -> None: ...
+
+    async def update(
+        self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any
+    ) -> None: ...
+
+
+async def _validate_transaction(db: Database, transaction: AsyncSession) -> None:
+    """拒绝其他数据库的会话，避免维护操作跨库部分成功。"""
+    async with db.session() as owned:
+        if transaction.get_bind() is not owned.get_bind():
+            raise ValueError("transaction belongs to a different Database")
 
 
 def _normalize(vec: Vector) -> Vector:
@@ -79,6 +117,12 @@ class SqliteVectorStore:
         self._db = db
         self._table = row_cls.__table__
 
+    async def prepare(self, content: str) -> Vector:
+        return _normalize((await self._embedder.embed([content]))[0])
+
+    def _embedding_value(self, embedding: Vector) -> Any:
+        return json.dumps(embedding)
+
     async def add(
         self,
         content: str,
@@ -88,22 +132,69 @@ class SqliteVectorStore:
         expires_at: float | None = None,
         **extra: Any,
     ) -> str:
-        vec = await self._embedder.embed([content])
-        embedding = _normalize(vec[0])
+        embedding = await self.prepare(content)
+        async with self._db.session() as s:
+            vector_id = await self.add_prepared(
+                content,
+                embedding,
+                transaction=s,
+                type=type,
+                scope=scope,
+                expires_at=expires_at,
+                **extra,
+            )
+            await s.commit()
+        return vector_id
+
+    async def add_prepared(
+        self,
+        content: str,
+        embedding: Vector,
+        *,
+        transaction: AsyncSession,
+        type: str,
+        scope: str = "default",
+        expires_at: float | None = None,
+        **extra: Any,
+    ) -> str:
+        """只写入已准备的向量；情景来源重放返回原 ID（包括过期记录）。"""
+        await _validate_transaction(self._db, transaction)
+        source_columns = ("scope", "session_id", "entry_id", "kind", "chunk_index")
+        has_source_key = all(name in self._table.c for name in source_columns)
+        source_stmt = select(self._table.c["id"])
+        if has_source_key:
+            source_values = {"scope": scope, **extra}
+            source_stmt = source_stmt.where(
+                *(self._table.c[name] == source_values[name] for name in source_columns)
+            )
+            existing_id = (await transaction.execute(source_stmt)).scalar_one_or_none()
+            if existing_id is not None:
+                return existing_id
         vector_id = uuid.uuid4().hex
         values: dict[str, Any] = {
             "id": vector_id,
             "content": content,
-            "embedding": json.dumps(embedding),
+            "embedding": self._embedding_value(embedding),
             "type": type,
             "scope": scope,
             "expires_at": expires_at,
             "updated_at": time.time(),
             **extra,
         }
-        async with self._db.session() as s:
-            await s.execute(self._table.insert().values(**values))
-            await s.commit()
+        dialect = transaction.get_bind().dialect.name
+        if has_source_key and dialect in ("sqlite", "postgresql"):
+            insert = sqlite_insert if dialect == "sqlite" else postgres_insert
+            stmt = (
+                insert(self._table)
+                .values(**values)
+                .on_conflict_do_nothing(index_elements=list(source_columns))
+                .returning(self._table.c["id"])
+            )
+            inserted_id = (await transaction.execute(stmt)).scalar_one_or_none()
+            if inserted_id is None:
+                return (await transaction.execute(source_stmt)).scalar_one()
+        else:
+            await transaction.execute(self._table.insert().values(**values))
         return vector_id
 
     async def search(
@@ -113,17 +204,45 @@ class SqliteVectorStore:
         *,
         type: str | None = None,
         scope: str | None = None,
-        origin: str | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         vec = (await self._embedder.embed([query]))[0]
-        return await self._search_by_vec(_normalize(vec), top_k, type, scope, origin)
+        return await self._search_by_vec(
+            _normalize(vec), top_k, type, scope, source, session_id, transaction
+        )
 
-    async def search_by_embedding(self, embedding: Vector, top_k: int = 5) -> list[VectorHit]:
-        return await self._search_by_vec(_normalize(embedding), top_k, None, None, None)
+    async def search_by_embedding(
+        self,
+        embedding: Vector,
+        top_k: int = 5,
+        *,
+        scope: str | None = None,
+        type: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> list[VectorHit]:
+        """使用现有向量检索，事务内重评估不调用 embedding 模型。"""
+        return await self._search_by_vec(
+            _normalize(embedding), top_k, type, scope, None, transaction=transaction
+        )
 
     async def delete(self, vector_id: str) -> None:
         async with self._db.session() as s:
             await s.execute(delete(self._table).where(self._table.c["id"] == vector_id))
+            await s.commit()
+
+    async def update(
+        self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any
+    ) -> None:
+        """更新字段（如 expires_at，用于 supersede 标记失效）。"""
+        stmt = self._table.update().where(self._table.c["id"] == vector_id).values(**fields)
+        if transaction is not None:
+            await _validate_transaction(self._db, transaction)
+            await transaction.execute(stmt)
+            return
+        async with self._db.session() as s:
+            await s.execute(stmt)
             await s.commit()
 
     async def _search_by_vec(
@@ -132,9 +251,13 @@ class SqliteVectorStore:
         top_k: int,
         type: str | None,
         scope: str | None,
-        origin: str | None,
+        source: str | None,
+        session_id: str | None = None,
+        transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
-        rows = await self._load_rows(type=type, scope=scope, origin=origin)
+        rows = await self._load_rows(
+            type=type, scope=scope, source=source, session_id=session_id, transaction=transaction
+        )
         scored: list[tuple[float, str, str, dict[str, Any]]] = []
         for r in rows:
             vec = tuple(json.loads(r["embedding"]))
@@ -150,15 +273,21 @@ class SqliteVectorStore:
         *,
         type: str | None,
         scope: str | None,
-        origin: str | None,
+        source: str | None,
+        session_id: str | None = None,
+        transaction: AsyncSession | None = None,
     ) -> list[dict[str, Any]]:
         stmt = select(self._table)
         if type is not None:
             stmt = stmt.where(self._table.c["type"] == type)
         if scope is not None:
             stmt = stmt.where(self._table.c["scope"] == scope)
-        if origin is not None and "origin" in self._table.c:
-            stmt = stmt.where(self._table.c["origin"] == origin)
+        if source is not None and "source" in self._table.c:
+            stmt = stmt.where(self._table.c["source"] == source)
+        if session_id is not None:
+            if "session_id" not in self._table.c:
+                raise ValueError("session_id filtering requires a session_id column")
+            stmt = stmt.where(self._table.c["session_id"] == session_id)
         # 过期过滤：expires_at 为 null（永久）或未到期
         now = time.time()
         stmt = stmt.where(
@@ -167,90 +296,57 @@ class SqliteVectorStore:
                 self._table.c["expires_at"] > now,
             )
         )
+        if transaction is not None:
+            await _validate_transaction(self._db, transaction)
+            result = await transaction.execute(stmt)
+            return [dict(r._mapping) for r in result]
         async with self._db.session() as s:
             result = await s.execute(stmt)
             return [dict(r._mapping) for r in result]
 
 
-class NativeVectorStore:
+class NativeVectorStore(SqliteVectorStore):
     """Postgres(pgvector) / openGauss(DataVec) 原生 vector + HNSW 索引。
 
     embedding 列是原生 vector 类型（[[models]] 的 with_variant），检索走 SQL
     `<=>` 余弦距离（HNSW 索引加速），不需要 Python 暴力。
     """
 
-    def __init__(self, embedder: Embedder, db: Database, row_cls: type) -> None:
-        self._embedder = embedder
-        self._db = db
-        self._table = row_cls.__table__
+    async def prepare(self, content: str) -> Vector:
+        return tuple((await self._embedder.embed([content]))[0])
 
-    async def add(
-        self,
-        content: str,
-        *,
-        type: str,
-        scope: str = "default",
-        expires_at: float | None = None,
-        **extra: Any,
-    ) -> str:
-        vec = (await self._embedder.embed([content]))[0]
-        vector_id = uuid.uuid4().hex
-        values: dict[str, Any] = {
-            "id": vector_id,
-            "content": content,
-            "embedding": list(vec),  # pgvector 的 bind_processor 转成 [x,y,...]
-            "type": type,
-            "scope": scope,
-            "expires_at": expires_at,
-            "updated_at": time.time(),
-            **extra,
-        }
-        async with self._db.session() as s:
-            await s.execute(self._table.insert().values(**values))
-            await s.commit()
-        return vector_id
-
-    async def search(
-        self,
-        query: str,
-        top_k: int = 5,
-        *,
-        type: str | None = None,
-        scope: str | None = None,
-        origin: str | None = None,
-    ) -> list[VectorHit]:
-        vec = (await self._embedder.embed([query]))[0]
-        return await self._search_by_vec(list(vec), top_k, type, scope, origin)
-
-    async def search_by_embedding(self, embedding: Vector, top_k: int = 5) -> list[VectorHit]:
-        return await self._search_by_vec(list(embedding), top_k, None, None, None)
-
-    async def delete(self, vector_id: str) -> None:
-        async with self._db.session() as s:
-            await s.execute(delete(self._table).where(self._table.c["id"] == vector_id))
-            await s.commit()
+    def _embedding_value(self, embedding: Vector) -> Any:
+        return list(embedding)
 
     async def _search_by_vec(
         self,
-        qv: list[float],
+        qv: Vector,
         top_k: int,
         type: str | None,
         scope: str | None,
-        origin: str | None,
+        source: str | None,
+        session_id: str | None = None,
+        transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         # 余弦距离 `<=>`（越小越相似），HNSW 索引加速
-        distance = self._table.c["embedding"].cosine_distance(qv)
+        # with_variant 的基类型是 Text，因此显式使用原生距离运算符。
+        distance = self._table.c["embedding"].op("<=>", return_type=Float)(list(qv))
         stmt = select(
             self._table.c["id"],
             self._table.c["content"],
             distance.label("distance"),
+            *(c for c in self._table.c if c.name not in ("id", "content", "embedding")),
         )
         if type is not None:
             stmt = stmt.where(self._table.c["type"] == type)
         if scope is not None:
             stmt = stmt.where(self._table.c["scope"] == scope)
-        if origin is not None and "origin" in self._table.c:
-            stmt = stmt.where(self._table.c["origin"] == origin)
+        if source is not None and "source" in self._table.c:
+            stmt = stmt.where(self._table.c["source"] == source)
+        if session_id is not None:
+            if "session_id" not in self._table.c:
+                raise ValueError("session_id filtering requires a session_id column")
+            stmt = stmt.where(self._table.c["session_id"] == session_id)
         now = time.time()
         stmt = stmt.where(
             or_(
@@ -259,9 +355,14 @@ class NativeVectorStore:
             )
         )
         stmt = stmt.order_by(distance).limit(top_k)
-        async with self._db.session() as s:
-            result = await s.execute(stmt)
+        if transaction is not None:
+            await _validate_transaction(self._db, transaction)
+            result = await transaction.execute(stmt)
             rows = result.all()
+        else:
+            async with self._db.session() as s:
+                result = await s.execute(stmt)
+                rows = result.all()
         # score = 1 - 余弦距离 = 余弦相似度（与 SqliteVectorStore 语义一致）
         hits: list[VectorHit] = []
         for r in rows:

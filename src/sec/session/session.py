@@ -7,9 +7,16 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from sec.messages.message import AnyMessage, SummaryMessage, SystemMessage
+from sec.messages.message import (
+    AnyMessage,
+    AssistantMessage,
+    Message,
+    SummaryMessage,
+    SystemMessage,
+    UserMessage,
+)
 from sec.session.state import SessionStatus, can_transition
 from sec.storage.session_store import SessionEntry, SessionSnapshot
 
@@ -99,6 +106,104 @@ class Session:
         self.entries[entry.id] = entry
         self.active_leaf_id = entry.id
         return entry
+
+    def start_turn(self, text: str) -> SessionEntry:
+        """追加真正任务输入；steering 仍使用 append。"""
+        message = replace(Message.user(text), metadata={"sec.turn": {"start": True}})
+        return self.append(message)
+
+    def _turn_path(self) -> tuple[list[tuple[SessionEntry, ...]], SessionEntry | None]:
+        completed: list[tuple[SessionEntry, ...]] = []
+        pending: list[SessionEntry] = []
+        for entry in self.collect(stop_at_first_kept=False):
+            marker = entry.message.metadata.get("sec.turn")
+            if "sec.turn" in entry.message.metadata:
+                if not isinstance(marker, dict):
+                    raise ValueError(f"invalid turn metadata on entry {entry.id!r}")
+                if (
+                    set(marker) == {"start"}
+                    and marker["start"] is True
+                    and isinstance(entry.message, UserMessage)
+                ):
+                    pending = [entry]
+                    continue
+                start_id = marker.get("start_entry_id")
+                if (
+                    not {"start_entry_id"} <= set(marker)
+                    or not set(marker) <= {"start_entry_id", "consolidated", "scope"}
+                    or ("consolidated" in marker and type(marker["consolidated"]) is not bool)
+                    or (
+                        "scope" in marker
+                        and (not isinstance(marker["scope"], str) or not marker["scope"].strip())
+                    )
+                    or not isinstance(start_id, str)
+                    or not isinstance(entry.message, AssistantMessage)
+                    or entry.message.stop_reason != "stop"
+                    or entry.message.tool_uses
+                    or not pending
+                    or pending[0].id != start_id
+                ):
+                    raise ValueError(f"invalid turn boundary on entry {entry.id!r}")
+                pending.append(entry)
+                completed.append(
+                    tuple(
+                        e
+                        for e in pending
+                        if not isinstance(e.message, (SystemMessage, SummaryMessage))
+                    )
+                )
+                pending = []
+            elif pending:
+                pending.append(entry)
+        return completed, pending[0] if pending else None
+
+    def complete_turns(self) -> tuple[tuple[SessionEntry, ...], ...]:
+        """当前原始路径中完整用户 turn 的来源节点，按时间顺序返回。"""
+        completed, _ = self._turn_path()
+        return tuple(completed)
+
+    def pending_turn_start(self) -> SessionEntry | None:
+        """当前路径最后一个尚未完整结束的任务起点。"""
+        _, start = self._turn_path()
+        return start
+
+    def unconsolidated_turns(self, scope: str) -> tuple[tuple[SessionEntry, ...], ...]:
+        if not scope.strip():
+            raise ValueError("memory scope must be nonempty")
+        pending = []
+        for turn in self.complete_turns():
+            origin = turn[0].message.metadata.get("sec.procedural_origin")
+            procedural = turn[-1].message.metadata.get("sec.procedural")
+            if (
+                isinstance(origin, dict)
+                and origin.get("user_id") is not None
+                and origin["user_id"] != scope
+            ) or (isinstance(procedural, dict) and procedural.get("scope") != scope):
+                raise ValueError("turn procedural user does not match memory scope")
+            marker = turn[-1].message.metadata["sec.turn"]
+            if "scope" in marker and marker["scope"] != scope:
+                raise ValueError("turn memory scope does not match requested user")
+            if not marker.get("consolidated", False):
+                pending.append(turn)
+        return tuple(pending)
+
+    def turn_end_entry(self, start_id: str) -> SessionEntry:
+        """准备完整结束标记；调用方持久化成功后再替换内存节点。"""
+        start = self.pending_turn_start()
+        entry = self.entries.get(self.active_leaf_id or "")
+        if start is None or start.id != start_id or entry is None:
+            raise ValueError("turn start is not pending on the active path")
+        message = entry.message
+        if (
+            not isinstance(message, AssistantMessage)
+            or message.stop_reason != "stop"
+            or message.tool_uses
+        ):
+            raise ValueError("turn end must be a final assistant response")
+        if "sec.turn" in message.metadata:
+            raise ValueError(f"reserved turn metadata on entry {entry.id!r}")
+        metadata = {**message.metadata, "sec.turn": {"start_entry_id": start_id}}
+        return replace(entry, message=replace(message, metadata=metadata))
 
     def fork(self, parent_id: str) -> None:
         """从历史某点开新分支：active_leaf 切换到 parent_id。"""

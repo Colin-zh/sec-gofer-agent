@@ -171,6 +171,30 @@ clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话�
 
 **关键**：fork 只改 `active_leaf_id`（决策 2 已述），不动历史节点；clone 是「复制」，原会话不受影响。
 
+## turn 边界读取与更新契约
+
+**已有能力**：Session 可跨 run 恢复，entries/parent_id/active_leaf 表示分支，message 保留角色、工具块与 assistant.stop_reason。collect(False) 返回带节点 ID 的原始路径；full_history() 返回无节点 ID 的消息列表；压缩不删除原始 parent 链。
+
+**职责边界**：append/fork/clone 只修改内存，落盘由 SessionStore/调用方完成。当前 fork 已实现且返回 None；clone 已实现为字典复制。树可恢复消息位置，但并不自动保存所有审批/工具执行状态或保证副作用只执行一次。
+
+**配合契约**：核心设计见 [[记忆总览#决策 5：怎样记录已经整理的来源（已确认）]]。复用 message.metadata 和已有 entry ID，collect(False) 保留原文；不自动学习事实或改变整理状态。
+
+| 接口 | 行为 |
+| --- | --- |
+| start_turn(text) → SessionEntry | 追加带框架起点标记的任务 user，调用方负责首次持久化 |
+| turn_end_entry(start_id) → SessionEntry | 校验当前路径未完整起点及正常最终 assistant，返回替换节点，不修改内存 |
+| complete_turns() → tuple[tuple[SessionEntry, ...], ...] | 返回当前原始分支完整 turn 的来源节点，剔除 system/summary，保留 entry ID |
+| pending_turn_start() → SessionEntry \| None | 返回最后一个未完整任务起点 |
+| unconsolidated_turns(scope) → tuple[tuple[SessionEntry, ...], ...] | 校验非空用户 scope，跳过成功覆盖，返回待处理完整 turn |
+
+非法框架 metadata 或跨任务结束引用抛 ValueError。后续新任务可以替代尚未完成的任务，但不能让结束标记跨越它。结束标记存储成功后才替换 frozen 节点，避免污染 clone 共享的旧对象。
+
+结束标记允许 consolidated（严格 bool）及 scope（非空 str）；维护成功后写 consolidated=true 与用户 scope。读取不同 scope 的已绑定来源明确报错，不重复将同一来源学习给另一用户。
+
+## clone 的现有持久化约束
+
+当前 clone 保留节点 ID，MessageRow.id 是全局主键，因此不能将原 ID 全量写入另一 SQL 会话并宣称已支持持久 clone。身份重映射和整理进度继承不属于本次边界实现；相关约束统一归 [[记忆总览#决策 8：分支与作用域（已确认用户共享）]]，不在此另列待确认项。
+
 ## 参考分析（开源框架）
 
 | 框架 | 会话 | 借鉴点 |

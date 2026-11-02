@@ -14,10 +14,14 @@ import asyncio
 import hashlib
 import time
 from collections.abc import AsyncIterator
-from typing import Any, Protocol
+from dataclasses import replace
+from typing import Any
 
 from sec.agent.context import ContextManager
 from sec.agent.hooks import Block, Event, EventBus
+from sec.cognition.api import Memory
+from sec.cognition.procedural import Procedural, ProceduralContext
+from sec.cognition.retriever import Retriever
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
 from sec.messages.content import ToolUseContent
 from sec.messages.message import (
@@ -30,13 +34,7 @@ from sec.messages.message import (
 from sec.session.session import Session
 from sec.storage.session_store import SessionStore
 from sec.tools.registry import ToolRegistry
-from sec.tools.tool import Tool, ToolContext, ToolSpec
-
-
-class Retriever(Protocol):
-    """检索最小接口（loop 依赖协议，不直接依赖 memory 包）。"""
-
-    async def retrieve(self, query: str, top_k: int = 5) -> Any: ...
+from sec.tools.tool import Tool, ToolContext
 
 
 async def run_loop(
@@ -51,7 +49,10 @@ async def run_loop(
     user_messages: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     resume_turn: bool = False,
-    memory: Retriever | None = None,
+    memory: Memory | Retriever | None = None,
+    procedural: Procedural | None = None,
+    procedural_context: ProceduralContext | None = None,
+    memory_scope: str | None = None,
 ) -> list[AnyMessage]:
     """双层循环（实时建树）。
 
@@ -60,30 +61,68 @@ async def run_loop(
     每条消息 append 到 session 树 + store 落盘；给模型 session.history() 重建。
     """
     tools = tuple(registry.specs())
+    assembler = context_manager if context_manager is not None else ContextManager()
+    if procedural_context is not None and procedural is None:
+        raise ValueError("procedural_context requires a Procedural instance")
     turn_prompt = task
+    turn = 0
     compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
 
     while True:  # 外层：用户消息循环
-        if not resume_turn:
-            await _append_and_persist(session, store, Message.user(turn_prompt))
+        if resume_turn:
+            start_entry = session.pending_turn_start()
+            if start_entry is None:
+                raise ValueError("cannot resume without a pending turn start")
+        else:
+            start_entry = session.start_turn(turn_prompt)
+            if procedural_context is not None:
+                origin = {
+                    "user_id": procedural_context.user_id,
+                    "workspace": (
+                        str(procedural_context.workspace.resolve())
+                        if procedural_context.workspace is not None
+                        else None
+                    ),
+                    "related_paths": [str(p) for p in procedural_context.related_paths],
+                }
+                start_entry = replace(
+                    start_entry,
+                    message=replace(
+                        start_entry.message,
+                        metadata={**start_entry.message.metadata, "sec.procedural_origin": origin},
+                    ),
+                )
+                session.entries[start_entry.id] = start_entry
+            session.version = await store.append(
+                session.id, session.version, (start_entry,), start_entry.id
+            )
         resume_turn = False  # 只跳过第一次（断点续跑：user 已在树上）
 
+        turn += 1
+        await bus.dispatch(Event.turn_start(turn=turn))
+
+        snapshot = None
+        if procedural is not None:
+            snapshot = await procedural.load(procedural_context or ProceduralContext())
+
         # 检索证据（每 turn 前一次，临时上下文，不落盘）
-        evidence = await _retrieve_evidence(bus, memory, turn_prompt)
+        evidence = await _retrieve_evidence(bus, memory, turn_prompt, memory_scope)
 
         steps = 0
+        end_reason = "max_steps"
+        assistant = None
         while steps < max_steps:  # 内层：模型 ↔ 工具循环
             steps += 1
-            await bus.dispatch(Event.turn_start(turn=steps))
 
             # 给模型的 context = assemble（system + 检索证据 + 历史）
-            req_messages = _assemble_context(
-                context_manager, system_prompt, session.history(), tools, evidence
+            req_messages = assembler.assemble(
+                system_prompt, session.history(), tools, evidence, procedural=snapshot
             )
 
             # Context（可替换给模型的视图，不改树）
             decision = await bus.dispatch(Event.context(messages=tuple(req_messages)))
             if isinstance(decision, Block):
+                end_reason = "blocked"
                 break
             if decision is not None:
                 req_messages = list(decision.messages)
@@ -136,8 +175,8 @@ async def run_loop(
                     )
 
             # 重新取给模型的 context（压缩后可能变化）
-            req_messages = _assemble_context(
-                context_manager, system_prompt, session.history(), tools, evidence
+            req_messages = assembler.assemble(
+                system_prompt, session.history(), tools, evidence, procedural=snapshot
             )
 
             # BeforeProviderRequest（可替换请求）
@@ -145,6 +184,7 @@ async def run_loop(
                 Event.before_provider_request(messages=tuple(req_messages), tools=tools)
             )
             if isinstance(decision, Block):
+                end_reason = "blocked"
                 break
             req_tools = tools
             if decision is not None:
@@ -165,12 +205,14 @@ async def run_loop(
                     assistant = stream_event.message
 
             if assistant is None:
+                end_reason = "no_response"
                 break
             assert assistant is not None
 
             # MessageEnd（可替换消息）
             decision = await bus.dispatch(Event.message_end(message=assistant))
             if isinstance(decision, Block):
+                end_reason = "blocked"
                 break
             if decision is not None:
                 assistant = decision.message
@@ -184,11 +226,6 @@ async def run_loop(
                 for r in results:
                     await _append_and_persist(session, store, r)
 
-            # TurnEnd（可 continue / block）
-            decision = await bus.dispatch(Event.turn_end(stop_reason=assistant.stop_reason))
-            if isinstance(decision, Block):
-                break
-
             # steering：当前迭代后检查，若有则作为新用户消息继续内层
             steering = await _drain(user_messages)
             if steering is not None:
@@ -196,7 +233,17 @@ async def run_loop(
                 continue
 
             if assistant.stop_reason != "tool_use":
+                end_reason = assistant.stop_reason
                 break  # 内层结束（模型不再调用工具）
+
+        # 外层 turn 收尾；工具步骤和 steering 不单独派发。
+        if end_reason == "stop" and assistant is not None and not assistant.tool_uses:
+            end_entry = session.turn_end_entry(start_entry.id)
+            session.version = await store.update_metadata(
+                session.id, session.version, end_entry.id, end_entry.message.metadata
+            )
+            session.entries[end_entry.id] = end_entry
+        await bus.dispatch(Event.turn_end(stop_reason=end_reason))
 
         # follow-up：内层结束后检查，若有则开启新的外层迭代
         follow_up = await _drain(user_messages)
@@ -207,20 +254,7 @@ async def run_loop(
     return session.history()
 
 
-def _assemble_context(
-    context_manager: ContextManager | None,
-    system_prompt: str,
-    history: list[AnyMessage],
-    tools: tuple[ToolSpec, ...],
-    evidence: list[EvidenceMessage],
-) -> list[AnyMessage]:
-    """组装给模型的 context：system + 检索证据 + 历史（无 context_manager 时降级）。"""
-    if context_manager is not None:
-        return context_manager.assemble(system_prompt, history, tools, evidence)
-    return [Message.system(system_prompt), *evidence, *history]
-
-
-_ORIGIN_LABEL = {
+_SOURCE_LABEL = {
     "user": "用户说的",
     "assistant": "推断",
     "tool": "工具",
@@ -229,8 +263,9 @@ _ORIGIN_LABEL = {
 
 async def _retrieve_evidence(
     bus: EventBus,
-    memory: Retriever | None,
+    memory: Memory | Retriever | None,
     query: str,
+    scope: str | None = None,
 ) -> list[EvidenceMessage]:
     """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。"""
     if memory is None:
@@ -240,7 +275,14 @@ async def _retrieve_evidence(
     await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
     start = time.monotonic()
     try:
-        result = await memory.retrieve(query)
+        result = (
+            await memory.retrieve(query)
+            if scope is None
+            else await memory.retrieve(
+                query,
+                scope=scope,
+            )
+        )
         status = result.status
         ids = [h.id for h in result.semantic_memories] + [h.id for h in result.episodic_records]
         scores = [h.score for h in result.semantic_memories] + [
@@ -266,10 +308,10 @@ async def _retrieve_evidence(
 
     lines = ["相关记忆："]
     for h in result.semantic_memories:
-        src = _ORIGIN_LABEL.get(h.entry.origin, h.entry.origin)
+        src = _SOURCE_LABEL.get(h.entry.source, h.entry.source)
         lines.append(f"- [{h.entry.type} | {src} | {h.entry.confidence}] {h.entry.content}")
     for h in result.episodic_records:
-        src = _ORIGIN_LABEL.get(h.record.origin, h.record.origin)
+        src = _SOURCE_LABEL.get(h.record.source, h.record.source)
         lines.append(f"- [episode | {src}] {h.record.text}")
     return [Message.evidence("\n".join(lines))]
 
@@ -280,6 +322,8 @@ async def _append_and_persist(
     message: AnyMessage,
 ) -> None:
     """append 到 session 树（内存）+ store（落盘），更新乐观锁版本。"""
+    if "sec.turn" in message.metadata:
+        raise ValueError("sec.turn metadata is reserved for framework turn boundaries")
     entry = session.append(message)
     session.version = await store.append(
         session.id, session.version, (entry,), session.active_leaf_id

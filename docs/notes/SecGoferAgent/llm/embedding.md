@@ -17,6 +17,15 @@ embeddings = await embedder.embed(["北京天气", "上海天气"])  # → 两�
 
 ## 核心抽象（重点代码 + 说明）
 
+### 统一配置入口
+
+```python
+settings = Settings.from_env()
+embedder = OpenAICompatibleEmbedder.from_settings(settings)
+```
+
+配置统一由 [[settings]] 读取 EMBEDDING_BASE_URL、EMBEDDING_MODEL、EMBEDDING_API_KEY，超时复用 SEC_TIMEOUT。只有构造客户端时才要求端点和模型非空；无 embedding 配置不影响聊天。密钥不回退聊天服务密钥，本地免鉴权服务可留空。原显式构造方式保留，宿主仍负责 await embedder.aclose()。
+
 ### 1. Embedder 协议与 Embedding 类型
 
 ```python

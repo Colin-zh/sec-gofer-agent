@@ -193,6 +193,8 @@ class HookContext:
 > **检索事件链（每 turn 前，memory 传入时）**：一次检索 = `started → completed`。`source` 区分记忆/知识（默认 memory）；记 ID / 哈希 / 摘要，不复制全文；query 只存 `query_hash`（脱敏）。
 >
 > 后置：`evidence.selected`（证据选择）+ `answer.completed`（引用追踪）。
+>
+> **写入事件（P4 后置，与事件持久化一起落地）**：`memory.candidate_extracted` / `memory.write_succeeded` / `memory.superseded` / `memory.deleted`（见 [[consolidation]] 可观测性）。
 
 ### 阶段 5：工具执行
 

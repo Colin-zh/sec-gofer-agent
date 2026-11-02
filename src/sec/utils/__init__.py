@@ -3,3 +3,7 @@
 提供跨模块复用的通用函数（序列化、ID 生成、异步辅助等），
 不对外承诺 API 稳定性。
 """
+
+from sec.utils.text import split_text
+
+__all__ = ["split_text"]

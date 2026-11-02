@@ -26,6 +26,7 @@ from sec.messages.content import Content, TextContent, ThinkingContent, ToolUseC
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
+    EvidenceMessage,
     StopReason,
     SummaryMessage,
     SystemMessage,
@@ -203,7 +204,7 @@ def _to_openai_messages(messages: Sequence[AnyMessage]) -> list[dict[str, Any]]:
     for message in messages:
         if isinstance(message, SystemMessage):
             converted.append({"role": "system", "content": message.text})
-        elif isinstance(message, UserMessage):
+        elif isinstance(message, (UserMessage, EvidenceMessage)):
             converted.append({"role": "user", "content": message.text})
         elif isinstance(message, AssistantMessage):
             payload: dict[str, Any] = {

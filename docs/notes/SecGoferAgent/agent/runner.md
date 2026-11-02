@@ -20,6 +20,8 @@ result = await run(
     session_id="s1",            # 可选：有则恢复会话，无则新建
     context_manager=cm,         # 可选：显式传入；否则从 settings 构建（若开启压缩）
     memory=memory,              # 可选：传入则每 turn 前检索记忆证据注入（不落盘）
+    procedural=procedural,      # 可选：独立加载文件规则、选中技能到 system 上下文
+    procedural_context=context, # 用户/工作区/相关路径/选中技能名称
     bus=bus,                    # 事件总线（可选）
 )
 result.final        # 最终 assistant 消息
@@ -41,9 +43,10 @@ class RunResult:
 ### 2. run：组装 + 会话恢复 + 执行 + 状态收尾
 
 ```python
-async def run(settings, registry, system_prompt, task, *,
+async def run(settings, registry, system_prompt, task,
               max_steps=None, bus=None, provider=None,
-              session_id=None, store=None, context_manager=None, memory=None):
+              session_id=None, store=None, context_manager=None, memory=None,
+              procedural=None, procedural_context=None):
     store = store or create_store(settings)
     # 0. 构建上下文管理器（显式传入优先，否则从 settings 构建——若开启压缩）
     if context_manager is None and settings.context_compression:
@@ -58,7 +61,10 @@ async def run(settings, registry, system_prompt, task, *,
     session.transition(SessionStatus.RUNNING)
 
     # 2. 执行 loop（loop 内每条消息实时 append 到树 + 落盘）
-    messages = await run_loop(..., session=session, store=store, context_manager=context_manager, memory=memory)
+    messages = await run_loop(
+        ..., session=session, store=store, context_manager=context_manager,
+        memory=memory, procedural=procedural, procedural_context=procedural_context,
+    )
 
     # 3. 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     session.transition(SessionStatus.DONE)
@@ -67,15 +73,24 @@ async def run(settings, registry, system_prompt, task, *,
 
 **职责分工**：runner 派发 run 级事件 + 会话生命周期（恢复 → RUNNING → DONE/FAILED）；loop 负责 turn/model/tool 级事件 + **消息实时落盘**（每条 append 到树 + store）。
 
+**文件行为资源**：run 接收独立的 procedural / procedural_context，透传给 loop。未配置保持原行为；只提供 context 而未提供 Procedural 时拒绝运行。适用文件加载或预算失败会标记会话 FAILED 并向调用方抛出 ProceduralError，不默默丢弃规则。续跑会重新加载文件，详见 [[procedural]]。
+
+**行为资源维护**：`procedural_maintainer` 与正整数 `procedural_maintenance_threshold` 显式开启自动维护，要求同时提供 procedural 与用户绑定的 procedural_context。监听现有 turn_end，按独立的 Procedural 待处理完整 turn 计数；与 Semantic 的阈值、进度、失败状态分离。`RunResult.procedural_maintenance` 返回报告 tuple。自动维护失败保留已完成回答/DONE，明确返回失败报告，同 run 不反复尝试，监听器在 finally 注销；显式维护仍由 [[procedural]] 提供。memory_scope 与已绑定的 procedural 用户不一致时提前拒绝。
+
 ### 3. loop 接 session + store（实时建树）
 
 ```python
-async def run_loop(..., session, store, context_manager=None):
+async def run_loop(..., session, store, context_manager=None,
+                   procedural=None, procedural_context=None):
     # 每条消息 append 到 session 树（内存）+ store（落盘）
     # 给模型时 session.history() 重建（含 firstKeptEntryId 跳过）
 ```
 
-首次 run：`initial_messages=None` → 从 `[system]` 开始；恢复 run：传入 `session.history()`（已含 system）。
+首次 run：创建 Session，loop 追加用户 task；恢复 run：从快照恢复 Session，loop 通过 session.history() 获取活跃历史。system 与行为资源由 ContextManager 组装，不存入树；FAILED 续跑跳过第一次重复用户消息。
+
+### 4. 导入与模块依赖
+
+runner 的 Provider、Procedural 类型和其他依赖全部在模块头部导入，不使用 TYPE_CHECKING 或函数内 import。Provider 实例仍按 settings.provider 选择，不因头部导入而自动创建。运行时 get_type_hints(run) 可解析公开参数类型，与 [[loop]] 保持一致。
 
 ## 关键决策
 

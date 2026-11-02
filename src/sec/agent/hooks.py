@@ -46,6 +46,8 @@ class AgentStartEvent:
 
 @dataclass(frozen=True, slots=True)
 class TurnStartEvent:
+    """进入外层用户 turn；turn 为本次 run 内的序号。"""
+
     type: Literal["turn_start"] = field(default="turn_start", init=False)
     turn: int
     timestamp: float = field(default_factory=time.time)
@@ -186,6 +188,8 @@ class ToolResultEvent:
 
 @dataclass(frozen=True, slots=True)
 class TurnEndEvent:
+    """外层 turn 收尾；stop_reason 包含模型原因或 blocked/max_steps/no_response。"""
+
     type: Literal["turn_end"] = field(default="turn_end", init=False)
     stop_reason: str
     timestamp: float = field(default_factory=time.time)

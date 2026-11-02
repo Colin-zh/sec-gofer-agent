@@ -10,6 +10,8 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from dotenv import load_dotenv
+
 
 def _first(overrides: dict[str, Any], key: str, env: str, default: Any) -> Any:
     """优先级：显式 overrides > 环境变量 > 默认值。"""
@@ -52,6 +54,10 @@ class Settings:
     openai_base_url: str | None = None
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-sonnet-4-5"
+    # Embedding（独立于聊天模型）
+    embedding_base_url: str | None = None
+    embedding_model: str | None = None
+    embedding_api_key: str | None = None
     # 运行
     max_steps: int = 10
     max_output_tokens: int | None = None
@@ -77,8 +83,6 @@ class Settings:
 
         内部加载 .env（如存在），密钥仅从环境变量/显式传入读取。
         """
-        from dotenv import load_dotenv
-
         load_dotenv()
 
         return cls(
@@ -93,6 +97,9 @@ class Settings:
                 "ANTHROPIC_MODEL",
                 "claude-sonnet-4-5",
             ),
+            embedding_base_url=_first(overrides, "embedding_base_url", "EMBEDDING_BASE_URL", None),
+            embedding_model=_first(overrides, "embedding_model", "EMBEDDING_MODEL", None),
+            embedding_api_key=_first(overrides, "embedding_api_key", "EMBEDDING_API_KEY", None),
             max_steps=_as_int(_first(overrides, "max_steps", "SEC_MAX_STEPS", 10), 10),
             max_output_tokens=_as_optional_int(
                 _first(

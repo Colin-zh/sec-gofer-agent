@@ -23,10 +23,13 @@ assistant = await provider.complete(messages, tools)   # 内部消息 → OpenAI
 ```python
 def _to_openai_messages(messages):
     # SystemMessage → {"role": "system", "content": text}
+    # UserMessage / EvidenceMessage → {"role": "user", "content": text}
     # AssistantMessage → {"role": "assistant", "content": ..., "tool_calls": [...]}
     #   ToolUseContent → tool_calls；ThinkingContent 出站跳过
     # ToolResultMessage → {"role": "tool", "tool_call_id": ..., "content": ...}
 ```
+
+EvidenceMessage 是临时检索上下文，按 user 内容发送，不提升为 system 指令，也不将证据写入 Session。真实记忆验收曾发现此类型未转换导致命中后报 ProviderProtocolError；现已覆盖转换回归测试。
 
 ### 2. 流式分片组装 + thinking 入站保留
 

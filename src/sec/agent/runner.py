@@ -8,6 +8,7 @@ provider 默认从 Settings 构造，重试在 provider 层（SDK max_retries）
 from __future__ import annotations
 
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from sec.agent.context import (
@@ -16,10 +17,21 @@ from sec.agent.context import (
     ContextManager,
     LlmSummarizer,
 )
-from sec.agent.hooks import Block, Event, EventBus
-from sec.agent.loop import Retriever, run_loop
+from sec.agent.hooks import Block, Event, EventBus, HookContext, TurnEndEvent
+from sec.agent.loop import run_loop
+from sec.cognition.api import MaintenanceResult, Memory, MemoryMaintenanceError
+from sec.cognition.procedural import (
+    Procedural,
+    ProceduralContext,
+    ProceduralMaintainer,
+    ProceduralMaintenanceError,
+    ProceduralMaintenanceResult,
+)
+from sec.cognition.retriever import Retriever
 from sec.config.settings import Settings
+from sec.llm.anthropic_provider import AnthropicProvider
 from sec.llm.base import ModelProvider
+from sec.llm.openai_provider import OpenAIProvider
 from sec.messages.message import AnyMessage, AssistantMessage
 from sec.session.session import Session
 from sec.session.state import SessionStatus
@@ -34,6 +46,8 @@ class RunResult:
     messages: list[AnyMessage]
     final: AssistantMessage | None = None
     session_id: str | None = None  # 会话 id，续跑时传回 run()
+    memory_maintenance: tuple[MaintenanceResult, ...] = ()
+    procedural_maintenance: tuple[ProceduralMaintenanceResult, ...] = ()
 
 
 async def run(
@@ -47,7 +61,11 @@ async def run(
     session_id: str | None = None,
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
-    memory: Retriever | None = None,
+    memory: Memory | Retriever | None = None,
+    procedural_context: ProceduralContext | None = None,
+    memory_scope: str | None = None,
+    memory_maintenance_threshold: int | None = None,
+    procedural_maintenance_threshold: int | None = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
 
@@ -55,16 +73,52 @@ async def run(
     session_id 有则恢复会话历史，无则新建；返回 result.session_id 供续跑。
     context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
     memory 显式传入时，每 turn 前检索记忆证据注入 context（不落盘）。
+    memory.procedural（可选）传入时，每 turn 加载规则/技能到 system 上下文。
+    行为维护仅在显式提供 maintainer、context 与正整数 threshold 时自动执行。
     """
+    # 从 memory 拆出程序记忆门面（procedural 可选）
+    procedural: Procedural | None = None
+    procedural_maintainer: ProceduralMaintainer | None = None
+    if isinstance(memory, Memory) and memory.procedural is not None:
+        procedural = memory.procedural.procedural
+        procedural_maintainer = memory.procedural.maintainer
+    if procedural_context is not None and procedural is None:
+        raise ValueError("procedural_context requires memory.procedural")
+    if procedural_maintenance_threshold is not None:
+        if (
+            type(procedural_maintenance_threshold) is not int
+            or procedural_maintenance_threshold <= 0
+        ):
+            raise ValueError("procedural maintenance threshold must be a positive integer")
+        if procedural_maintainer is None or procedural is None or procedural_context is None:
+            raise ValueError(
+                "automatic procedural maintenance requires maintainer, Procedural and context"
+            )
+        procedural_maintainer.validate(procedural_context)
+        if memory_scope is not None and memory_scope != procedural_context.user_id:
+            raise ValueError("memory scope must match procedural maintenance user")
     bus = bus or EventBus()
     provider = provider or _build_provider(settings)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
     store = store or create_store(settings)
+    if memory_scope is not None and not memory_scope.strip():
+        raise ValueError("memory scope must be nonempty")
+    if memory_maintenance_threshold is not None:
+        if type(memory_maintenance_threshold) is not int or memory_maintenance_threshold <= 0:
+            raise ValueError("memory maintenance threshold must be a positive integer")
+        if not isinstance(memory, Memory) or memory_scope is None:
+            raise ValueError("automatic maintenance requires Memory and memory_scope")
+        memory.validate_maintenance(store, memory_scope)
     if context_manager is None and settings.context_compression:
         context_manager = _build_context_manager(settings, provider)
 
     # 恢复/创建会话
     session = await _load_or_create_session(store, session_id)
+    if memory_scope is not None:
+        session.unconsolidated_turns(memory_scope)
+    if procedural_maintenance_threshold is not None:
+        assert procedural_maintainer is not None and procedural_context is not None
+        procedural_maintainer.pending_turns(session, procedural_context)
 
     # Input（可替换输入）
     decision = await bus.dispatch(Event.input(text=task))
@@ -88,9 +142,88 @@ async def run(
     await bus.dispatch(Event.agent_start())
 
     # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
-    resume_turn = session.status == SessionStatus.FAILED
+    resume_turn = (
+        session.status == SessionStatus.FAILED and session.pending_turn_start() is not None
+    )
     session.transition(SessionStatus.RUNNING)
     await store.update_status(session.id, str(session.status))
+    reports: list[MaintenanceResult] = []
+    procedural_reports: list[ProceduralMaintenanceResult] = []
+    listeners = ExitStack()
+    if memory_maintenance_threshold is not None:
+        assert isinstance(memory, Memory) and memory_scope is not None
+        maintenance_memory = memory
+        scope = memory_scope
+        threshold = memory_maintenance_threshold
+        failed = False
+
+        async def maintain_on_end(event: TurnEndEvent, context: HookContext) -> None:
+            nonlocal failed
+            if failed or event.stop_reason != "stop":
+                return
+            try:
+                pending = session.unconsolidated_turns(scope)
+            except ValueError as exc:
+                reports.append(
+                    MaintenanceResult(
+                        session.id,
+                        scope,
+                        status="failed",
+                        stage="source",
+                        error=str(exc),
+                    )
+                )
+                failed = True
+                return
+            if len(pending) < threshold:
+                return
+            try:
+                reports.append(await maintenance_memory.maintain(session, store, scope=scope))
+            except MemoryMaintenanceError as exc:
+                reports.append(exc.result)
+                failed = True
+
+        listeners.callback(bus.on(Event.TURN_END, maintain_on_end))
+    if procedural_maintenance_threshold is not None:
+        assert procedural_maintainer is not None and procedural_context is not None
+        maintainer = procedural_maintainer
+        maintenance_context = procedural_context
+        procedural_threshold = procedural_maintenance_threshold
+        procedural_failed = False
+
+        async def maintain_procedural_on_end(event: TurnEndEvent, context: HookContext) -> None:
+            nonlocal procedural_failed
+            if procedural_failed or event.stop_reason != "stop":
+                return
+            try:
+                pending = maintainer.pending_turns(session, maintenance_context)
+            except ValueError as exc:
+                procedural_reports.append(
+                    ProceduralMaintenanceResult(
+                        session.id,
+                        maintainer.repository.scope,
+                        status="failed",
+                        stage="source",
+                        error=str(exc),
+                    )
+                )
+                procedural_failed = True
+                return
+            except ProceduralMaintenanceError as exc:
+                procedural_reports.append(exc.result)
+                procedural_failed = True
+                return
+            if len(pending) < procedural_threshold:
+                return
+            try:
+                procedural_reports.append(
+                    await maintainer.maintain(session, store, context=maintenance_context)
+                )
+            except ProceduralMaintenanceError as exc:
+                procedural_reports.append(exc.result)
+                procedural_failed = True
+
+        listeners.callback(bus.on(Event.TURN_END, maintain_procedural_on_end))
     try:
         messages = await run_loop(
             bus,
@@ -104,11 +237,16 @@ async def run(
             context_manager=context_manager,
             resume_turn=resume_turn,
             memory=memory,
+            procedural=procedural,
+            procedural_context=procedural_context,
+            memory_scope=memory_scope,
         )
     except Exception:
         session.transition(SessionStatus.FAILED)
         await store.update_status(session.id, str(session.status))
         raise
+    finally:
+        listeners.close()
 
     # 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     session.transition(SessionStatus.DONE)
@@ -123,7 +261,13 @@ async def run(
             final = m
             break
 
-    return RunResult(messages=messages, final=final, session_id=session.id)
+    return RunResult(
+        messages=messages,
+        final=final,
+        session_id=session.id,
+        memory_maintenance=tuple(reports),
+        procedural_maintenance=tuple(procedural_reports),
+    )
 
 
 async def _load_or_create_session(store: SessionStore, session_id: str | None) -> Session:
@@ -158,8 +302,6 @@ def _build_context_manager(settings: Settings, provider: ModelProvider) -> Conte
 def _build_provider(settings: Settings) -> ModelProvider:
     """按 settings.provider 分派，构造对应 Provider。"""
     if settings.provider == "openai":
-        from sec.llm.openai_provider import OpenAIProvider
-
         return OpenAIProvider(
             api_key=settings.openai_api_key or "",
             model=settings.openai_model,
@@ -169,8 +311,6 @@ def _build_provider(settings: Settings) -> ModelProvider:
             max_retries=settings.max_retries,
         )
     if settings.provider == "anthropic":
-        from sec.llm.anthropic_provider import AnthropicProvider
-
         return AnthropicProvider(
             api_key=settings.anthropic_api_key or "",
             model=settings.anthropic_model,

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from pgvector.sqlalchemy import Vector as PgVector
-from sqlalchemy import Float, Integer, String, Text
+from sqlalchemy import Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -63,15 +63,19 @@ class SemanticRow(Base):
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     content: Mapped[str] = mapped_column(Text)  # 内容（事实/偏好文本）
-    embedding: Mapped[str] = mapped_column(Text)  # JSON 序列化的归一化向量
+    embedding: Mapped[str] = mapped_column(_embedding_column())
     type: Mapped[str] = mapped_column(String(50), index=True)  # 过滤：7 种 type
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")  # 过滤：多租户
-    origin: Mapped[str | None] = mapped_column(
+    source: Mapped[str | None] = mapped_column(
         String(50), nullable=True, index=True
     )  # 过滤：user/assistant（可空，knowledge 无此列）
     expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)  # 过滤：过期
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 关于谁
     confidence: Mapped[str] = mapped_column(String(20), default="high")  # 置信度
+    event_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )  # 来源事件 ID（证据绑定）
+    supersedes: Mapped[str] = mapped_column(Text, default="[]")  # JSON 序列化的取代 ID 列表
     updated_at: Mapped[float] = mapped_column(Float, index=True)  # 更新时间（首次即创建）
 
 
@@ -79,13 +83,18 @@ class EpisodicRow(Base):
     """情景记忆（L2）：消息索引。"""
 
     __tablename__ = "episodic_memories"
+    __table_args__ = (
+        UniqueConstraint(
+            "scope", "session_id", "entry_id", "kind", "chunk_index", name="uq_episodic_source"
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     content: Mapped[str] = mapped_column(Text)  # 可检索文本
     embedding: Mapped[str] = mapped_column(_embedding_column())
     type: Mapped[str] = mapped_column(String(50), index=True)  # 固定 "episode"
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
-    origin: Mapped[str | None] = mapped_column(
+    source: Mapped[str | None] = mapped_column(
         String(50), nullable=True, index=True
     )  # 来源：user/assistant/tool（可空）
     expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -94,6 +103,7 @@ class EpisodicRow(Base):
     kind: Mapped[str] = mapped_column(
         String(50), index=True
     )  # 事件类型：message/tool_call/tool_result
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0)  # 超长消息分段顺序
     updated_at: Mapped[float] = mapped_column(Float, index=True)
 
 
@@ -102,11 +112,16 @@ class KnowledgeRow(Base):
 
     __tablename__ = "knowledge"
 
-    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)  # chunk_id
     content: Mapped[str] = mapped_column(Text)
     embedding: Mapped[str] = mapped_column(_embedding_column())
-    type: Mapped[str] = mapped_column(String(50), index=True)
+    type: Mapped[str] = mapped_column(String(50), index=True)  # 固定 "knowledge"
     scope: Mapped[str] = mapped_column(String(50), index=True, default="default")
-    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
-    source: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 来源文档
+    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)  # = valid_until
+    document_id: Mapped[str] = mapped_column(String(255), index=True)  # 所属文档
+    document_version: Mapped[str] = mapped_column(String(50), default="v1")  # 版本
+    corpus: Mapped[str] = mapped_column(String(100), index=True, default="default")  # 语料
+    locator: Mapped[str] = mapped_column(String(255), default="")  # 定位
+    authority: Mapped[str] = mapped_column(String(50), default="project_policy")  # 权威性
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)  # 内容哈希（幂等）
     updated_at: Mapped[float] = mapped_column(Float, index=True)

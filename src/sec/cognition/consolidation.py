@@ -1,0 +1,298 @@
+"""记忆整合：从对话提取候选 + 写入闭环（gate 写方向 → conflict → 写入）。"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, replace
+from typing import cast
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sec.cognition.conflict import ConflictResolver
+from sec.cognition.gate import MemoryGate
+from sec.cognition.semantic import MemoryEntry, SemanticStore, SemanticType
+from sec.llm.base import ModelProvider
+from sec.messages.message import AnyMessage, Message
+from sec.storage.vector_store import Vector
+
+_EXTRACT_SYSTEM = (
+    "你是记忆提取器。从对话中提取可复用、稳定的信息（用户偏好、事实、决策），"
+    "只提取明确表达的。content 是自包含的陈述句（不依赖上下文）；"
+    "每条 content 只含一个事实/偏好，不合并多主题（原子性）；"
+    "subject 是简短名词短语（关于谁）。"
+    "忽略问候、闲聊、命令、问题，以及关于记忆或系统状态的陈述；"
+    "不提取一次性信息、未验证猜测、模型内部推理，不从未陈述的含义推断。"
+    '返回 JSON {"entries": [{"content": "内容", '
+    '"type": "preference|profile|fact|constraint|goal|decision|relationship", '
+    '"subject": "关于谁", "source": "user|assistant"}]}；'
+    '没有可提取信息时返回 {"entries": []}。'
+)
+
+_EPHEMERAL_MARKERS = (
+    "no memory",
+    "no relevant",
+    "nothing to add",
+    "no facts",
+    "recall nothing",
+)
+
+_VALID_TYPES = {
+    "preference",
+    "profile",
+    "fact",
+    "constraint",
+    "goal",
+    "decision",
+    "relationship",
+}
+
+_JSON_OBJ_RE = re.compile(r"\{[\s\S]*\}")
+
+
+@dataclass(frozen=True, slots=True)
+class ConsolidationEntry:
+    """单条候选的处理明细。"""
+
+    content: str  # 候选内容
+    action: str  # write / skip / upgrade / supersede
+    memory_id: str | None = None  # 写入的新记忆 id
+    related_id: str | None = None  # 相关的旧记忆 id（upgrade/supersede 时）
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ConsolidationResult:
+    """整合结果（汇总 + 逐条明细）。"""
+
+    extracted: int = 0  # 提取的候选数
+    written: int = 0  # 实际写入数
+    skipped: int = 0  # 跳过（重复）数
+    superseded: int = 0  # 取代旧记忆数
+    entries: tuple[ConsolidationEntry, ...] = ()  # 逐条明细
+
+
+class MemoryConsolidator:
+    """写入闭环：提取候选 → gate 写方向 → conflict → 写入。
+
+    Example:
+        consolidator = MemoryConsolidator(provider, semantic, gate, conflict)
+        result = await consolidator.consolidate([Message.user("我喜欢简短")])
+        # result.entries 逐条明细（content/action/memory_id/related_id）
+    """
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        semantic: SemanticStore,
+        gate: MemoryGate,
+        conflict: ConflictResolver,
+    ) -> None:
+        self._provider = provider
+        self._semantic = semantic
+        self._gate = gate
+        self._conflict = conflict
+
+    async def prepare(
+        self,
+        messages: list[AnyMessage],
+        *,
+        scope: str = "default",
+        event_id: str | None = None,
+    ) -> tuple[tuple[MemoryEntry, Vector], ...]:
+        candidates = await self._extract(messages)
+        prepared = []
+        for candidate in candidates:
+            candidate = replace(candidate, scope=scope, event_id=event_id)
+            prepared.append((candidate, await self._semantic.prepare(candidate.content)))
+        return tuple(prepared)
+
+    async def consolidate(
+        self,
+        messages: list[AnyMessage],
+        *,
+        scope: str = "default",
+    ) -> ConsolidationResult:
+        """从对话提取候选，经门控/冲突后写入语义记忆。"""
+        candidates = [replace(c, scope=scope) for c in await self._extract(messages)]
+        return await self._apply(tuple((c, None) for c in candidates))
+
+    async def commit(
+        self,
+        prepared: tuple[tuple[MemoryEntry, Vector], ...],
+        transaction: AsyncSession,
+    ) -> ConsolidationResult:
+        return await self._apply(prepared, transaction)
+
+    async def _apply(
+        self,
+        candidates: tuple[tuple[MemoryEntry, Vector | None], ...],
+        transaction: AsyncSession | None = None,
+    ) -> ConsolidationResult:
+        entries: list[ConsolidationEntry] = []
+        written = skipped = superseded = 0
+
+        for cand, embedding in candidates:
+            related = await self._find_related(cand, embedding, transaction)
+            decision = self._gate.evaluate(cand, related)
+
+            if decision.action == "skip":
+                skipped += 1
+                entries.append(
+                    ConsolidationEntry(content=cand.content, action="skip", reason=decision.reason)
+                )
+                continue
+            if decision.action == "write":
+                mid = await self._add(cand, embedding, transaction)
+                written += 1
+                entries.append(
+                    ConsolidationEntry(
+                        content=cand.content, action="write", memory_id=mid, reason=decision.reason
+                    )
+                )
+                continue
+
+            # update / conflict：冲突解决
+            related_id = decision.related_id or ""
+            old = next(entry for mid, entry in related if mid == related_id)
+            if old.source == "user" and cand.source == "assistant":
+                skipped += 1
+                entries.append(
+                    ConsolidationEntry(
+                        content=cand.content,
+                        action="skip",
+                        related_id=related_id,
+                        reason="assistant inference cannot replace an explicit user fact",
+                    )
+                )
+                continue
+            resolution = self._conflict.resolve(cand, related_id, old)
+            if resolution.action == "upgrade":
+                # 用户确认推断：失效旧推断 + 写新显式（source 升级）
+                await self._semantic.expire(related_id, transaction)
+                mid = await self._add(cand, embedding, transaction)
+                written += 1
+                entries.append(
+                    ConsolidationEntry(
+                        content=cand.content,
+                        action="upgrade",
+                        memory_id=mid,
+                        related_id=related_id,
+                        reason=resolution.reason,
+                    )
+                )
+            elif resolution.action == "supersede" and resolution.superseded_id:
+                await self._semantic.expire(resolution.superseded_id, transaction)
+                mid = await self._add(
+                    replace(cand, supersedes=(resolution.superseded_id,)),
+                    embedding,
+                    transaction,
+                )
+                superseded += 1
+                entries.append(
+                    ConsolidationEntry(
+                        content=cand.content,
+                        action="supersede",
+                        memory_id=mid,
+                        related_id=resolution.superseded_id,
+                        reason=resolution.reason,
+                    )
+                )
+
+        return ConsolidationResult(
+            extracted=len(candidates),
+            written=written,
+            skipped=skipped,
+            superseded=superseded,
+            entries=tuple(entries),
+        )
+
+    async def _add(
+        self,
+        candidate: MemoryEntry,
+        embedding: Vector | None,
+        transaction: AsyncSession | None,
+    ) -> str:
+        if transaction is not None and embedding is not None:
+            return await self._semantic.add_prepared(candidate, embedding, transaction)
+        return await self._semantic.add(candidate)
+
+    async def _extract(self, messages: list[AnyMessage]) -> list[MemoryEntry]:
+        """模型失败或非法结果明确传播，不伪装成空候选。"""
+        conversation = "\n".join(f"[{m.role}]: {m.text}" for m in messages)
+        response = await self._provider.complete(
+            [Message.system(_EXTRACT_SYSTEM), Message.user(conversation)]
+        )
+        if response.stop_reason != "stop" or response.tool_uses:
+            raise ValueError("memory extraction did not complete normally")
+        return _parse_entries(response.text)
+
+    async def _find_related(
+        self,
+        candidate: MemoryEntry,
+        embedding: Vector | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> tuple[tuple[str, MemoryEntry], ...]:
+        """找同 subject + 同 type 的已有记忆。"""
+        if embedding is not None and transaction is not None:
+            hits = await self._semantic.search_prepared(candidate, embedding, transaction)
+        else:
+            hits = await self._semantic.search(
+                candidate.content,
+                top_k=5,
+                type=candidate.type,
+                scope=candidate.scope,
+            )
+        return tuple(
+            (h.id, h.entry)
+            for h in hits
+            if h.entry.subject == candidate.subject
+            and (candidate.subject is not None or h.entry.content == candidate.content)
+        )
+
+
+def _parse_entries(text: str) -> list[MemoryEntry]:
+    """严格区分合法空结果和非法提取结果。"""
+    match = _JSON_OBJ_RE.search(text)
+    if match is None:
+        raise ValueError("memory extraction has no JSON object")
+    data = json.loads(match.group(0))
+    if not isinstance(data, dict):
+        raise ValueError("memory extraction must be an object")
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        raise ValueError("memory extraction entries must be a list")
+
+    result: list[MemoryEntry] = []
+    for e in entries:
+        if not isinstance(e, dict):
+            raise ValueError("memory extraction entry must be an object")
+        content = e.get("content")
+        typ = e.get("type")
+        subject = e.get("subject")
+        source = e.get("source")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("memory extraction content must be nonempty")
+        if _is_ephemeral(content):
+            continue
+        if not isinstance(typ, str) or typ not in _VALID_TYPES:
+            raise ValueError("invalid memory extraction type")
+        if source not in ("user", "assistant"):
+            raise ValueError("invalid memory extraction source")
+        if subject is not None and not isinstance(subject, str):
+            raise ValueError("invalid memory extraction subject")
+        result.append(
+            MemoryEntry(
+                content=content.strip(),
+                type=cast(SemanticType, typ),
+                source=source,
+                subject=subject if isinstance(subject, str) and subject else None,
+            )
+        )
+    return result
+
+
+def _is_ephemeral(content: str) -> bool:
+    """LLM 有时返回「no memory」等空结果标记（而非空 entries），过滤之。"""
+    lowered = content.lower()
+    return any(marker in lowered for marker in _EPHEMERAL_MARKERS)

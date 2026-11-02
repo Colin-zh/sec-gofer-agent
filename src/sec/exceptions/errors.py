@@ -33,5 +33,9 @@ class EmbedderError(SecError):
     """Embedding 调用失败。"""
 
 
+class ProceduralError(SecError):
+    """行为资源加载、技能选择或上下文预算失败。"""
+
+
 class VersionConflictError(SecError):
     """乐观锁冲突：版本不匹配，并发写被拒。"""

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Literal
 
+from sec.cognition.semantic import MemoryEntry
 from sec.llm.base import ModelProvider
 from sec.messages.message import Message
 
@@ -20,10 +22,19 @@ _JSON_RE = re.compile(r"\{[^{}]*\}")
 
 @dataclass(frozen=True, slots=True)
 class MemoryGateDecision:
-    """门控决策。"""
+    """读方向门控决策。"""
 
     retrieve: bool
     query: str
+
+
+@dataclass(frozen=True, slots=True)
+class WriteGateDecision:
+    """写方向门控决策（新颖性评估）。"""
+
+    action: Literal["write", "skip", "update", "conflict"]
+    reason: str = ""
+    related_id: str | None = None  # 相关旧记忆 ID（update/conflict 时）
 
 
 class MemoryGate:
@@ -49,6 +60,30 @@ class MemoryGate:
             return MemoryGateDecision(retrieve=True, query=text)
         retrieve, query = parsed
         return MemoryGateDecision(retrieve=retrieve, query=query or text)
+
+    def evaluate(
+        self,
+        candidate: MemoryEntry,
+        related: tuple[tuple[str, MemoryEntry], ...] = (),
+    ) -> WriteGateDecision:
+        """写方向：新颖性评估（结构化，语义矛盾 LLM 后置）。
+
+        related = 同 subject+type 的已有记忆 (id, entry)。
+        - 无 related → write（全新）
+        - 有 + 内容逐字相同 → skip（重复）
+        - 有 + 内容不同 → update（语义矛盾 conflict 后置 LLM）
+        """
+        if not related:
+            return WriteGateDecision(action="write", reason="全新信息")
+        best_id, best = related[0]
+        if candidate.content.strip() == best.content.strip():
+            # 内容相同，但用户显式确认了推断 → update（conflict 会判定 upgrade）
+            if best.source == "assistant" and candidate.source == "user":
+                return WriteGateDecision(
+                    action="update", reason="用户显式确认推断", related_id=best_id
+                )
+            return WriteGateDecision(action="skip", reason="内容重复")
+        return WriteGateDecision(action="update", reason="内容变化", related_id=best_id)
 
 
 def _parse(text: str) -> tuple[bool, str] | None:

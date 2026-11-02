@@ -11,6 +11,8 @@ tags: [storage, design, orm]
 
 **models = 数据库的「表结构」**：定义 sessions / messages 两张关系表 + 三张向量表（语义/情景/知识）的 ORM 映射，承载会话元信息、消息历史、长期记忆，以及**乐观锁版本号、会话树、usage 汇总**。
 
+[[procedural]] 使用文件资源，不定义 ORM 模型或向量表；开发阶段已移除旧向量方案，不提供数据迁移兼容层。
+
 ## 核心抽象（重点代码 + 说明）
 
 ### 1. SessionRow（sessions 表）
@@ -66,7 +68,7 @@ class MessageRow(Base):
 | scope | ✅ | ✅ | ✅ | 多租户作用域（过滤） | 通用 |
 | updated_at | ✅ | ✅ | ✅ | 更新时间（首次即创建） | 通用 |
 | expires_at | ✅ | ✅ | ✅ | 过期时间（null=永久） | 通用 |
-| origin | ✅ | ✅ | ❌ | 来源：user/assistant（可空） | semantic/episodic 有「谁说的」；knowledge 预灌入无来源，删 |
+| source | ✅ | ✅ | ❌ | 来源：user/assistant（可空） | semantic/episodic 有「谁说的」；knowledge 预灌入无来源，删 |
 | subject | ✅ | ❌ | ❌ | 主语（关于谁） | 只 semantic 有「关于谁」；事件/文档无，删 |
 | confidence | ✅ | ❌ | ❌ | 置信度 | 只 semantic（事实/推断）有可信度问题，删于其他 |
 | session_id | ❌ | ✅ | ❌ | 来源会话 | 只 episodic 追溯「哪次会话」，删于其他 |
@@ -80,7 +82,8 @@ class MessageRow(Base):
 
 > **embedding 列的多后端声明**（见 [[vector_store]] 决策 3）：
 > - SQLite：`Text`（JSON 序列化向量），暴力余弦检索
-> - Postgres / openGauss：`with_variant(Vector())`（原生 vector 列，无维度，HNSW 索引）
+> - PostgreSQL：`Text().with_variant(PgVector(), "postgresql")`（原生 vector 列，无维度）；三张向量表共用此声明。
+> - openGauss 工厂分支复用原生 SQL，无单独 DataVec variant；驱动兼容性与真实查询未验证。HNSW 索引需部署 DDL。
 > - 两后端能力对齐（都做向量检索），只是存储格式与检索方式不同。
 
 > 时间管理：只用 `updated_at`（每次更新刷新，首次即创建）+ `expires_at`（过期），不设单独 created_at/timestamp。
@@ -113,6 +116,22 @@ class MessageRow(Base):
 | `first_kept_id` | summary 节点的保留起点（压缩标记） | pi 的 CompactionEntry.firstKeptEntryId |
 
 **现在就建**，避免将来改表结构（P2 线性时 `parent_id`/`active_leaf_id` 恒 None/最新，字段已就位；`first_kept_id` 在 [[context]] 压缩触发时填充）。
+
+### turn 边界的存储映射
+
+**当前表事实**：五张表没有 memory_turns/turn_start_id。MessageRow 已有 id/parent/role/content/timestamp/first_kept_id；content 序列化保留工具信息和 assistant.stop_reason。SessionRow 没有 scope 列，MessageRow.session_id/parent_id 当前未声明显式外键；不能仅凭字段名宣称数据库保证全部归属关系。
+
+按 [[记忆总览#决策 5：怎样记录已经整理的来源（已确认）]] 的 metadata 选型，起止标记映射到现有 MessageRow.content JSON，无新表/列。字段语义与读取校验由 Session 负责，写入由 SessionStore 负责；本模块不另行决定进度位置或整理策略。
+
+### 决策 5：情景来源幂等键（已实现）
+
+EpisodicRow 声明 `UniqueConstraint("scope", "session_id", "entry_id", "kind", name="uq_episodic_source")`。相同来源重放不生成新行，不以文本 hash 吞掉其他来源的相同内容。`add_prepared` 在事务内先检查并返回既有 ID；维护先校验 SessionRow.version 串行化来源会话，唯一约束兜底。约束包含过期行，不自动重新插入过期来源。索引粒度为来源节点 + kind，没有块定位/表示版本字段。
+
+现有数据库 `create_tables()` 仅建缺失表，不自动迁移已有表。已有 Episodic 表需部署迁移添加该约束（先清理冲突来源）；本次不新增迁移模块。
+
+### 决策 6：向量后端支持范围
+
+Semantic/Episodic/Knowledge.embedding 已统一 `_embedding_column()`（SQLite Text JSON / PostgreSQL vector），原生查询显式选择完整 metadata。已有 PostgreSQL Semantic 表需部署迁移把旧 Text 转成 vector；没有自动 ALTER。SQLite 已验证事务行为；真实 PostgreSQL/openGauss 检索仍需后端测试，不宣称原生后端已通过。
 
 ## 参考分析（开源框架）
 

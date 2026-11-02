@@ -24,6 +24,8 @@ system, wire_messages = _to_anthropic_messages(messages)
 
 ### 2. 角色交替合并
 
+EvidenceMessage 按 user 文本块发送，参与相邻 user 合并，不加入独立 system 字段；证据仍为临时上下文，不写入 Session。其类型转换已通过本地回归测试；不据此宣称真实 Anthropic 服务已验收。
+
 Anthropic 要求消息**角色交替**（不能连续同角色），需合并相邻同角色消息：
 
 ```python

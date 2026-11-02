@@ -26,10 +26,10 @@ messages = await mgr.compact(messages)       # 摘要旧消息 + 保留近期
 | --- | --- | --- |
 | 目的 | 省 token、防超窗 | 跨会话知识复用 |
 | 范围 | **当前会话内** | **跨会话** |
-| 存哪 | 摘要消息（会话内） | 向量库/RAG（全局持久化） |
+| 存哪 | 摘要消息（会话内） | 事实/知识向量库；Procedural 文件资源 |
 | 生命周期 | 随会话 | 长期沉淀 |
 
-压缩产物可后置喂给长期记忆（知识沉淀），但两者职责不同：压缩是「把当前对话压短」，长期记忆是「把知识存下来给以后用」。
+长期事实整理读取持久化原始历史；压缩产物不替代来源证据。两者职责不同：压缩是「把当前对话压短」，长期记忆是「把经来源验证的知识存下来给以后用」。
 
 ## 核心抽象（重点代码 + 说明）
 
@@ -71,14 +71,23 @@ class LlmSummarizer:           # 调 LLM 结构化摘要（P2）
 ### 4. ContextManager：门面
 
 ```python
+class ContextFragment(Protocol):
+    def render(self) -> str: ...
+
 class ContextManager:
     def estimate(...) -> int
     def evaluate(...) -> PressureDecision
-    def assemble(..., evidence=()) -> list[AnyMessage]   # system + 检索证据 + 历史（P3-2 注入）
+    def assemble(..., evidence=(), *, procedural=None) -> list[AnyMessage]
     async def compact(...) -> list[AnyMessage]   # 摘要旧 + 保留近期
 ```
 
 > **assemble 定位**：是「给模型输入的组装器」（system + 检索证据 + 历史 + 工具）。P3-2 起 loop 每次模型调用前改调 `assemble`，检索证据以 `EvidenceMessage` 注入在 system 之后、历史之前——**临时上下文，不落盘**（检索轨迹走 [[hooks]] 事件，可观测）。
+
+[[procedural]] 的规则与选中技能由 loop 按轮加载为快照，再交给 ContextManager.assemble(procedural=snapshot) 统一渲染并附加到基础 system prompt。context 通过 ContextFragment.render() 协议接收快照，不依赖具体文件来源；loop 不拼接文本。即使未启用压缩，也使用 ContextManager 的同一组装入口，只有压力评估/压缩仍由是否配置 context_manager 控制。
+
+行为资源无论是否压缩都持续可见，并参与完整请求的 token 估算。文件正文不进入 session 历史或摘要；行为资源有独立预算，超限直接报错，不通过历史压缩或截断规则来掩盖。
+
+assemble 不修改传入历史或基础 prompt；空片段保持原 system 文本。只有组装器负责「基础 system + 行为资源」的拼接，[[loop]] 没有第二套降级组装逻辑。ContextFragment 是结构化协议，不要求依赖或导入具体 ProceduralSnapshot。
 
 ## 关键决策
 
@@ -184,6 +193,20 @@ pi 只两级（压缩/不压缩），我们加 `request_final`：压无可压（
 | C. 降级截断式 | LLM 摘要失败 → TruncatingSummarizer（不调 LLM） | 压缩总能完成，不撑爆 | 降级摘要质量低 |
 
 **选择 C**。TruncatingSummarizer 只拼接文本不调 LLM，理论上不会失败；降级后压缩闭环不破，只有「降级也失败」（几乎不可能）才落到 request_final。
+
+### 决策 12：事实证据统一组装与预算（待确认）
+
+**背景**：base system、ProceduralSnapshot、evidence refs 和活跃历史共同占用上下文；loop 逐处拼接容易重复注入、挤掉规则或覆盖 hook 修改。
+
+| 方案 | 优点 | 代价 |
+| --- | --- | --- |
+| loop 分别拼接资源 | 接入直接 | 预算和去重分散，难追查最终输入 |
+| ContextManager 统一组装 | 来源、预算和最终校验集中 | 需要扩展现有组装输入 |
+| 独立 InjectionPolicy/审计框架 | 策略扩展方便 | 增加模块和维护成本 |
+
+**倾向（待确认）**：沿用 ContextManager，loop 只获取资源，不增加文本补丁。context 根据来源节点去除 history 已可见证据，按独立 evidence budget 保留完整条目或带来源的截断摘录；行为预算独立，强制规则不能被事实挤掉。关闭压缩不等于关闭证据预算。
+
+压缩只改变活跃视图，不改变 SessionStore 原始节点或派生覆盖状态。hook 修改必须进入最终组装结果，最终发送前重新校验预算；tokenizer 选择与实际注入审计需确认，不承诺字符估算等于真实 tokens。不预建 TaskState/InjectionPolicy 或注入审计表。
 
 ## 参考分析（开源框架）
 

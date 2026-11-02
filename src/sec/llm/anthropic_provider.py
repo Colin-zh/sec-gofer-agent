@@ -28,6 +28,7 @@ from sec.messages.content import (
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
+    EvidenceMessage,
     StopReason,
     SummaryMessage,
     SystemMessage,
@@ -126,7 +127,7 @@ def _to_anthropic_messages(
             continue
 
         blocks: list[dict[str, Any]] = []
-        if isinstance(message, UserMessage):
+        if isinstance(message, (UserMessage, EvidenceMessage)):
             blocks.append({"type": "text", "text": message.text})
             role = "user"
         elif isinstance(message, AssistantMessage):

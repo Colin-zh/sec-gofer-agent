@@ -32,6 +32,9 @@ result = await run(settings, registry, "助手", "北京几度？")  # runner �
 | | `openai_base_url` | None | 自定义端点（本地/Ollama 等） | `OPENAI_BASE_URL` | P1 |
 | | `anthropic_api_key` | None | Anthropic 密钥 | `ANTHROPIC_API_KEY` | P1 |
 | | `anthropic_model` | `"claude-sonnet-4-5"` | Anthropic 模型名 | `ANTHROPIC_MODEL` | P1 |
+| Embedding | `embedding_base_url` | None | OpenAI 兼容向量 API 根地址 | `EMBEDDING_BASE_URL` | 已实现 |
+| | `embedding_model` | None | 服务实际提供的向量模型名 | `EMBEDDING_MODEL` | 已实现 |
+| | `embedding_api_key` | None | 独立密钥，免鉴权服务可留空 | `EMBEDDING_API_KEY` | 已实现 |
 | 运行 | `max_steps` | 10 | 最大步数（内层模型调用上限） | `SEC_MAX_STEPS` | P1 |
 | | `max_output_tokens` | None | 单次模型调用最大输出 token | `SEC_MAX_OUTPUT_TOKENS` | P1 |
 | | `timeout` | 60.0 | 请求超时（秒） | `SEC_TIMEOUT` | P1 |
@@ -70,12 +73,22 @@ def _build_provider(settings):
     if settings.provider == "openai":
         return OpenAIProvider(...)
     elif settings.provider == "anthropic":
-        raise NotImplementedError("anthropic provider P2 实现")  # 留桩
+        return AnthropicProvider(...)
     else:
         raise ValueError(f"unsupported provider: {settings.provider}")
 ```
 
-P1 只有 openai 可用，anthropic 分支留桩（P2 实现 AnthropicProvider 后填上）。
+当前 runner 已构建 OpenAIProvider / AnthropicProvider，不再是 Anthropic 留桩。
+
+Embedding 使用同一个 Settings，不由宿主另行读取环境变量：
+
+```python
+settings = Settings.from_env()
+embedder = OpenAICompatibleEmbedder.from_settings(settings)
+memory = Memory(embedder, db, provider)
+```
+
+配置缺失不影响仅聊天场景；构造 embedder 时才验证 embedding_base_url/model 必填非空，缺失抛 ValueError。embedding_api_key 不自动回退聊天密钥，timeout 复用 settings.timeout；保持现有 embedding 客户端不自动重试的行为。客户端由宿主关闭，Memory 不接管其生命周期。
 
 ## 关键决策
 

@@ -13,7 +13,7 @@ embedding 默认用固定向量（演示流程，保证检索命中）；
 import asyncio
 
 from sec import Event, EventBus, OpenAIProvider, Settings, ToolRegistry, run
-from sec.memory import Memory, MemoryEntry, SemanticStore
+from sec.cognition import Memory, MemoryEntry, SemanticStore
 from sec.storage import Database
 from sec.storage.models import SemanticRow
 from sec.storage.vector_store import create_vector_store
@@ -54,7 +54,7 @@ async def main() -> None:
         MemoryEntry(
             content="客户A喜欢简短回复",
             type="preference",
-            origin="user",
+            source="user",
             subject="客户A",
         )
     )

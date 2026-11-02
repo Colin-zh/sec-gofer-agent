@@ -11,6 +11,7 @@ from typing import Protocol
 
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 
+from sec.config.settings import Settings
 from sec.exceptions.errors import EmbedderError
 
 type Embedding = tuple[float, ...]
@@ -26,6 +27,20 @@ class Embedder(Protocol):
 
 class OpenAICompatibleEmbedder:
     """OpenAI 兼容 /embeddings 端点实现（覆盖 Ollama / vLLM / 本地服务）。"""
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> OpenAICompatibleEmbedder:
+        """使用统一配置；仅在构造 embedding 客户端时要求端点和模型。"""
+        if not settings.embedding_base_url or not settings.embedding_base_url.strip():
+            raise ValueError("EMBEDDING_BASE_URL is required to configure an embedder")
+        if not settings.embedding_model or not settings.embedding_model.strip():
+            raise ValueError("EMBEDDING_MODEL is required to configure an embedder")
+        return cls(
+            base_url=settings.embedding_base_url,
+            model=settings.embedding_model,
+            api_key=settings.embedding_api_key,
+            timeout=settings.timeout,
+        )
 
     def __init__(
         self,

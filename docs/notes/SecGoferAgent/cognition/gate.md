@@ -1,11 +1,11 @@
 ---
 tags: [memory, design, rag]
-所属模块: src/sec/memory/gate.py
+所属模块: src/sec/cognition/gate.py
 ---
 
 # 记忆门控设计
 
-> 对应源码：`src/sec/memory/gate.py`（P3 实现）
+> 对应源码：`src/sec/cognition/gate.py`（P3 实现）
 
 ## 职责（先看这个）
 
@@ -20,7 +20,7 @@ gate = MemoryGate(provider)
 decision = await gate.decide("查一下我的订单")   # → (retrieve=True, query="订单状态")
 decision = await gate.decide("你好")             # → (retrieve=False, query="")
 # 写方向（新增）
-result = await gate.evaluate(candidate, existing)  # → (action="write", reason=...)
+result = gate.evaluate(candidate, related)  # 同步结构化判断
 ```
 
 ## 核心抽象（重点代码 + 说明）
@@ -43,10 +43,11 @@ class MemoryGate:
     async def decide(self, user_text: str) -> MemoryGateDecision:
         # 读方向：LLM 判断这个输入需要记忆吗？检索什么？
 
-    async def evaluate(
-        self, candidate: MemoryEntry, existing: Sequence[MemoryEntry]
+    def evaluate(
+        self, candidate: MemoryEntry,
+        related: tuple[tuple[str, MemoryEntry], ...] = (),
     ) -> WriteGateDecision:
-        # 写方向：LLM 判断候选记忆与已有记忆的关系（新颖性评估）
+        # 写方向：比较首条相关记忆的内容与来源；语义矛盾判断后置
 ```
 
 ## 关键决策
@@ -69,6 +70,8 @@ class MemoryGate:
 
 **一个 gate 两个方向**：读方向省检索成本，写方向防重复写入。写方向在 [[consolidation]] 提取候选后、写入前调用。
 
+常驻 [[procedural]] 文件规则和显式选中技能的加载是独立路径，不受 retrieve 决策控制，也不经本 gate 自动更新。
+
 ### 决策 3：新颖性四分类（write / skip / update / conflict）
 
 | action | 含义 | 处理 |
@@ -82,11 +85,33 @@ class MemoryGate:
 
 ```
 candidate vs existing：
-  - 向量相似度 > 0.95（幂等）→ skip（不写）
+  - 同 subject+type 且内容逐字相同 → skip（不写）
+  - 内容相同但旧来源是 assistant、新来源是 user → update（确认升级）
   - 同 subject+type 但内容变化   → update（supersede 旧）
-  - 同 subject+type 但语义矛盾   → conflict（冲突处理）
+  - 语义矛盾独立判定 → conflict（目标，当前不产生）
   - 全新                        → write（写入）
 ```
+
+向量相似度 > 0.95 的去重由 [[semantic]] 的 add 承担，不在 gate.evaluate 内计算。当前 evaluate 仅比较 related 首条；完整语义关系识别及多条冲突处理后置。
+
+### 决策 4：门控、维护准入与注入预算分工（待确认）
+
+**背景**：是否检索、是否写入、何时整理、哪些证据进入上下文是不同判断，集中进 Gate 会扩大职责。
+
+| 方案 | 优点 | 代价 |
+| --- | --- | --- |
+| Gate 统一四种判断 | 一个入口 | 混合业务计数、模型判断与 prompt 预算 |
+| 各模块承担已有职责 | 控制流清楚，避免额外模型调用 | 需明确模块边界 |
+| 四套 Gate 类 | 分工独立 | 增加抽象与阅读成本 |
+
+**倾向（待确认）**：沿用读 decide / 写 evaluate：
+
+- 整理准入是 Memory 的触发条件，不调用 LLM；[[记忆总览#决策 4：整理按什么单位触发]] 已确认按完整用户 turn，具体阈值仍待确认。
+- 「上下文注入筛选」由 ContextManager 做去重和预算，不在这里组装 prompt。
+- 写 gate 看全部同 scope 相关候选；同 subject/type 或高相似度不是覆盖理由，不确定交 [[conflict]] 待确认。
+- 读 gate 的非法响应要显式错误；scope 来自宿主，不能由模型扩大；关闭读 gate 不影响 Procedural。
+
+层选择/自然语言时间规划需独立确认；倾向宿主明确传 scope/session/time_range/recent_limit，不先建设 RetrievalPlan。
 
 ## 参考分析
 

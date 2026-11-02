@@ -43,12 +43,19 @@ class SessionSnapshot:
 
 ```python
 class SessionStoreProtocol(Protocol):
+    @property
+    def database(self) -> Database | None: ...
     async def create_session(self, session_id, status="idle") -> None: ...
     async def load(self, session_id) -> SessionSnapshot | None: ...
     async def append(self, session_id, expected_version, entries, active_leaf_id) -> int: ...
     async def delete(self, session_id, expected_version) -> None: ...
     async def update_status(self, session_id, status) -> None: ...
     async def update_active_leaf(self, session_id, expected_version, active_leaf_id) -> int: ...
+    async def update_metadata(
+        self, session_id: str, expected_version: int, entry_id: str,
+        metadata: dict[str, Any], *, transaction: AsyncSession | None = None,
+        expected_metadata: dict[str, Any] | None = None,
+    ) -> int: ...
 ```
 
 只规定「能干什么」（建会话、加载树、追加节点批次、删除），不规定怎么实现。
@@ -126,6 +133,20 @@ def create_store(settings: Settings, backend: str | None = None) -> SessionStore
 | B. update_active_leaf 单独持久化 | fork 时立即更新 active_leaf_id | 切换即时落盘 | 多一个操作 |
 
 **选择 B**。fork 切换 `active_leaf_id` 后立即持久化（乐观锁），崩溃恢复时 active_leaf 正确指向新分支。
+
+## turn 标记持久化契约
+
+`update_metadata` 已支持同一 Database 的调用方 AsyncSession：事务内完成版本校验和 consolidated 标记写入，不自行 commit；原独立调用仍自行提交。`store.database` 在 SQL 后端返回构造时传入的同一个 Database 对象，内存后端返回 None，供维护调用方做 `is` 身份校验。SQL 后端拒绝其他引擎的 transaction；内存后端传 transaction 明确抛 ValueError，不模拟两次提交。事务提交成功后由维护调用方同步 Session，接入流程见 [[记忆总览#维护操作与 hook 接入]]。
+
+**已有事实**：load 返回全部树节点，Session.collect 负责活跃路径排序；数据库 append 当前逐消息调用，事务内更新版本/active_leaf、插入节点和累加模型 token usage，不是只在完整 turn 后落盘。
+
+核心设计统一见 [[记忆总览#决策 5：怎样记录已经整理的来源（已确认）]]。来源读取复用 load + Session.collect；任务起点随 user append 保存，正常结束后更新既有节点框架 metadata。
+
+`update_metadata(session_id, expected_version, entry_id, metadata, *, transaction=None, expected_metadata=None) -> int` 在原有 metadata 上浅合并传入键并返回 `expected_version + 1`。校验 session/entry/expected_version，修改 JSON metadata 并递增 version，不改正文、parent、first_kept_id、active_leaf、status 或 usage；SQL/内存一致。版本冲突沿用 VersionConflictError，节点缺失或不属于会话抛 ValueError，失败不递增版本。
+
+`expected_metadata` 是可选的逐键精确相等前置条件：每个键必须存在且值等于期望值；未提供的键不检查。嵌套对象按整体相等检查，不递归部分匹配，缺失键不等同 None。用 `expected_metadata={"sec.turn": original_turn}` 防止已读来源的框架标记被覆盖；不一致抛 VersionConflictError。SQL 在版本更新取得写锁后检查来源，使用保存点保证校验失败即使被调用方捕获也不残留版本变更；SQLite 先执行无变化 DML 启动真实外层事务，保证外层 rollback 生效。事务内刷新消息并 flush，保留原 JSON 中其余字段；不新增表、事件存储或 Memory 依赖。
+
+维护调用方先用 `update_metadata(..., expected_metadata=end.message.metadata, transaction=transaction)` 校验来源并递增版本，再通过 [[vector_store]] 写入事实/索引；事实与覆盖在同一事务提交，失败整体回滚。整理成功状态由维护操作写入，hook 接入与来源策略统一见 [[记忆总览#维护操作与 hook 接入]]，本层不重复选型。验证重启往返、版本冲突、更新失败和 usage 不重复；内存后端不承诺跨进程恢复。
 
 ## 参考分析（开源框架）
 

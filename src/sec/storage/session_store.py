@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
 from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.exceptions.errors import VersionConflictError
 from sec.messages.message import (
@@ -49,6 +50,9 @@ class SessionSnapshot:
 class SessionStoreProtocol(Protocol):
     """会话存储抽象协议。"""
 
+    @property
+    def database(self) -> Database | None: ...
+
     async def create_session(self, session_id: str, status: str = "idle") -> None: ...
     async def load(self, session_id: str) -> SessionSnapshot | None: ...
     async def append(
@@ -62,6 +66,16 @@ class SessionStoreProtocol(Protocol):
     async def update_status(self, session_id: str, status: str) -> None: ...
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
+    ) -> int: ...
+    async def update_metadata(
+        self,
+        session_id: str,
+        expected_version: int,
+        entry_id: str,
+        metadata: dict[str, Any],
+        *,
+        transaction: AsyncSession | None = None,
+        expected_metadata: dict[str, Any] | None = None,
     ) -> int: ...
 
 
@@ -81,6 +95,10 @@ class SessionStore:
             self._store = DatabaseSessionStore(database)
         else:
             raise ValueError(f"unsupported backend: {backend!r}")
+
+    @property
+    def database(self) -> Database | None:
+        return self._store.database
 
     async def create_session(self, session_id: str, status: str = "idle") -> None:
         return await self._store.create_session(session_id, status)
@@ -108,6 +126,25 @@ class SessionStore:
     ) -> int:
         return await self._store.update_active_leaf(session_id, expected_version, active_leaf_id)
 
+    async def update_metadata(
+        self,
+        session_id: str,
+        expected_version: int,
+        entry_id: str,
+        metadata: dict[str, Any],
+        *,
+        transaction: AsyncSession | None = None,
+        expected_metadata: dict[str, Any] | None = None,
+    ) -> int:
+        return await self._store.update_metadata(
+            session_id,
+            expected_version,
+            entry_id,
+            metadata,
+            transaction=transaction,
+            expected_metadata=expected_metadata,
+        )
+
 
 class DatabaseSessionStore:
     """SQLAlchemy 实现（生产，落盘，多实例共享）。"""
@@ -115,10 +152,79 @@ class DatabaseSessionStore:
     def __init__(self, db: Database) -> None:
         self._db = db
 
+    @property
+    def database(self) -> Database:
+        return self._db
+
     async def create_session(self, session_id: str, status: str = "idle") -> None:
         async with self._db.session() as s:
             s.add(SessionRow(id=session_id, version=0, status=status))
             await s.commit()
+
+    async def update_metadata(
+        self,
+        session_id: str,
+        expected_version: int,
+        entry_id: str,
+        metadata: dict[str, Any],
+        *,
+        transaction: AsyncSession | None = None,
+        expected_metadata: dict[str, Any] | None = None,
+    ) -> int:
+        if transaction is not None:
+            async with self._db.session() as owned:
+                if transaction.get_bind() is not owned.get_bind():
+                    raise ValueError("transaction belongs to a different Database")
+            return await self._update_metadata(
+                transaction, session_id, expected_version, entry_id, metadata, expected_metadata
+            )
+        async with self._db.session() as s:
+            version = await self._update_metadata(
+                s, session_id, expected_version, entry_id, metadata, expected_metadata
+            )
+            await s.commit()
+        return version
+
+    async def _update_metadata(
+        self,
+        s: AsyncSession,
+        session_id: str,
+        expected_version: int,
+        entry_id: str,
+        metadata: dict[str, Any],
+        expected_metadata: dict[str, Any] | None,
+    ) -> int:
+        if s.get_bind().dialect.name == "sqlite":
+            # sqlite 的 legacy 模式不会为 SAVEPOINT 启动外层事务；先执行无变化 DML。
+            await s.execute(
+                update(SessionRow)
+                .where(SessionRow.id == session_id, SessionRow.version == expected_version)
+                .values(version=SessionRow.version)
+            )
+        # 保存点保证调用方捕获校验错误后也不会误提交递增的版本。
+        async with s.begin_nested():
+            result = cast(
+                CursorResult[Any],
+                await s.execute(
+                    update(SessionRow)
+                    .where(
+                        SessionRow.id == session_id,
+                        SessionRow.version == expected_version,
+                    )
+                    .values(version=SessionRow.version + 1)
+                ),
+            )
+            if result.rowcount == 0:
+                raise VersionConflictError(f"version conflict for session {session_id!r}")
+            row = await s.get(MessageRow, entry_id, populate_existing=True)
+            if row is None or row.session_id != session_id:
+                raise ValueError(f"unknown entry {entry_id!r} in session {session_id!r}")
+            message = message_from_dict(json.loads(row.content))
+            _check_expected_metadata(message.metadata, expected_metadata)
+            updated = replace(message, metadata={**message.metadata, **metadata})
+            row.content = json.dumps(message_to_dict(updated), ensure_ascii=False)
+            await s.flush()
+        return expected_version + 1
 
     async def load(self, session_id: str) -> SessionSnapshot | None:
         async with self._db.session() as s:
@@ -261,9 +367,37 @@ class InMemorySessionStore:
         ] = {}  # id -> (version, status, active_leaf)
         self._entries: dict[str, dict[str, SessionEntry]] = {}  # session_id -> {entry_id: entry}
 
+    @property
+    def database(self) -> None:
+        return None
+
     async def create_session(self, session_id: str, status: str = "idle") -> None:
         self._sessions[session_id] = (0, status, None)
         self._entries[session_id] = {}
+
+    async def update_metadata(
+        self,
+        session_id: str,
+        expected_version: int,
+        entry_id: str,
+        metadata: dict[str, Any],
+        *,
+        transaction: AsyncSession | None = None,
+        expected_metadata: dict[str, Any] | None = None,
+    ) -> int:
+        if transaction is not None:
+            raise ValueError("in-memory session store does not support SQL transactions")
+        meta = self._sessions.get(session_id)
+        if meta is None or meta[0] != expected_version:
+            raise VersionConflictError(f"version conflict for session {session_id!r}")
+        entry = self._entries[session_id].get(entry_id)
+        if entry is None:
+            raise ValueError(f"unknown entry {entry_id!r} in session {session_id!r}")
+        _check_expected_metadata(entry.message.metadata, expected_metadata)
+        message = replace(entry.message, metadata={**entry.message.metadata, **metadata})
+        self._entries[session_id][entry_id] = replace(entry, message=message)
+        self._sessions[session_id] = (expected_version + 1, meta[1], meta[2])
+        return expected_version + 1
 
     async def load(self, session_id: str) -> SessionSnapshot | None:
         meta = self._sessions.get(session_id)
@@ -326,6 +460,15 @@ class InMemorySessionStore:
             raise VersionConflictError(f"version conflict for session {session_id!r}")
         self._sessions[session_id] = (version + 1, status, active_leaf_id)
         return version + 1
+
+
+def _check_expected_metadata(
+    metadata: dict[str, Any], expected_metadata: dict[str, Any] | None
+) -> None:
+    if expected_metadata is not None and any(
+        key not in metadata or metadata[key] != value for key, value in expected_metadata.items()
+    ):
+        raise VersionConflictError("source metadata changed")
 
 
 def create_store(settings: Any, backend: str | None = None) -> SessionStore:
