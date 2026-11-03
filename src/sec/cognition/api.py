@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Any, Literal, cast
 
 from sec.cognition.conflict import ConflictResolver
 from sec.cognition.consolidation import ConsolidationResult, MemoryConsolidator
-from sec.cognition.episodic import EpisodicRecord, EpisodicStore
+from sec.cognition.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
+from sec.cognition.evidence import EvidenceBundle, EvidenceRef
 from sec.cognition.gate import MemoryGate
 from sec.cognition.procedural import ProceduralStore
-from sec.cognition.retriever import EvidenceBundle, Retriever
-from sec.cognition.semantic import MemoryEntry, SemanticStore
-from sec.exceptions.errors import SecError
+from sec.cognition.semantic import MemoryEntry, MemoryHit, SemanticStore
+from sec.exceptions.errors import KeywordSyncError, SecError
 from sec.llm.base import ModelProvider
 from sec.llm.embedding import Embedder
 from sec.messages.message import AnyMessage
+from sec.retrieval import Retriever, SearchFilters, SearchHit
 from sec.session.session import Session
 from sec.storage.engine import Database
+from sec.storage.keyword_store import create_keyword_index
 from sec.storage.models import EpisodicRow, SemanticRow
 from sec.storage.session_store import SessionEntry, SessionStore
 from sec.storage.vector_store import Vector, create_vector_store
@@ -77,10 +81,16 @@ class Memory:
         backend: str = "sqlite",
         procedural: ProceduralStore | None = None,
     ) -> None:
-        semantic = SemanticStore(create_vector_store(embedder, db, SemanticRow, backend))
-        episodic = EpisodicStore(create_vector_store(embedder, db, EpisodicRow, backend))
+        keyword_index = create_keyword_index(db, backend)
+        self._keyword_index = keyword_index
+        semantic = SemanticStore(
+            create_vector_store(embedder, db, SemanticRow, backend), keyword_index
+        )
+        episodic = EpisodicStore(
+            create_vector_store(embedder, db, EpisodicRow, backend), keyword_index
+        )
         self._gate = MemoryGate(provider)
-        self._retriever = Retriever(semantic, episodic)
+        self._retriever = Retriever.hybrid([semantic, episodic], keyword_index=keyword_index)
         self._semantic = semantic
         self._conflict = ConflictResolver()
         self._consolidator = MemoryConsolidator(provider, semantic, self._gate, self._conflict)
@@ -100,13 +110,18 @@ class Memory:
         *,
         scope: str | None = None,
     ) -> EvidenceBundle:
-        """读方向：gate 门控 → 并行检索 → 聚合为证据。"""
+        """读方向：gate 门控 → 检索策略 → 跨源融合 → 聚合为证据。"""
         if scope is not None and not scope.strip():
             raise ValueError("memory scope must be nonempty")
         decision = await self._gate.decide(query)
         if not decision.retrieve:
             return EvidenceBundle(status="empty")
-        return await self._retriever.retrieve(decision.query, top_k, scope=scope)
+        hits = await self._retriever.retrieve(
+            decision.query, top_k=top_k, filters=SearchFilters(scope=scope)
+        )
+        if not hits:
+            return EvidenceBundle(status="empty")
+        return _to_bundle(hits)
 
     async def remember(
         self,
@@ -151,6 +166,9 @@ class Memory:
                     )
                 )
         except Exception as exc:
+            if isinstance(exc, KeywordSyncError):
+                stage = "keyword"
+                logging.warning("memory keyword sync failed: %s", exc)
             raise MemoryMaintenanceError(
                 MaintenanceResult(
                     session.id,
@@ -228,6 +246,8 @@ class Memory:
         """事务提交：更新覆盖标记 + 写 Episodic + 写 Semantic，提交后同步内存。"""
         marker = {**end.message.metadata["sec.turn"], "consolidated": True, "scope": scope}
         metadata = {**end.message.metadata, "sec.turn": marker}
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
         async with self._db.session() as transaction:
             version = await store.update_metadata(
                 session.id,
@@ -244,3 +264,63 @@ class Memory:
         session.version = version
         session.entries[end.id] = replace(end, message=replace(end.message, metadata=metadata))
         return MaintenanceTurnResult(start_entry_id, end.id, len(records), result)
+
+
+def _to_bundle(hits: list[SearchHit]) -> EvidenceBundle:
+    """把跨源融合的 SearchHit 转回记忆证据分组（EvidenceBundle 结构不变）。"""
+    semantic_memories = tuple(
+        MemoryHit(id=h.id, entry=_to_memory_entry(h), score=h.score)
+        for h in hits
+        if h.source_kind == "semantic"
+    )
+    episodic_records = tuple(
+        EpisodicHit(id=h.id, record=_to_episodic_record(h), score=h.score)
+        for h in hits
+        if h.source_kind == "episodic"
+    )
+    refs = tuple(
+        EvidenceRef(
+            source_kind=cast(Any, h.source_kind),
+            source_id=h.id,
+            content=h.content,
+            score=h.score,
+            source_version=h.metadata.get("document_version"),
+            locator=h.metadata.get("locator"),
+        )
+        for h in hits
+    )
+    return EvidenceBundle(
+        status="ok",
+        semantic_memories=semantic_memories,
+        episodic_records=episodic_records,
+        refs=refs,
+    )
+
+
+def _to_memory_entry(h: SearchHit) -> MemoryEntry:
+    m = h.metadata
+    return MemoryEntry(
+        content=h.content,
+        type=m.get("type", "fact"),
+        source=m.get("source", "user"),
+        event_id=m.get("event_id"),
+        confidence=m.get("confidence", "high"),
+        subject=m.get("subject"),
+        scope=m.get("scope", "default"),
+        expires_at=m.get("expires_at"),
+        supersedes=tuple(json.loads(m.get("supersedes", "[]"))),
+    )
+
+
+def _to_episodic_record(h: SearchHit) -> EpisodicRecord:
+    m = h.metadata
+    return EpisodicRecord(
+        session_id=m.get("session_id", ""),
+        entry_id=m.get("entry_id", ""),
+        text=h.content,
+        kind=m.get("kind", "message"),
+        source=m.get("source", "user"),
+        scope=m.get("scope", "default"),
+        chunk_index=m.get("chunk_index", 0),
+        expires_at=m.get("expires_at"),
+    )

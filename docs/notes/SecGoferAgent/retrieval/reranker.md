@@ -19,18 +19,16 @@ hits = await reranker.rerank(query, top50)   # 精排取 top 5
 ## 核心抽象（重点代码 + 说明）
 
 ```python
-class Reranker(Protocol):
-    async def rerank(self, query: str, hits: list[VectorHit]) -> list[VectorHit]: ...
-
-class IdentityReranker(Reranker):
+# Reranker 协议在 [[types]]（4 协议集中）；reranker.py 只留实现
+class IdentityReranker:
     """P3：原样返回（不重排）。"""
-    async def rerank(self, query, hits):
-        return hits
+    async def rerank(self, query: str, result: SearchResult) -> SearchResult:
+        return result
 
-class LlmReranker(Reranker):
+class LlmReranker:
     """后置：LLM 逐对打分重排（精确，但慢，只对 top K）。"""
 
-class CrossEncoderReranker(Reranker):
+class CrossEncoderReranker:
     """后置：Cross-Encoder 模型打分（比 LLM 快，比向量精确）。"""
 ```
 
@@ -48,6 +46,6 @@ class CrossEncoderReranker(Reranker):
 ## 相关
 
 - [[vector_store]]（粗召回）
-- [[retriever]]（记忆检索，可选传 reranker）
+- [[api]]（记忆检索，可选传 reranker）
 - [[记忆总览]]
 - [[检索总览]]

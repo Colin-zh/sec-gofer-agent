@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from sec.cognition.episodic import EpisodicHit
+from sec.cognition.semantic import MemoryHit
+
+EvidenceStatus = Literal["ok", "empty", "failed"]
+
 
 @dataclass(frozen=True, slots=True)
 class EvidenceRef:
@@ -19,3 +24,13 @@ class EvidenceRef:
     score: float  # 相似度
     source_version: str | None = None  # 知识版本（knowledge 时）
     locator: str | None = None  # 定位（knowledge 时：section/page/offset）
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceBundle:
+    """检索聚合出的证据分组。"""
+
+    status: EvidenceStatus  # ok=命中 / empty=没命中 / failed=失败
+    semantic_memories: tuple[MemoryHit, ...] = ()  # 语义记忆证据
+    episodic_records: tuple[EpisodicHit, ...] = ()  # 情景记录证据
+    refs: tuple[EvidenceRef, ...] = ()  # 统一证据引用（source_kind 区分记忆/知识）

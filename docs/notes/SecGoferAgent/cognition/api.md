@@ -9,7 +9,7 @@ tags: [memory, design, rag]
 
 ## 职责（先看这个）
 
-**Memory = 记忆统一门面（事实记忆 + 程序记忆），对外唯一入口**：封装 [[gate]]、[[retriever]]、[[semantic]]、[[episodic]]，以及 [[consolidation]] / [[conflict]] 的语义写入闭环；程序记忆（[[procedural]]）作为可选属性整合，`load` / `maintain` 从 `memory.procedural` 取。[[knowledge]] 文档导入是独立入口，后置决定是否整合。
+**Memory = 记忆统一门面（事实记忆 + 程序记忆），对外唯一入口**：封装 [[gate]]、[[api]]、[[semantic]]、[[episodic]]，以及 [[consolidation]] / [[conflict]] 的语义写入闭环；程序记忆（[[procedural]]）作为可选属性整合，`load` / `maintain` 从 `memory.procedural` 取。[[knowledge]] 文档导入是独立入口，后置决定是否整合。
 
 ```python
 memory = Memory(embedder, db, provider, procedural=procedural_store)
@@ -69,12 +69,12 @@ maintain 与 remember 共享 Consolidator 的提取和候选处理逻辑；maint
 ```python
 class Memory:
     def __init__(self, embedder, db, provider, *, backend="sqlite"):
-        # 内部组装：semantic / episodic / gate / retriever / conflict / consolidator
+        # 内部组装：keyword_index / semantic / episodic / gate / retriever / conflict / consolidator
 
     async def retrieve(self, query: str, top_k: int = 5) -> EvidenceBundle:
         # 1. gate.decide(query) → 要不要检索 + 提炼 query
-        # 2. retriever.retrieve(query) → 并行检索 semantic + episodic
-        # 3. 返回聚合结果
+        # 2. Retriever.hybrid（默认三路：BM25 + 向量 + 时间 → RRF）
+        # 3. _to_bundle 把 SearchHit 转回 EvidenceBundle（结构不变）
 
     async def remember(self, messages: list[AnyMessage]) -> ConsolidationResult:
         # 从对话提取候选，经 gate / conflict 写入 semantic
@@ -91,8 +91,8 @@ class Memory:
 ```text
 读：   memory.retrieve(query)
         → gate.decide（要不要检索 + 提炼 query）
-        → retriever.retrieve（并行检索 semantic + episodic）
-        → EvidenceBundle（semantic_memories + episodic_records + refs）
+        → Retriever.hybrid（三路 RRF：BM25 + 向量 + 时间）
+        → SearchHit → _to_bundle → EvidenceBundle（结构不变）
 
 写：   memory.remember(messages)
         → consolidator.consolidate
@@ -177,7 +177,12 @@ maintain(session, store, *, scope) → MaintenanceResult。来源取自 Session.
 - retrieve 在 gate 判定无需检索时返回 status="empty"；通过后查询 Semantic/Episodic。
 - remember 由宿主显式调用；自动接入调用 maintain，建立原始节点 Episodic 索引与 Semantic 整理覆盖，不修改用户规则文件。
 - ConsolidationResult 提供汇总和逐条写入明细；提取失败与非法结果明确传播，合法 entries=[] 才是空候选，具体边界见 [[consolidation]]。
-- Retriever 的单层失败当前会被转为空结果，没有完整失败报告，见 [[retriever]] 的实现差距。
+- 检索策略层（[[检索总览]]）已记录 `failed_branches`，但 `Memory._to_bundle` 尚未把部分失败透出为 partial/failed（全空才 empty），见 [[api]] 的实现差距。
+
+### 失败可观测（写入侧）
+
+- `add`/`add_prepared` 把「向量 + BM25」放同一事务，BM25 失败抛 `KeywordSyncError`，整体回滚（无「向量有、BM25 无」半成品）。
+- `maintain` 捕获 `KeywordSyncError` 时 stage 细分 `"keyword"`（区分「向量失败 commit」vs「BM25 失败 keyword」）+ `logging.warning` 记录。
 - 文件行为资源使用 run(procedural=..., procedural_context=...)，不因 Memory gate 关闭而跳过。
 
 ## 参考分析
@@ -191,7 +196,7 @@ maintain(session, store, *, scope) → MaintenanceResult。来源取自 Session.
 ## 相关
 
 - [[gate]]（门控，内部组件）
-- [[retriever]]（检索器，内部组件）
+- [[api]]（检索器，内部组件）
 - [[semantic]] / [[episodic]]（存储，内部组件）
 - [[记忆总览]]（架构导航）
 - [[consolidation]] / [[conflict]]（已实现的语义写入）

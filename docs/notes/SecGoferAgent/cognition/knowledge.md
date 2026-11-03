@@ -50,11 +50,13 @@ class KnowledgeChunk:    # 知识块（检索单位；chunk_id = 存储主键，
     valid_until: float | None = None
 
 class Knowledge:
-    def __init__(self, vector_store: VectorStore, db: Database): ...
-    async def ingest(self, document: Document, *, chunk_size=800) -> int: ...  # 切分 + 嵌入 + 索引（content_hash 列精确去重）
-    async def retrieve(self, query, *, top_k, corpus=None) -> tuple[KnowledgeHit, ...]: ...
+    def __init__(self, vector_store: VectorStore, db: Database, keyword_index: KeywordIndex | None = None): ...
+    async def ingest(self, document: Document, *, chunk_size=800) -> int: ...  # 切分 + 嵌入 + 索引（content_hash 列精确去重 + keyword 同步）
+    async def vector_search(self, query, top_k, filters) -> list[SearchHit]: ...  # 读（Source 协议，corpus 过滤进 SQL WHERE）
     async def version(self, document_id: str, new_version: str) -> None: ...  # 当前尝试检索旧块并标过期，不发布新版本
 ```
+
+> **读写分离**：`retrieve` 已删除——读检索走 `vector_search`（Source 协议，corpus 过滤进召回，不再「先全库 top_k 再后置过滤」）；知识作为第三路 source 可显式接入 [[api]]（retrieval）的 Retriever。
 
 ## 关键决策
 
@@ -133,7 +135,7 @@ scope/corpus/version 先过滤再召回，返回真实 offset/行/页定位。�
 | 规范/事实问题 | knowledge 优先，memory 补充个性化 |
 | 偏好/历史问题 | memory 优先，knowledge 不适用 |
 
-[[evidence]] 已定义统一 EvidenceRef；KnowledgeHit.to_ref() 使用 source_kind="knowledge"，携带块 ID、文本、分数、document_version 和 locator。引用转换已实现，但 [[retriever]] / [[loop]] 尚未统一查询和注入 Knowledge，下表优先级融合仍是后续设计，不是当前排序行为。
+[[evidence]] 已定义统一 EvidenceRef；KnowledgeHit.to_ref() 使用 source_kind="knowledge"，携带块 ID、文本、分数、document_version 和 locator。引用转换已实现，但 [[api]] / [[loop]] 尚未统一查询和注入 Knowledge，下表优先级融合仍是后续设计，不是当前排序行为。
 
 [[procedural]] 的文件规则/技能不进入本知识检索路径，也不因为知识资料包含步骤就自动成为已采纳的行为指令。
 

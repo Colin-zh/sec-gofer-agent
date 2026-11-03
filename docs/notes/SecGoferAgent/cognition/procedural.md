@@ -264,7 +264,7 @@ SkillSource 已支持本地目录发现、SKILL.md 元数据解析及受限包�
 
 - 已替换未接入运行流程的 ProceduralStore / ProceduralHit / ProceduralType 原型及对应公共导出。调用方使用 Procedural、UserProfile、ExecutionRules、SkillSource 等文件 API；ProceduralBlock 也改为文件快照结构，不再有 type/scope 向量字段。
 - 已移除旧向量方案的 ORM 定义；Procedural 使用文件资源，不创建 procedural 数据库表。项目处于开发阶段，不提供旧向量数据迁移或兼容层。
-- 规则/技能不接入 [[retriever]] 的事实证据流；未来若需要 EvidenceRef 或持久化审计，单独设计。
+- 规则/技能不接入 [[api]] 的事实证据流；未来若需要 EvidenceRef 或持久化审计，单独设计。
 - 三类资源的授权维护、版本发布与本地外挂包发现/使用已实现。自主技能学习、多级规则冲突裁决、规模化索引和运行时自主选择技能工具仍后置。
 
 ## 相关

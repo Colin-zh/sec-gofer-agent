@@ -237,11 +237,8 @@ class MemoryConsolidator:
         if embedding is not None and transaction is not None:
             hits = await self._semantic.search_prepared(candidate, embedding, transaction)
         else:
-            hits = await self._semantic.search(
-                candidate.content,
-                top_k=5,
-                type=candidate.type,
-                scope=candidate.scope,
+            hits = await self._semantic.search_related(
+                candidate.content, candidate.type, candidate.scope
             )
         return tuple(
             (h.id, h.entry)

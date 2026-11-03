@@ -16,7 +16,7 @@ from sec.cognition.consolidation import (
     MemoryConsolidator,
 )
 from sec.cognition.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
-from sec.cognition.evidence import EvidenceRef
+from sec.cognition.evidence import EvidenceBundle, EvidenceRef
 from sec.cognition.gate import MemoryGate, MemoryGateDecision, WriteGateDecision
 from sec.cognition.knowledge import Document, Knowledge, KnowledgeChunk, KnowledgeHit
 from sec.cognition.procedural import (
@@ -37,7 +37,6 @@ from sec.cognition.procedural import (
     SkillSource,
     UserProfile,
 )
-from sec.cognition.retriever import EvidenceBundle, Retriever
 from sec.cognition.semantic import (
     Confidence,
     MemoryEntry,
@@ -56,7 +55,6 @@ __all__ = [
     "SemanticStore",
     "EpisodicStore",
     "MemoryGate",
-    "Retriever",
     "ConflictResolver",
     "MemoryConsolidator",
     "Knowledge",

@@ -34,8 +34,10 @@ class VectorStore(Protocol):
     async def prepare(self, content: str) -> Vector: ...
     async def add(
         self, content: str, *, type: str, scope: str = "default",
-        expires_at: float | None = None, **extra: Any,
+        expires_at: float | None = None, transaction: AsyncSession | None = None,
+        **extra: Any,
     ) -> str: ...
+    def session(self) -> Any: ...  # 底层数据库会话（供包「向量+BM25」同一事务）
     async def add_prepared(
         self, content: str, embedding: Vector, *, transaction: AsyncSession,
         type: str, scope: str = "default", expires_at: float | None = None,
@@ -44,14 +46,22 @@ class VectorStore(Protocol):
     async def search(
         self, query: str, top_k: int = 5, *, type: str | None = None,
         scope: str | None = None, source: str | None = None,
-        session_id: str | None = None, transaction: AsyncSession | None = None,
+        session_id: str | None = None, corpus: str | None = None,
+        document_id: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
     async def search_by_embedding(
         self, embedding: Vector, top_k: int = 5, *, scope: str | None = None,
         type: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
         # 幂等判断用：写入时向量化后，检索 top1 判相似度（见 [[semantic]] 决策 2）
-    async def delete(self, id) -> None: ...
+    async def recent(
+        self, top_k: int = 5, *, type: str | None = None,
+        scope: str | None = None, source: str | None = None,
+        session_id: str | None = None, corpus: str | None = None,
+        document_id: str | None = None, transaction: AsyncSession | None = None,
+    ) -> list[VectorHit]: ...
+        # 时间召回：ORDER BY updated_at DESC，score=0（纯排名，供 [[branch]] 的 TimeBranch）
+    async def delete(self, id, transaction: AsyncSession | None = None) -> None: ...
     async def update(
         self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any,
     ) -> None: ...
@@ -146,9 +156,11 @@ SQLite `prepare` 归一化，`search` 时点积即余弦；native `prepare` 保�
 
 在现有接口扩展，不增加过滤框架。Episodic 唯一键为 `(scope, session_id, entry_id, kind)`；`add_prepared` 在调用方事务内检查来源，已存在返回原 ID（包括过期记录），不覆盖原内容。SQLite/PostgreSQL 插入使用来源唯一键 `ON CONFLICT DO NOTHING` 并查询既有 ID，避免普通 `add` 竞争插入时因来源重复抛 IntegrityError。普通 `add` 委托 `add_prepared`，重复来源同样幂等。并发维护调用方仍必须先用同一事务的 SessionStore 版本校验串行化同一来源会话，保证事实和覆盖的整体一致性；数据库锁冲突/高隔离级别序列化失败仍需调用方处理。
 
-`search` 的 type/scope/source/session_id/过期过滤均在排名/top-k 前执行；没有来源节点、额外时间范围或状态过滤 API。非 Episodic 表传 session_id 抛 ValueError，不静默扩大查询范围。原生查询显式选择所有 metadata 列。
+`search` 的 type/scope/source/session_id/corpus/document_id/过期过滤均在排名/top-k 前执行；没有来源节点、额外时间范围或状态过滤 API。非 Episodic 表传 session_id 抛 ValueError，非 Knowledge 表传 corpus/document_id 抛 ValueError，不静默扩大查询范围。原生查询显式选择所有 metadata 列。
 
-`prepare` 在事务外调用 embedding；`add_prepared` 不调用 embedding，不 commit。`update`、`search` 和 `search_by_embedding` 可参与同一 Database 的 AsyncSession，读取未提交变化；不传 transaction 时保留独立会话行为。其他数据库的 transaction 抛 ValueError。`search` 自身仍会向量化查询；持锁期间重评估相关事实应使用 `search_by_embedding(embedding, scope=scope, type=type, transaction=transaction)`，不调用 embedding 模型，scope/type/过期过滤先于 top-k。SQLite 和 native 实现支持同一接口。`delete` 保持原接口，不参与外部事务。
+`recent` 是时间召回：复用 `_load_rows` 的过滤逻辑 + `ORDER BY updated_at DESC` + `limit top_k`，返回 `score=0`（纯排名，RRF 只看 rank）。
+
+`add` / `delete` 支持 `transaction` 参数参与外部事务（供 Store 把「向量 + BM25」放同一事务，失败整体回滚）；`session()` 暴露底层会话。`prepare` 在事务外调用 embedding；`add_prepared` 不调用 embedding，不 commit。`update`、`search` 和 `search_by_embedding` 可参与同一 Database 的 AsyncSession，读取未提交变化；不传 transaction 时保留独立会话行为。其他数据库的 transaction 抛 ValueError。`search` 自身仍会向量化查询；持锁期间重评估相关事实应使用 `search_by_embedding(embedding, scope=scope, type=type, transaction=transaction)`，不调用 embedding 模型，scope/type/过期过滤先于 top-k。SQLite 和 native 实现支持同一接口。`delete` 保持原接口，不参与外部事务。
 
 ```python
 embedding = await vectors.prepare(content)  # 在持锁之前完成

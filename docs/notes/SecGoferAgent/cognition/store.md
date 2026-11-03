@@ -9,25 +9,58 @@ tags: [memory, design]
 
 ## 职责（先看这个）
 
-**VectorStoreBacked = 基于 VectorStore 的 store 基类**：收敛 [[semantic]] / [[episodic]] 共用的「存储引用 + 预计算向量」，消除重复。
+**VectorStoreBacked = 基于 VectorStore 的 store 基类**：收敛 [[semantic]] / [[episodic]] / [[knowledge]] 共用的「存储引用 + 预计算向量 + 只读召回」。
 
 ```python
 class VectorStoreBacked:
-    def __init__(self, vector_store): self._store = vector_store
-    async def prepare(self, content): return await self._store.prepare(content)
+    kind: str = ""                       # 子类声明：semantic / episodic / knowledge
+    def __init__(self, vector_store, keyword_index=None): self._store = vector_store
+    async def prepare(self, content): ...          # 写方向：预计算向量
+    async def vector_search(self, query, top_k, filters): ...  # 读方向：Source 协议
+    async def keyword_search(self, query, top_k, filters): ... # BM25（委托 keyword_index，未注入返回空）
+    async def time_search(self, top_k, filters): ...           # 时间（委托 VectorStore.recent，score=0）
+    def as_source(self): return self     # 只读检索源句柄
 ```
 
 ## 核心抽象
 
 ```python
 class VectorStoreBacked:
-    def __init__(self, vector_store: VectorStore) -> None:
-        self._store = vector_store   # 底层 VectorStore 引用（子类 add/search 用）
+    kind: str = ""
+
+    def __init__(self, vector_store: VectorStore, keyword_index: KeywordIndex | None = None) -> None:
+        self._store = vector_store
+        self._keyword_index = keyword_index  # BM25 底层（[[keyword_store]]），未注入时 keyword_search 返回空
 
     async def prepare(self, content: str) -> Vector:
-        # 预计算向量（事务外），供 add_prepared/search_prepared 复用，避免重复 embed
+        # 预计算向量（事务外），供 add_prepared 复用，避免重复 embed
         return await self._store.prepare(content)
+
+    def session(self):
+        # 底层数据库会话（供 add 包「向量+BM25」同一事务）
+        return self._store.session()
+
+    async def vector_search(self, query, top_k, filters) -> list[SearchHit]:
+        # 只读向量召回（Source 协议）：过滤进 SQL WHERE，转 SearchHit（source_kind=kind）
+        ...
+
+    async def keyword_search(self, query, top_k, filters) -> list[SearchHit]:
+        # BM25 召回：委托 self._keyword_index.search（未注入返回空，hybrid 缺省降级）
+        ...
+
+    async def time_search(self, top_k, filters) -> list[SearchHit]:
+        # 时间召回：委托 self._store.recent（ORDER BY updated_at DESC，score=0 纯排名）
+        ...
+
+    def as_source(self) -> VectorStoreBacked:
+        return self
 ```
+
+## 职责边界
+
+- **写方向**：`prepare` / 子类 `add` / `add_prepared` / `find_duplicate`（[[semantic]] 专用判重）。
+- **读方向**：`vector_search` / `keyword_search` / `time_search` / `as_source` 实现 [[types]] 的 `Source` 协议，检索决策权在 `retrieval.Retriever`，不在本基类。
+- `kind` 区分记忆层（semantic/episodic/knowledge），检索结果 `SearchHit.source_kind` 由它填充。
 
 ## 关键决策
 

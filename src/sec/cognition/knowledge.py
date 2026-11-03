@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 
 from sec.cognition.evidence import EvidenceRef
+from sec.cognition.store import VectorStoreBacked
 from sec.storage.engine import Database
 from sec.storage.models import KnowledgeRow
 from sec.storage.vector_store import VectorHit, VectorStore
@@ -62,40 +63,56 @@ class KnowledgeHit:
         )
 
 
-class Knowledge:
+class Knowledge(VectorStoreBacked):
     """知识门面（静态知识，录入分路径 ingestion）。
 
     Example:
         kb = Knowledge(create_vector_store(embedder, db, KnowledgeRow), db)
         doc = Document(document_id="handbook", text="发布前需验收。", version="v1")
         n = await kb.ingest(doc, chunk_size=20)         # 切分 + content_hash 幂等
-        hits = await kb.retrieve("发布前检查什么？", top_k=3)
         await kb.version("handbook", "v2")               # 旧版本归档
     """
 
+    kind = "knowledge"
+
     def __init__(self, vector_store: VectorStore, db: Database) -> None:
-        self._store = vector_store
+        super().__init__(vector_store)
         self._db = db
 
     async def ingest(self, document: Document, *, chunk_size: int = 800) -> int:
-        """录入：切分 chunk → 嵌入 → 索引（content_hash 列精确去重，持久化幂等）。"""
+        """录入：切分 chunk → 嵌入 → 索引（content_hash 幂等 + 向量/BM25 同一事务）。"""
         count = 0
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
         for i, text in enumerate(split_text(document.text, chunk_size)):
             content_hash = hashlib.sha256(text.encode()).hexdigest()
             if await self._content_hash_exists(content_hash):
                 continue
-            await self._store.add(
-                text,
-                type="knowledge",
-                scope=document.scope,
-                expires_at=None,
-                document_id=document.document_id,
-                document_version=document.version,
-                corpus=document.corpus,
-                locator=f"chunk-{i}",
-                authority=document.authority,
-                content_hash=content_hash,
-            )
+            async with self._store.session() as tx:
+                doc_id = await self._store.add(
+                    text,
+                    type="knowledge",
+                    scope=document.scope,
+                    expires_at=None,
+                    document_id=document.document_id,
+                    document_version=document.version,
+                    corpus=document.corpus,
+                    locator=f"chunk-{i}",
+                    authority=document.authority,
+                    content_hash=content_hash,
+                    transaction=tx,
+                )
+                if self._keyword_index is not None:
+                    await self._keyword_index.add(
+                        doc_id,
+                        text,
+                        self.kind,
+                        scope=document.scope,
+                        corpus=document.corpus,
+                        document_id=document.document_id,
+                        transaction=tx,
+                    )
+                await tx.commit()
             count += 1
         return count
 
@@ -104,21 +121,6 @@ class Knowledge:
         async with self._db.session() as s:
             stmt = select(KnowledgeRow.id).where(KnowledgeRow.content_hash == content_hash)
             return (await s.execute(stmt)).scalar_one_or_none() is not None
-
-    async def retrieve(
-        self,
-        query: str,
-        *,
-        top_k: int = 5,
-        corpus: str | None = None,
-    ) -> tuple[KnowledgeHit, ...]:
-        """检索知识：复用 VectorStore，可按语料过滤。"""
-        hits = await self._store.search(query, top_k=top_k)
-        if corpus is not None:
-            hits = [h for h in hits if h.metadata.get("corpus") == corpus]
-        return tuple(
-            KnowledgeHit(id=h.id, chunk=self._to_chunk(h), score=h.score) for h in hits[:top_k]
-        )
 
     async def version(self, document_id: str, new_version: str) -> None:
         """版本更新：旧版本归档（标记过期）。"""

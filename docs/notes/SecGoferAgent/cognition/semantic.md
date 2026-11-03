@@ -51,10 +51,14 @@ class MemoryHit:  # 输出对象（search 返回，含 id + score）
     score: float
 
 class SemanticStore:
-    async def add(self, entry: MemoryEntry) -> str: ...        # gate 写方向 + conflict + 幂等去重
-    async def search(self, query, *, top_k, scope=None, type=None) -> tuple[MemoryEntry, ...]: ...
-    async def delete(self, memory_id: str) -> bool: ...
+    async def add(self, entry: MemoryEntry) -> str: ...        # 写入（find_duplicate 判重 + keyword 同步）
+    async def find_duplicate(self, content, type, scope) -> str | None: ...  # 写入判重（固定向量 >0.95，不进策略层）
+    async def search_related(self, content, type, scope) -> tuple[MemoryHit, ...]: ...  # 维护冲突检测
+    async def vector_search(self, query, top_k, filters) -> list[SearchHit]: ...  # 读（[[types]] 的 Source 协议）
+    async def delete(self, memory_id: str) -> None: ...
 ```
+
+> **读写分离**：`search` 已删除——读检索走 `vector_search`（Source 协议，由 [[api]]（retrieval）的 Retriever 编排）；写入判重/冲突检测走 `find_duplicate`/`search_related`（固定向量余弦，不走进检索策略层）。
 
 > **输入/输出分离**：`MemoryEntry` 是「输入对象」（add 时构造，无 id，`updated_at` 由底层自动生成）；`MemoryHit` 是「输出对象」（search 返回，含 id + score）。
 >

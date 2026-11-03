@@ -123,7 +123,7 @@ candidate vs existing：
 
 ## 相关
 
-- [[retriever]]（读方向：gate 通过后调检索）
+- [[api]]（读方向：gate 通过后调检索）
 - [[consolidation]]（写方向：提取候选后调 evaluate）
 - [[conflict]]（update/conflict 时触发）
 - [[api]]（门面内部组装 gate）

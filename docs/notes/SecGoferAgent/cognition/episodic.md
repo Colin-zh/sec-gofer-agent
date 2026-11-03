@@ -45,9 +45,12 @@ class EpisodicHit:  # 输出对象（search 返回，含 id + score）
     score: float
 
 class EpisodicStore:
-    async def add(self, record: EpisodicRecord) -> str: ...
-    async def search(self, query, *, top_k, session_id=None) -> tuple[EpisodicHit, ...]: ...
+    async def add(self, record: EpisodicRecord) -> str: ...  # 写入（keyword 同步）
+    async def vector_search(self, query, top_k, filters) -> list[SearchHit]: ...  # 读（Source 协议）
+    async def delete(self, record_id: str) -> None: ...
 ```
+
+> **读写分离**：`search` 已删除——读检索走 `vector_search`（Source 协议，由 [[api]]（retrieval）的 Retriever 编排）；chunk 分段归并在 Store 层后置。
 
 ## 关键决策
 
@@ -93,7 +96,7 @@ search(query, *, top_k=5, session_id=None, scope=None) 的用户/会话过滤在
 - search：向量相关性，scope/session/允许节点/时间过滤先执行，再 top-k。
 - recent：按原始事件时间倒序的 SQL 查询，可在索引未完成时回查原文；返回时间与来源，不伪造向量分数。
 
-Retriever 做基础去重，ContextManager 排除活跃 history 已可见节点；融合方式见 [[retriever]]。来源删除后的校验/定向清理需确认，不建任务撤销系统。
+Retriever 做基础去重，ContextManager 排除活跃 history 已可见节点；融合方式见 [[api]]。来源删除后的校验/定向清理需确认，不建任务撤销系统。
 
 **验证边界**：自动建索引、重复重试、embedding 失败恢复、过滤前 top-k、时间排序、原文定位、压缩后旧历史回查。
 

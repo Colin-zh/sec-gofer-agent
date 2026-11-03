@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 
 from sec.cognition import Document, Knowledge
+from sec.retrieval import Retriever, RRFFusion, SearchFilters, VectorBranch
 from sec.storage import Database
 from sec.storage.models import KnowledgeRow
 from sec.storage.vector_store import create_vector_store
@@ -45,19 +46,24 @@ async def main() -> None:
     n2 = await kb.ingest(doc, chunk_size=20)
     print(f"② 重复导入 ✓ 跳过 {n2} 个（content_hash 幂等）")
 
-    # ③ retrieve：检索知识
+    # ③ retrieve：检索知识（统一走检索策略：VectorBranch + RRFFusion，corpus 进召回）
     print("\n=== 检索知识 ===")
-    hits = await kb.retrieve("发布前要检查什么？", top_k=3)
+    retriever = Retriever(sources=[kb], strategy=RRFFusion(VectorBranch(kb)))
+    hits = await retriever.retrieve(
+        "发布前要检查什么？", top_k=3, filters=SearchFilters(corpus="project-handbook")
+    )
     for h in hits:
         print(
-            f"  [{h.chunk.document_version}] {h.chunk.text[:30]}... "
-            f"(doc={h.chunk.document_id}, score={h.score:.3f})"
+            f"  [{h.metadata.get('document_version')}] {h.content[:30]}... "
+            f"(doc={h.metadata.get('document_id')}, score={h.score:.3f})"
         )
 
     # ④ version：版本归档（旧版本失效）
     print("\n=== 版本归档 v1 → v2 ===")
     await kb.version("handbook", "v2")
-    after = await kb.retrieve("发布前要检查什么？", top_k=5)
+    after = await retriever.retrieve(
+        "发布前要检查什么？", top_k=5, filters=SearchFilters(corpus="project-handbook")
+    )
     print(f"归档后检索：{len(after)} 条（旧版本已失效）")
 
     await db.close()

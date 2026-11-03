@@ -10,6 +10,7 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.cognition.store import VectorStoreBacked
+from sec.exceptions.errors import KeywordSyncError
 from sec.storage.vector_store import Vector, VectorHit
 
 MemorySource = Literal["user", "assistant"]
@@ -57,51 +58,66 @@ class SemanticStore(VectorStoreBacked):
         mid = await store.add(MemoryEntry(
             content="客户 A 喜欢简短回复", type="preference", source="user", subject="客户A",
         ))
-        hits = await store.search("客户偏好", top_k=3, type="preference")   # 过滤检索
-        await store.expire(mid)    # 标记失效（supersede 旧记忆）
+        dup = await store.find_duplicate("客户 A 喜欢简短回复", "preference", "default")
     """
 
+    kind = "semantic"
+
     async def add(self, entry: MemoryEntry) -> str:
-        """写入（幂等：同 type+scope 相似度 > 0.95 视为重复，返回既有 id）。"""
-        hits = await self._store.search(entry.content, top_k=1, type=entry.type, scope=entry.scope)
+        """写入（幂等：find_duplicate 判重；向量 + BM25 同一事务，失败整体回滚）。"""
+        dup = await self.find_duplicate(entry.content, entry.type, entry.scope)
+        if dup is not None:
+            return dup
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
+        async with self._store.session() as tx:
+            doc_id = await self._store.add(
+                entry.content,
+                type=entry.type,
+                scope=entry.scope,
+                source=entry.source,
+                subject=entry.subject,
+                confidence=entry.confidence,
+                expires_at=entry.expires_at,
+                event_id=entry.event_id,
+                supersedes=json.dumps(list(entry.supersedes)),
+                transaction=tx,
+            )
+            if self._keyword_index is not None:
+                await self._keyword_index.add(
+                    doc_id,
+                    entry.content,
+                    self.kind,
+                    scope=entry.scope,
+                    type=entry.type,
+                    source=entry.source,
+                    transaction=tx,
+                )
+            await tx.commit()
+        return doc_id
+
+    async def find_duplicate(self, content: str, type: SemanticType, scope: str) -> str | None:
+        """写入判重（固定向量余弦 > 0.95，不走进策略层）。"""
+        hits = await self._store.search(content, top_k=1, type=type, scope=scope)
         if hits and hits[0].score > 0.95:
             return hits[0].id
-        return await self._store.add(
-            entry.content,
-            type=entry.type,
-            scope=entry.scope,
-            source=entry.source,
-            subject=entry.subject,
-            confidence=entry.confidence,
-            expires_at=entry.expires_at,
-            event_id=entry.event_id,
-            supersedes=json.dumps(list(entry.supersedes)),
-        )
+        return None
 
-    async def search(
-        self,
-        query: str,
-        *,
-        top_k: int = 5,
-        scope: str | None = None,
-        type: SemanticType | None = None,
-        transaction: AsyncSession | None = None,
+    async def search_related(
+        self, content: str, type: SemanticType, scope: str
     ) -> tuple[MemoryHit, ...]:
-        """语义检索（可按 scope/type 过滤）。"""
-        if transaction is None:
-            hits = await self._store.search(query, top_k=top_k, scope=scope, type=type)
-        else:
-            hits = await self._store.search(
-                query,
-                top_k=top_k,
-                scope=scope,
-                type=type,
-                transaction=transaction,
-            )
+        """写入维护的冲突检测（固定向量，不走进策略层）。"""
+        hits = await self._store.search(content, top_k=5, type=type, scope=scope)
         return tuple(MemoryHit(id=h.id, entry=self._to_entry(h), score=h.score) for h in hits)
 
     async def delete(self, memory_id: str) -> None:
-        await self._store.delete(memory_id)
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
+        async with self._store.session() as tx:
+            await self._store.delete(memory_id)
+            if self._keyword_index is not None:
+                await self._keyword_index.delete(memory_id, transaction=tx)
+            await tx.commit()
 
     async def search_prepared(
         self,
@@ -125,8 +141,8 @@ class SemanticStore(VectorStoreBacked):
         embedding: Vector,
         transaction: AsyncSession,
     ) -> str:
-        """事务内写入已准备的向量（供 maintain 的 prepare→commit 流程）。"""
-        return await self._store.add_prepared(
+        """事务内写入已准备的向量 + 同步 BM25（供 maintain 的 prepare→commit 流程）。"""
+        doc_id = await self._store.add_prepared(
             entry.content,
             embedding,
             transaction=transaction,
@@ -139,6 +155,22 @@ class SemanticStore(VectorStoreBacked):
             event_id=entry.event_id,
             supersedes=json.dumps(list(entry.supersedes)),
         )
+        if self._keyword_index is not None:
+            try:
+                await self._keyword_index.add(
+                    doc_id,
+                    entry.content,
+                    self.kind,
+                    scope=entry.scope,
+                    type=entry.type,
+                    source=entry.source,
+                    transaction=transaction,
+                )
+            except Exception as exc:
+                raise KeywordSyncError(
+                    f"keyword index sync failed for semantic {doc_id!r}"
+                ) from exc
+        return doc_id
 
     async def expire(
         self,

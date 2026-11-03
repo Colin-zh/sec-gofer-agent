@@ -37,5 +37,9 @@ class ProceduralError(SecError):
     """行为资源加载、技能选择或上下文预算失败。"""
 
 
+class KeywordSyncError(SecError):
+    """BM25 关键词索引同步失败（向量已写入事务，整体回滚）。"""
+
+
 class VersionConflictError(SecError):
     """乐观锁冲突：版本不匹配，并发写被拒。"""

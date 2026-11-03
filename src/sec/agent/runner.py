@@ -28,7 +28,6 @@ from sec.cognition.procedural import (
     ProceduralMaintenanceError,
     ProceduralMaintenanceResult,
 )
-from sec.cognition.retriever import Retriever
 from sec.config.settings import Settings
 from sec.llm.anthropic_provider import AnthropicProvider
 from sec.llm.base import ModelProvider
@@ -64,7 +63,7 @@ async def run(
     session_id: str | None = None,
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
-    memory: Memory | Retriever | None = None,
+    memory: Memory | None = None,
     procedural_context: ProceduralContext | None = None,
     memory_scope: str | None = None,
     memory_maintenance_threshold: int | None = None,

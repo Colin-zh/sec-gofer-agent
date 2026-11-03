@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from sqlalchemy import Float, delete, or_, select
+from sqlalchemy import Float, delete, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,8 +57,13 @@ class VectorStore(Protocol):
         type: str,
         scope: str = "default",
         expires_at: float | None = None,
+        transaction: AsyncSession | None = None,
         **extra: Any,
     ) -> str: ...
+
+    def session(self) -> Any:
+        """返回底层数据库会话上下文（供调用方包「向量+BM25」同一事务）。"""
+        ...
 
     async def search(
         self,
@@ -69,6 +74,8 @@ class VectorStore(Protocol):
         scope: str | None = None,
         source: str | None = None,
         session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
 
@@ -82,7 +89,20 @@ class VectorStore(Protocol):
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
 
-    async def delete(self, vector_id: str) -> None: ...
+    async def recent(
+        self,
+        top_k: int = 5,
+        *,
+        type: str | None = None,
+        scope: str | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> list[VectorHit]: ...
+
+    async def delete(self, vector_id: str, transaction: AsyncSession | None = None) -> None: ...
 
     async def update(
         self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any
@@ -130,9 +150,20 @@ class SqliteVectorStore:
         type: str,
         scope: str = "default",
         expires_at: float | None = None,
+        transaction: AsyncSession | None = None,
         **extra: Any,
     ) -> str:
         embedding = await self.prepare(content)
+        if transaction is not None:
+            return await self.add_prepared(
+                content,
+                embedding,
+                transaction=transaction,
+                type=type,
+                scope=scope,
+                expires_at=expires_at,
+                **extra,
+            )
         async with self._db.session() as s:
             vector_id = await self.add_prepared(
                 content,
@@ -145,6 +176,10 @@ class SqliteVectorStore:
             )
             await s.commit()
         return vector_id
+
+    def session(self) -> Any:
+        """返回底层数据库会话上下文（供调用方包「向量+BM25」同一事务）。"""
+        return self._db.session()
 
     async def add_prepared(
         self,
@@ -206,11 +241,21 @@ class SqliteVectorStore:
         scope: str | None = None,
         source: str | None = None,
         session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         vec = (await self._embedder.embed([query]))[0]
         return await self._search_by_vec(
-            _normalize(vec), top_k, type, scope, source, session_id, transaction
+            _normalize(vec),
+            top_k,
+            type,
+            scope,
+            source,
+            session_id,
+            corpus,
+            document_id,
+            transaction,
         )
 
     async def search_by_embedding(
@@ -227,10 +272,48 @@ class SqliteVectorStore:
             _normalize(embedding), top_k, type, scope, None, transaction=transaction
         )
 
-    async def delete(self, vector_id: str) -> None:
+    async def delete(self, vector_id: str, transaction: AsyncSession | None = None) -> None:
+        stmt = delete(self._table).where(self._table.c["id"] == vector_id)
+        if transaction is not None:
+            await transaction.execute(stmt)
+            return
         async with self._db.session() as s:
-            await s.execute(delete(self._table).where(self._table.c["id"] == vector_id))
+            await s.execute(stmt)
             await s.commit()
+
+    async def recent(
+        self,
+        top_k: int = 5,
+        *,
+        type: str | None = None,
+        scope: str | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> list[VectorHit]:
+        """时间召回：ORDER BY updated_at DESC（纯排名，score=0）。"""
+        rows = await self._load_rows(
+            type=type,
+            scope=scope,
+            source=source,
+            session_id=session_id,
+            corpus=corpus,
+            document_id=document_id,
+            transaction=transaction,
+            order_by="updated_at DESC",
+            limit=top_k,
+        )
+        return [
+            VectorHit(
+                id=r["id"],
+                content=r["content"],
+                score=0.0,
+                metadata={k: v for k, v in r.items() if k not in ("id", "content", "embedding")},
+            )
+            for r in rows
+        ]
 
     async def update(
         self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any
@@ -253,10 +336,18 @@ class SqliteVectorStore:
         scope: str | None,
         source: str | None,
         session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         rows = await self._load_rows(
-            type=type, scope=scope, source=source, session_id=session_id, transaction=transaction
+            type=type,
+            scope=scope,
+            source=source,
+            session_id=session_id,
+            corpus=corpus,
+            document_id=document_id,
+            transaction=transaction,
         )
         scored: list[tuple[float, str, str, dict[str, Any]]] = []
         for r in rows:
@@ -275,7 +366,11 @@ class SqliteVectorStore:
         scope: str | None,
         source: str | None,
         session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
         transaction: AsyncSession | None = None,
+        order_by: str | None = None,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         stmt = select(self._table)
         if type is not None:
@@ -288,6 +383,14 @@ class SqliteVectorStore:
             if "session_id" not in self._table.c:
                 raise ValueError("session_id filtering requires a session_id column")
             stmt = stmt.where(self._table.c["session_id"] == session_id)
+        if corpus is not None:
+            if "corpus" not in self._table.c:
+                raise ValueError("corpus filtering requires a corpus column")
+            stmt = stmt.where(self._table.c["corpus"] == corpus)
+        if document_id is not None:
+            if "document_id" not in self._table.c:
+                raise ValueError("document_id filtering requires a document_id column")
+            stmt = stmt.where(self._table.c["document_id"] == document_id)
         # 过期过滤：expires_at 为 null（永久）或未到期
         now = time.time()
         stmt = stmt.where(
@@ -296,6 +399,10 @@ class SqliteVectorStore:
                 self._table.c["expires_at"] > now,
             )
         )
+        if order_by is not None:
+            stmt = stmt.order_by(text(order_by))
+        if limit is not None:
+            stmt = stmt.limit(limit)
         if transaction is not None:
             await _validate_transaction(self._db, transaction)
             result = await transaction.execute(stmt)
@@ -326,6 +433,8 @@ class NativeVectorStore(SqliteVectorStore):
         scope: str | None,
         source: str | None,
         session_id: str | None = None,
+        corpus: str | None = None,
+        document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         # 余弦距离 `<=>`（越小越相似），HNSW 索引加速
@@ -347,6 +456,14 @@ class NativeVectorStore(SqliteVectorStore):
             if "session_id" not in self._table.c:
                 raise ValueError("session_id filtering requires a session_id column")
             stmt = stmt.where(self._table.c["session_id"] == session_id)
+        if corpus is not None:
+            if "corpus" not in self._table.c:
+                raise ValueError("corpus filtering requires a corpus column")
+            stmt = stmt.where(self._table.c["corpus"] == corpus)
+        if document_id is not None:
+            if "document_id" not in self._table.c:
+                raise ValueError("document_id filtering requires a document_id column")
+            stmt = stmt.where(self._table.c["document_id"] == document_id)
         now = time.time()
         stmt = stmt.where(
             or_(

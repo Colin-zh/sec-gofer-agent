@@ -8,6 +8,7 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.cognition.store import VectorStoreBacked
+from sec.exceptions.errors import KeywordSyncError
 from sec.storage.vector_store import Vector, VectorHit
 
 EpisodicKind = Literal["message", "tool_call", "tool_result"]
@@ -44,42 +45,48 @@ class EpisodicStore(VectorStoreBacked):
         await store.add(EpisodicRecord(
             session_id="s1", entry_id="m1", text="用户问过退款政策", kind="message",
         ))
-        hits = await store.search("退款", top_k=3, session_id="s1")   # 按会话过滤
     """
 
-    async def add(self, record: EpisodicRecord) -> str:
-        """写入事件索引，底层按用户与来源节点去重。"""
-        return await self._store.add(
-            record.text,
-            type="episode",
-            scope=record.scope,
-            source=record.source,
-            session_id=record.session_id,
-            entry_id=record.entry_id,
-            kind=record.kind,
-            chunk_index=record.chunk_index,
-            expires_at=record.expires_at,
-        )
+    kind = "episodic"
 
-    async def search(
-        self,
-        query: str,
-        *,
-        top_k: int = 5,
-        session_id: str | None = None,
-        scope: str | None = None,
-    ) -> tuple[EpisodicHit, ...]:
-        """事件检索（可按来源会话过滤）。"""
-        kwargs = {}
-        if scope is not None:
-            kwargs["scope"] = scope
-        if session_id is not None:
-            kwargs["session_id"] = session_id
-        hits = await self._store.search(query, top_k=top_k, **kwargs)
-        return tuple(EpisodicHit(id=h.id, record=self._to_record(h), score=h.score) for h in hits)
+    async def add(self, record: EpisodicRecord) -> str:
+        """写入事件索引（向量 + BM25 同一事务），底层按用户与来源节点去重。"""
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
+        async with self._store.session() as tx:
+            doc_id = await self._store.add(
+                record.text,
+                type="episode",
+                scope=record.scope,
+                source=record.source,
+                session_id=record.session_id,
+                entry_id=record.entry_id,
+                kind=record.kind,
+                chunk_index=record.chunk_index,
+                expires_at=record.expires_at,
+                transaction=tx,
+            )
+            if self._keyword_index is not None:
+                await self._keyword_index.add(
+                    doc_id,
+                    record.text,
+                    self.kind,
+                    scope=record.scope,
+                    source=record.source,
+                    session_id=record.session_id,
+                    transaction=tx,
+                )
+            await tx.commit()
+        return doc_id
 
     async def delete(self, record_id: str) -> None:
-        await self._store.delete(record_id)
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
+        async with self._store.session() as tx:
+            await self._store.delete(record_id, transaction=tx)
+            if self._keyword_index is not None:
+                await self._keyword_index.delete(record_id, transaction=tx)
+            await tx.commit()
 
     async def add_prepared(
         self,
@@ -87,8 +94,8 @@ class EpisodicStore(VectorStoreBacked):
         embedding: Vector,
         transaction: AsyncSession,
     ) -> str:
-        """事务内写入已准备的向量（供 maintain 的 prepare→commit 流程）。"""
-        return await self._store.add_prepared(
+        """事务内写入已准备的向量 + 同步 BM25（供 maintain 的 prepare→commit 流程）。"""
+        doc_id = await self._store.add_prepared(
             record.text,
             embedding,
             transaction=transaction,
@@ -101,6 +108,22 @@ class EpisodicStore(VectorStoreBacked):
             chunk_index=record.chunk_index,
             expires_at=record.expires_at,
         )
+        if self._keyword_index is not None:
+            try:
+                await self._keyword_index.add(
+                    doc_id,
+                    record.text,
+                    self.kind,
+                    scope=record.scope,
+                    source=record.source,
+                    session_id=record.session_id,
+                    transaction=transaction,
+                )
+            except Exception as exc:
+                raise KeywordSyncError(
+                    f"keyword index sync failed for episodic {doc_id!r}"
+                ) from exc
+        return doc_id
 
     @staticmethod
     def _to_record(hit: VectorHit) -> EpisodicRecord:

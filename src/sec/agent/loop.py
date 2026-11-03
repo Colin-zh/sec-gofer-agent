@@ -21,7 +21,6 @@ from sec.agent.context import ContextManager
 from sec.agent.hooks import Block, Event, EventBus
 from sec.cognition.api import Memory
 from sec.cognition.procedural import Procedural, ProceduralContext
-from sec.cognition.retriever import Retriever
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
 from sec.messages.content import ToolUseContent
 from sec.messages.message import (
@@ -49,7 +48,7 @@ async def run_loop(
     user_messages: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     resume_turn: bool = False,
-    memory: Memory | Retriever | None = None,
+    memory: Memory | None = None,
     procedural: Procedural | None = None,
     procedural_context: ProceduralContext | None = None,
     memory_scope: str | None = None,
@@ -273,7 +272,7 @@ _SOURCE_LABEL = {
 
 async def _retrieve_evidence(
     bus: EventBus,
-    memory: Memory | Retriever | None,
+    memory: Memory | None,
     query: str,
     scope: str | None = None,
 ) -> list[EvidenceMessage]:
