@@ -4,6 +4,7 @@
 不对外承诺 API 稳定性。
 """
 
+from sec.utils.id import new_id, new_span_id, new_trace_id
 from sec.utils.text import split_text
 
-__all__ = ["split_text"]
+__all__ = ["split_text", "new_id", "new_trace_id", "new_span_id"]

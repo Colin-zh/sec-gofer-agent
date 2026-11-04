@@ -14,6 +14,7 @@ from typing import Literal, Protocol, TypedDict, cast
 from sec.agent.context import CharCountEstimator, TokenEstimator
 from sec.exceptions.errors import ProceduralError
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message, UserMessage
 from sec.session.session import Session
 from sec.storage.repo_store import RepoStore
@@ -1134,12 +1135,13 @@ class ProceduralMaintainer:
                 {"entry_id": e.id, "role": e.message.role, "text": e.message.text} for e in turn
             ],
         }
-        response = await self._provider.complete(
-            [
-                Message.system(_SYSTEM),
-                Message.user(json.dumps(payload, ensure_ascii=False)),
-            ]
-        )
+        with call_kind(CallKind.PROCEDURAL_EXTRACT):
+            response = await self._provider.complete(
+                [
+                    Message.system(_SYSTEM),
+                    Message.user(json.dumps(payload, ensure_ascii=False)),
+                ]
+            )
         if response.stop_reason != "stop" or response.tool_uses:
             raise ProceduralError("procedural extraction did not complete normally")
         value = json.loads(response.text, object_pairs_hook=_unique_object)

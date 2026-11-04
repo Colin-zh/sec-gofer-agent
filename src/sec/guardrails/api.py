@@ -18,6 +18,7 @@ from sec.guardrails.builtins.tool_call_approval import ToolCallApproval
 from sec.guardrails.policy import ApprovalPolicy, ReadOnlyApprovalPolicy
 from sec.guardrails.validator import OnFailAction, Validator
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.content import TextContent
 from sec.messages.message import AssistantMessage, Message
 
@@ -279,19 +280,20 @@ class Guardrails:
         if self.provider is None:
             return None
         try:
-            reply = await self.provider.complete(
-                [
-                    Message.system(
-                        "你是安全助手。给定一个被安全策略拦截的危险工具调用，"
-                        "请建议一个更安全的替代参数，只返回 JSON 对象（替代参数），"
-                        "无法替代则返回 null，不要解释。"
-                    ),
-                    Message.user(
-                        f"工具：{event.name}\n"
-                        f"参数：{json.dumps(event.arguments, ensure_ascii=False)}"
-                    ),
-                ]
-            )
+            with call_kind(CallKind.GUARDRAILS_SUGGEST):
+                reply = await self.provider.complete(
+                    [
+                        Message.system(
+                            "你是安全助手。给定一个被安全策略拦截的危险工具调用，"
+                            "请建议一个更安全的替代参数，只返回 JSON 对象（替代参数），"
+                            "无法替代则返回 null，不要解释。"
+                        ),
+                        Message.user(
+                            f"工具：{event.name}\n"
+                            f"参数：{json.dumps(event.arguments, ensure_ascii=False)}"
+                        ),
+                    ]
+                )
         except Exception:  # noqa: BLE001 - 建议失败不阻断挂起
             return None
         text = reply.text.strip()

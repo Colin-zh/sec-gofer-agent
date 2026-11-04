@@ -12,11 +12,11 @@ import json
 import os
 import re
 import subprocess
-import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
 from sec.exceptions.errors import ProceduralError
+from sec.utils.id import new_id
 
 _INTERNAL = ".sec-memory"
 _OWNER = f"{_INTERNAL}/owner.json"
@@ -328,7 +328,7 @@ class RepoStore:
         return self._oid(self._git("commit-tree", tree, *parents, data=message).decode().strip())
 
     def _initialize(self) -> None:
-        index = self._path / f"sec-memory-index-{uuid.uuid4().hex}"
+        index = self._path / f"sec-memory-index-{new_id()}"
         try:
             self._git("read-tree", "--empty", index=index)
             self._index_changes(index, {_OWNER: json.dumps({"scope": self._scope}) + "\n"})
@@ -379,7 +379,7 @@ class RepoStore:
                 f"revision conflict: expected {expected_revision}, published HEAD is {current}"
             )
         self._snapshot(current)
-        index = self._path / f"sec-memory-index-{uuid.uuid4().hex}"
+        index = self._path / f"sec-memory-index-{new_id()}"
         try:
             self._git("read-tree", current, index=index)
             self._index_changes(index, changes)

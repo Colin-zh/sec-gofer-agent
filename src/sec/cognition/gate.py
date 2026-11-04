@@ -9,6 +9,7 @@ from typing import Literal
 
 from sec.cognition.semantic import MemoryEntry
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
 
 _GATE_SYSTEM = (
@@ -49,9 +50,10 @@ class MemoryGate:
         if not self._enabled:
             return MemoryGateDecision(retrieve=True, query=text)
         try:
-            response = await self._provider.complete(
-                [Message.system(_GATE_SYSTEM), Message.user(text)]
-            )
+            with call_kind(CallKind.MEMORY_GATE):
+                response = await self._provider.complete(
+                    [Message.system(_GATE_SYSTEM), Message.user(text)]
+                )
         except Exception:
             # 门控失败降级为检索（不漏）
             return MemoryGateDecision(retrieve=True, query=text)

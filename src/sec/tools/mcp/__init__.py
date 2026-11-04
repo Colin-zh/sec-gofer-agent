@@ -1,5 +1,5 @@
-"""mcp 子包 —— MCP 适配器（可选依赖）。
+"""MCP 适配器。
 
-接入 Model Context Protocol，将外部 MCP 工具服务适配为本地工具，
-复用社区/第三方工具生态。
+把外部 Model Context Protocol 服务适配为本地工具（见 client / bridge）。
+可选依赖：安装 `mcp` extra 后可用。
 """

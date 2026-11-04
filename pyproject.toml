@@ -23,6 +23,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "sqlalchemy[asyncio]>=2.0.48,<2.1",
     "sqlparse>=0.6.1",
+    "uuid-utils>=1.2.0",
 ]
 
 [project.optional-dependencies]

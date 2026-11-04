@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass, field, replace
 
 from sec.messages.message import (
@@ -19,6 +18,7 @@ from sec.messages.message import (
 )
 from sec.session.state import PendingApproval, SessionStatus, can_transition
 from sec.storage.session_store import SessionEntry, SessionSnapshot
+from sec.utils.id import new_id
 
 
 @dataclass
@@ -92,7 +92,7 @@ class Session:
     def append(self, message: AnyMessage, parent_id: str | None = None) -> SessionEntry:
         """沿当前分支（默认 active_leaf）追加一条消息，返回新节点。"""
         pid = parent_id if parent_id is not None else self.active_leaf_id
-        entry = SessionEntry(id=uuid.uuid4().hex, parent_id=pid, message=message)
+        entry = SessionEntry(id=new_id(), parent_id=pid, message=message)
         self.entries[entry.id] = entry
         self.active_leaf_id = entry.id
         return entry
@@ -100,7 +100,7 @@ class Session:
     def append_summary(self, summary: SummaryMessage, first_kept_id: str | None) -> SessionEntry:
         """append summary 节点到末尾（parent=当前 leaf），first_kept_id = 保留起点。"""
         entry = SessionEntry(
-            id=uuid.uuid4().hex,
+            id=new_id(),
             parent_id=self.active_leaf_id,
             message=summary,
             first_kept_id=first_kept_id,

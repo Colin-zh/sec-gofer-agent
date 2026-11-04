@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sqlalchemy import CursorResult, delete, select, update
@@ -22,6 +22,7 @@ from sec.messages.message import (
     message_from_dict,
     message_to_dict,
 )
+from sec.messages.usage import SessionTotals
 from sec.storage.engine import Database
 from sec.storage.models import MessageRow, SessionRow
 
@@ -49,6 +50,44 @@ class SessionSnapshot:
     active_leaf_id: str | None
     entries: tuple[SessionEntry, ...]
     pending_approval: tuple[PendingApproval, ...] = ()
+    totals: SessionTotals = field(default_factory=SessionTotals)
+
+
+def _compute_totals(entries: Any) -> SessionTotals:
+    """从消息条目现算累计用量（内存后端用；只汇总已报告字段）。"""
+    acc = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.0,
+    }
+    for entry in entries:
+        usage = getattr(entry.message, "usage", None)
+        if usage is None:
+            continue
+        acc["input_tokens"] += usage.input_tokens or 0
+        acc["output_tokens"] += usage.output_tokens or 0
+        acc["reasoning_tokens"] += usage.reasoning_tokens or 0
+        acc["cache_read_tokens"] += usage.cache_read_tokens or 0
+        acc["cache_write_tokens"] += usage.cache_write_tokens or 0
+        acc["cost_usd"] += usage.cost_usd or 0.0
+    return SessionTotals(**acc)
+
+
+def _totals_from_row(row: Any) -> SessionTotals:
+    """SessionRow → 累计用量（row 为 None 时返回空）。"""
+    if row is None:
+        return SessionTotals()
+    return SessionTotals(
+        input_tokens=row.tokens_input or 0,
+        output_tokens=row.tokens_output or 0,
+        reasoning_tokens=row.tokens_reasoning or 0,
+        cache_read_tokens=row.tokens_cache_read or 0,
+        cache_write_tokens=row.tokens_cache_write or 0,
+        cost_usd=row.cost or 0.0,
+    )
 
 
 def _pending_to_json(pending: tuple[PendingApproval, ...]) -> str:
@@ -91,6 +130,7 @@ class SessionStoreProtocol(Protocol):
 
     async def create_session(self, session_id: str, status: str = "idle") -> None: ...
     async def load(self, session_id: str) -> SessionSnapshot | None: ...
+    async def load_totals(self, session_id: str) -> SessionTotals: ...
     async def append(
         self,
         session_id: str,
@@ -144,6 +184,9 @@ class SessionStore:
 
     async def load(self, session_id: str) -> SessionSnapshot | None:
         return await self._store.load(session_id)
+
+    async def load_totals(self, session_id: str) -> SessionTotals:
+        return await self._store.load_totals(session_id)
 
     async def append(
         self,
@@ -293,7 +336,13 @@ class DatabaseSessionStore:
             active_leaf_id=row.active_leaf_id,
             entries=entries,
             pending_approval=_pending_from_json(row.pending_approval),
+            totals=_totals_from_row(row),
         )
+
+    async def load_totals(self, session_id: str) -> SessionTotals:
+        async with self._db.session() as s:
+            row = await s.get(SessionRow, session_id)
+        return _totals_from_row(row) if row is not None else SessionTotals()
 
     async def append(
         self,
@@ -345,11 +394,16 @@ class DatabaseSessionStore:
                         update(SessionRow)
                         .where(SessionRow.id == session_id)
                         .values(
-                            tokens_input=SessionRow.tokens_input + u.input_tokens,
-                            tokens_output=SessionRow.tokens_output + u.output_tokens,
-                            tokens_reasoning=SessionRow.tokens_reasoning + u.reasoning_tokens,
-                            tokens_cache_read=SessionRow.tokens_cache_read + u.cache_read_tokens,
-                            tokens_cache_write=SessionRow.tokens_cache_write + u.cache_write_tokens,
+                            # 只汇总 provider 已报告的字段（None 不推测为 0）
+                            tokens_input=SessionRow.tokens_input + (u.input_tokens or 0),
+                            tokens_output=SessionRow.tokens_output + (u.output_tokens or 0),
+                            tokens_reasoning=SessionRow.tokens_reasoning
+                            + (u.reasoning_tokens or 0),
+                            tokens_cache_read=SessionRow.tokens_cache_read
+                            + (u.cache_read_tokens or 0),
+                            tokens_cache_write=SessionRow.tokens_cache_write
+                            + (u.cache_write_tokens or 0),
+                            cost=SessionRow.cost + (u.cost_usd or 0.0),
                         )
                     )
 
@@ -462,14 +516,19 @@ class InMemorySessionStore:
         if meta is None:
             return None
         version, status, active_leaf_id = meta
+        entries = tuple(self._entries.get(session_id, {}).values())
         return SessionSnapshot(
             id=session_id,
             version=version,
             status=status,
             active_leaf_id=active_leaf_id,
-            entries=tuple(self._entries.get(session_id, {}).values()),
+            entries=entries,
             pending_approval=self._pending.get(session_id, ()),
+            totals=_compute_totals(entries),
         )
+
+    async def load_totals(self, session_id: str) -> SessionTotals:
+        return _compute_totals(self._entries.get(session_id, {}).values())
 
     async def append(
         self,

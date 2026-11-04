@@ -29,7 +29,7 @@ from sec.messages.message import (
     message_from_dict,
     message_to_dict,
 )
-from sec.messages.usage import Usage
+from sec.messages.usage import SessionTotals, Usage
 
 __all__ = [
     "Content",
@@ -55,4 +55,5 @@ __all__ = [
     "message_from_dict",
     "message_to_dict",
     "Usage",
+    "SessionTotals",
 ]

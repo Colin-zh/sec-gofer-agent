@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import re
-
 from sec.agent.hooks import Event
 from sec.guardrails.validator import ValidationResult, Validator
-
-_SECRET_RE = re.compile(r"(?i)\b(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*\S+")
+from sec.utils.redact import SECRET_RE, redact_secrets
 
 
 class SecretsPresent(Validator):
@@ -30,9 +27,9 @@ class SecretsPresent(Validator):
     on = (Event.INPUT, Event.MESSAGE_END, Event.TOOL_RESULT)
 
     async def validate(self, text: str, **config) -> ValidationResult:
-        if _SECRET_RE.search(text) is None:
+        if SECRET_RE.search(text) is None:
             return self._pass()
         return self._fail(
             reason="检测到密钥",
-            fixed=_SECRET_RE.sub("[REDACTED]", text),
+            fixed=redact_secrets(text),
         )

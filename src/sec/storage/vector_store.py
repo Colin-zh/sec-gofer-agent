@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -19,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.llm.embedding import Embedder
 from sec.storage.engine import Database
+from sec.utils.id import new_id
 
 type Vector = tuple[float, ...]
 
@@ -205,7 +205,7 @@ class SqliteVectorStore:
             existing_id = (await transaction.execute(source_stmt)).scalar_one_or_none()
             if existing_id is not None:
                 return existing_id
-        vector_id = uuid.uuid4().hex
+        vector_id = new_id()
         values: dict[str, Any] = {
             "id": vector_id,
             "content": content,

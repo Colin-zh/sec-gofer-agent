@@ -7,7 +7,7 @@ provider 默认从 Settings 构造，重试在 provider 层（SDK max_retries）
 
 from __future__ import annotations
 
-import uuid
+import logging
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any
@@ -31,13 +31,18 @@ from sec.cognition.procedural import (
 from sec.config.settings import Settings
 from sec.llm.anthropic_provider import AnthropicProvider
 from sec.llm.base import ModelProvider
+from sec.llm.calls import ModelCallRecord
 from sec.llm.openai_provider import OpenAIProvider
 from sec.messages.message import AnyMessage, AssistantMessage, Message, ToolResultMessage
+from sec.observability import bind, configure
+from sec.observability.metering import UsageLedger
+from sec.observability.tracing import bind_bus
 from sec.session.session import Session
 from sec.session.state import PendingApproval, SessionStatus
-from sec.storage.session_store import SessionStore, create_store
+from sec.storage.session_store import SessionStore, SessionTotals, create_store
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import ToolContext
+from sec.utils.id import new_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +55,13 @@ class RunResult:
     memory_maintenance: tuple[MaintenanceResult, ...] = ()
     procedural_maintenance: tuple[ProceduralMaintenanceResult, ...] = ()
     approval_pending: bool = False  # 是否有待审批的工具调用（session WAITING_INPUT）
+    model_calls: tuple[ModelCallRecord, ...] = ()  # 全部 LLM 调用记录（含主对话）
+    session_totals: SessionTotals | None = None  # 会话累计用量（跨 run 持久化）
+
+    @property
+    def aux_usage(self) -> tuple[ModelCallRecord, ...]:
+        """辅助调用记录（排除主对话 chat）。"""
+        return tuple(c for c in self.model_calls if c.kind != "chat")
 
 
 async def run(
@@ -100,7 +112,13 @@ async def run(
         if memory_scope is not None and memory_scope != procedural_context.user_id:
             raise ValueError("memory scope must match procedural maintenance user")
     bus = bus or EventBus()
-    provider = provider or _build_provider(settings)
+    ledger = UsageLedger()
+
+    async def _on_call(record: ModelCallRecord) -> None:
+        ledger.record(record)
+        await bus.dispatch(Event.model_call(record))
+
+    provider = provider or _build_provider(settings, on_call=_on_call)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
     store = store or create_store(settings)
     if memory_scope is not None and not memory_scope.strip():
@@ -117,6 +135,9 @@ async def run(
     # 恢复/创建会话
     session = await _load_or_create_session(store, session_id)
     bus.set_context(HookContext(session=session, store=store))
+    # 观测：日志级别 + run 级上下文（session_id/trace_id 缝合到日志）
+    configure(getattr(logging, settings.log_level.upper(), logging.INFO))
+    bind(session_id=session.id, trace_id=bus.context.trace_id)
     if memory_scope is not None:
         session.unconsolidated_turns(memory_scope)
     if procedural_maintenance_threshold is not None:
@@ -232,23 +253,26 @@ async def run(
                 procedural_failed = True
 
         listeners.callback(bus.on(Event.TURN_END, maintain_procedural_on_end))
+
     try:
-        messages = await run_loop(
-            bus,
-            provider,
-            registry,
-            system_prompt,
-            task,
-            actual_max_steps,
-            session=session,
-            store=store,
-            context_manager=context_manager,
-            resume_turn=resume_turn,
-            memory=memory,
-            procedural=procedural,
-            procedural_context=procedural_context,
-            memory_scope=memory_scope,
-        )
+        # 绑定 bus 到 contextvar：业务代码（含工具内部）可直接 span("name")
+        with bind_bus(bus):
+            messages = await run_loop(
+                bus,
+                provider,
+                registry,
+                system_prompt,
+                task,
+                actual_max_steps,
+                session=session,
+                store=store,
+                context_manager=context_manager,
+                resume_turn=resume_turn,
+                memory=memory,
+                procedural=procedural,
+                procedural_context=procedural_context,
+                memory_scope=memory_scope,
+            )
     except Exception:
         session.transition(SessionStatus.FAILED)
         await store.update_status(session.id, str(session.status))
@@ -278,6 +302,8 @@ async def run(
         memory_maintenance=tuple(reports),
         procedural_maintenance=tuple(procedural_reports),
         approval_pending=session.status == SessionStatus.WAITING_INPUT,
+        model_calls=ledger.calls,
+        session_totals=await store.load_totals(session.id),
     )
 
 
@@ -290,7 +316,7 @@ async def _load_or_create_session(store: SessionStore, session_id: str | None) -
         session = Session(id=session_id)
         await store.create_session(session_id)
         return session
-    session = Session(id=uuid.uuid4().hex)
+    session = Session(id=new_id())
     await store.create_session(session.id)
     return session
 
@@ -376,7 +402,7 @@ def _build_context_manager(settings: Settings, provider: ModelProvider) -> Conte
     )
 
 
-def _build_provider(settings: Settings) -> ModelProvider:
+def _build_provider(settings: Settings, on_call: Any = None) -> ModelProvider:
     """按 settings.provider 分派，构造对应 Provider。"""
     if settings.provider == "openai":
         return OpenAIProvider(
@@ -386,6 +412,7 @@ def _build_provider(settings: Settings) -> ModelProvider:
             timeout=settings.timeout,
             max_output_tokens=settings.max_output_tokens,
             max_retries=settings.max_retries,
+            on_call=on_call,
         )
     if settings.provider == "anthropic":
         return AnthropicProvider(
@@ -394,5 +421,6 @@ def _build_provider(settings: Settings) -> ModelProvider:
             timeout=settings.timeout,
             max_output_tokens=settings.max_output_tokens,
             max_retries=settings.max_retries,
+            on_call=on_call,
         )
     raise ValueError(f"unsupported provider: {settings.provider!r}")

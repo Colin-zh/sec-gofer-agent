@@ -76,6 +76,7 @@ class Settings:
     yolo_mode: bool = False
     # 观测（P4）
     tracing_enabled: bool = True
+    log_level: str = "INFO"
 
     @classmethod
     def from_env(cls, **overrides: Any) -> Settings:

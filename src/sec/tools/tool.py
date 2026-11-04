@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -180,7 +182,11 @@ class LocalExecutor:
             if inspect.iscoroutinefunction(self._function):
                 result = await self._function(**arguments)
             else:
-                result = await asyncio.to_thread(self._function, **arguments)
+                # 传播 contextvar（当前 bus 等）到线程池，同步工具内 span() 才可用
+                ctx = contextvars.copy_context()
+                result = await asyncio.to_thread(
+                    ctx.run, functools.partial(self._function, **arguments)
+                )
         except Exception as exc:
             return ToolResultContent(
                 tool_use_id=context.tool_use_id or "",

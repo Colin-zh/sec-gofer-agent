@@ -52,6 +52,20 @@ class Usage:
 
 > `StopReason` 是 `Literal` 别名（运行时即字符串），主要作消息字段标注，留在 [[message]] 而非拆到这里。
 
+## 诚实质量原则（`None` = 未报告）
+
+| 值 | 语义 |
+| --- | --- |
+| `None` | provider **未报告**该字段（不推测为 0） |
+| `0` | provider **明确报告**为 0（如「没有缓存」） |
+
+- `Usage.reported`：任一 token 字段非 None → provider 确实报了用量；
+- `Usage.total_tokens`：input/output 都未报告时返回 `None`（而不是 0）；
+- `Usage.attempts`：实际 provider 请求次数（`1` = 一次成功，`>1` = 重试过）；`retries = attempts - 1`；
+- session 级 totals **只汇总已报告字段**（`(x or 0)`），是「已报告部分之和」，不是「全部真实消耗」。
+
+> 对齐 sec-main 的 `TraceMetricsAccumulator`：不推测未返回的账单数据。
+
 ## 相关
 
 - [[message]]（AssistantMessage.usage 字段）

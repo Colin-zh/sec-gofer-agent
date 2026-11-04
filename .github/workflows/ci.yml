@@ -29,4 +29,8 @@ jobs:
         run: uv run pyright
 
       - name: Test (pytest)
-        run: uv run pytest
+        run: |
+          uv run pytest
+          status=$?
+          # exit 5 = 没有收集到测试（tests/ 是本地资产，不进版本库）
+          [ $status -eq 0 ] || [ $status -eq 5 ]

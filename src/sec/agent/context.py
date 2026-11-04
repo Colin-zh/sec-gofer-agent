@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import (
     AnyMessage,
     EvidenceMessage,
@@ -172,7 +173,8 @@ class LlmSummarizer:
         if previous_summary:
             prompt += f"\n\n之前的摘要（在此基础上增量更新）：\n{previous_summary}"
         prompt += f"\n\n对话：\n{conversation}"
-        result = await self._provider.complete([Message.user(prompt)])
+        with call_kind(CallKind.CONTEXT_SUMMARIZE):
+            result = await self._provider.complete([Message.user(prompt)])
         return SummaryResult(text=result.text, usage=result.usage)
 
 

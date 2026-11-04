@@ -376,6 +376,7 @@ def _usage_to_dict(usage: Usage) -> dict[str, Any]:
         "cache_write_tokens": usage.cache_write_tokens,
         "reasoning_tokens": usage.reasoning_tokens,
         "cost_usd": usage.cost_usd,
+        "attempts": usage.attempts,
     }
 
 
@@ -385,12 +386,13 @@ def _usage_from(data: Mapping[str, Any]) -> Usage | None:
         return None
     usage = _mapping(value)
     return Usage(
-        input_tokens=_required_int(usage, "input_tokens"),
-        output_tokens=_required_int(usage, "output_tokens"),
-        cache_read_tokens=_optional_int(usage, "cache_read_tokens", 0),
-        cache_write_tokens=_optional_int(usage, "cache_write_tokens", 0),
-        reasoning_tokens=_optional_int(usage, "reasoning_tokens", 0),
+        input_tokens=_optional_int(usage, "input_tokens"),
+        output_tokens=_optional_int(usage, "output_tokens"),
+        cache_read_tokens=_optional_int(usage, "cache_read_tokens"),
+        cache_write_tokens=_optional_int(usage, "cache_write_tokens"),
+        reasoning_tokens=_optional_int(usage, "reasoning_tokens"),
         cost_usd=_optional_number(usage, "cost_usd"),
+        attempts=_optional_int(usage, "attempts"),
     )
 
 
@@ -461,7 +463,7 @@ def _required_int(data: Mapping[str, Any], key: str) -> int:
     return value
 
 
-def _optional_int(data: Mapping[str, Any], key: str, default: int) -> int:
+def _optional_int(data: Mapping[str, Any], key: str, default: int | None = None) -> int | None:
     value = data.get(key)
     if value is None:
         return default

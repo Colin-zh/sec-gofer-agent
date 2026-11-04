@@ -13,6 +13,7 @@ from sec.cognition.conflict import ConflictResolver
 from sec.cognition.gate import MemoryGate
 from sec.cognition.semantic import MemoryEntry, SemanticStore, SemanticType
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import AnyMessage, Message
 from sec.storage.vector_store import Vector
 
@@ -220,9 +221,10 @@ class MemoryConsolidator:
     async def _extract(self, messages: list[AnyMessage]) -> list[MemoryEntry]:
         """模型失败或非法结果明确传播，不伪装成空候选。"""
         conversation = "\n".join(f"[{m.role}]: {m.text}" for m in messages)
-        response = await self._provider.complete(
-            [Message.system(_EXTRACT_SYSTEM), Message.user(conversation)]
-        )
+        with call_kind(CallKind.MEMORY_EXTRACT):
+            response = await self._provider.complete(
+                [Message.system(_EXTRACT_SYSTEM), Message.user(conversation)]
+            )
         if response.stop_reason != "stop" or response.tool_uses:
             raise ValueError("memory extraction did not complete normally")
         return _parse_entries(response.text)

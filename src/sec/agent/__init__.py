@@ -1,4 +1,4 @@
-"""agent 包 —— Agent 运行时。
+"""agent 包 —— Agent 及其运行时。
 
 对外导出：运行编排（run / RunResult）、主循环（run_loop）、hook（Event / EventBus / Block）、
 上下文管理（ContextManager / ContextBudget / TokenEstimator / Summarizer）。
@@ -26,6 +26,8 @@ from sec.agent.hooks import (
     HookContext,
 )
 from sec.agent.loop import run_loop
+from sec.agent.plan import Plan, PlanStep
+from sec.agent.progress import AgentProgress, ProgressSink, attach_progress
 from sec.agent.runner import RunResult, approve, deny, run
 
 __all__ = [
@@ -51,4 +53,9 @@ __all__ = [
     "BeforeCompactEvent",
     "AfterCompactEvent",
     "CompactFailedEvent",
+    "Plan",
+    "PlanStep",
+    "AgentProgress",
+    "ProgressSink",
+    "attach_progress",
 ]

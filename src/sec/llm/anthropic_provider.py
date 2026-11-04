@@ -6,7 +6,9 @@ system 提取、角色交替合并、消息/工具转换、usage/stop_reason 映
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
 from typing import Any
 
 from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic
@@ -19,6 +21,8 @@ from sec.llm.base import (
     TextDelta,
     complete_from_stream,
 )
+from sec.llm.calls import ModelCallHook, ModelCallRecord, current_call_kind
+from sec.llm.retry import retry_call
 from sec.messages.content import (
     TextContent,
     ThinkingContent,
@@ -36,6 +40,7 @@ from sec.messages.message import (
     UserMessage,
 )
 from sec.messages.usage import Usage
+from sec.observability.logging import get_logger
 from sec.tools.tool import ToolSpec
 
 
@@ -51,14 +56,17 @@ class AnthropicProvider:
         timeout: float = 60.0,
         max_output_tokens: int | None = None,
         max_retries: int = 3,
+        on_call: ModelCallHook | None = None,
     ) -> None:
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._max_retries = max_retries
+        self._on_call = on_call
         self._client = AsyncAnthropic(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
-            max_retries=max_retries,
+            max_retries=0,  # 关闭 SDK 内置重试，由 sec.llm.retry 统一控制并计数
         )
 
     async def complete(
@@ -77,6 +85,7 @@ class AnthropicProvider:
         options: ModelRequestOptions | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """流式响应：转发文本/思维链增量，结束时产出完整消息。"""
+        started_at = time.monotonic()
         system, wire_messages = _to_anthropic_messages(messages)
         opts = options or ModelRequestOptions()
 
@@ -93,21 +102,32 @@ class AnthropicProvider:
         if max_tokens is not None:
             request["max_tokens"] = max_tokens
 
-        try:
-            async with self._client.messages.stream(**request) as stream:
-                async for text in stream.text_stream:
-                    if text:
-                        yield TextDelta(text)
-                response = await stream.get_final_message()
-        except APIConnectionError as exc:
-            raise RetryableProviderError("Anthropic connection error") from exc
-        except APIStatusError as exc:
-            retryable = _retryable_status_error("Anthropic", exc.status_code, exc.response.headers)
-            if retryable is not None:
-                raise retryable from exc
-            raise
+        async def _open() -> tuple[Any, Any]:
+            manager = self._client.messages.stream(**request)
+            stream = await manager.__aenter__()
+            return manager, stream
 
-        yield Completed(_from_anthropic_message(response))
+        manager: Any = None
+        try:
+            (manager, stream), attempts = await retry_call(
+                _open,
+                classify=_classify_anthropic_error,
+                max_retries=self._max_retries,
+            )
+            async for text in stream.text_stream:
+                if text:
+                    yield TextDelta(text)
+            response = await stream.get_final_message()
+        finally:
+            if manager is not None:
+                await manager.__aexit__(None, None, None)
+
+        message = replace(
+            _from_anthropic_message(response),
+            usage=_with_attempts(_from_anthropic_message(response).usage, attempts),
+        )
+        await _report_call(self._on_call, self._model, message.usage, started_at)
+        yield Completed(message)
 
     async def aclose(self) -> None:
         """关闭客户端，释放连接池。"""
@@ -222,14 +242,53 @@ def _from_anthropic_message(response: Any) -> AssistantMessage:
     )
 
 
+async def _report_call(
+    hook: ModelCallHook | None,
+    model: str,
+    usage: Usage | None,
+    started_at: float,
+) -> None:
+    """上报一次调用（观测失败不影响主流程）。"""
+    if hook is None or usage is None:
+        return
+    try:
+        await hook(
+            ModelCallRecord(
+                provider="anthropic",
+                model=model,
+                usage=usage,
+                kind=current_call_kind(),
+                latency_ms=(time.monotonic() - started_at) * 1000,
+            )
+        )
+    except Exception:  # noqa: BLE001 — 观测异常不应影响调用
+        get_logger(__name__).debug("model_call hook failed", exc_info=True)
+
+
+def _classify_anthropic_error(exc: Exception) -> RetryableProviderError | None:
+    """把 Anthropic SDK 异常映射为可重试错误（None = 不重试）。"""
+    if isinstance(exc, APIConnectionError):
+        return RetryableProviderError("Anthropic connection error")
+    if isinstance(exc, APIStatusError):
+        return _retryable_status_error("Anthropic", exc.status_code, exc.response.headers)
+    return None
+
+
+def _with_attempts(usage: Usage | None, attempts: int) -> Usage | None:
+    """把实际请求次数写入 Usage（None 时构造一个仅含 attempts 的 Usage）。"""
+    if usage is None:
+        return Usage(attempts=attempts)
+    return replace(usage, attempts=attempts)
+
+
 def _from_anthropic_usage(raw: Any) -> Usage | None:
     if raw is None:
         return None
     return Usage(
-        input_tokens=getattr(raw, "input_tokens", 0) or 0,
-        output_tokens=getattr(raw, "output_tokens", 0) or 0,
-        cache_read_tokens=getattr(raw, "cache_read_input_tokens", 0) or 0,
-        cache_write_tokens=getattr(raw, "cache_creation_input_tokens", 0) or 0,
+        input_tokens=getattr(raw, "input_tokens", None),
+        output_tokens=getattr(raw, "output_tokens", None),
+        cache_read_tokens=getattr(raw, "cache_read_input_tokens", None),
+        cache_write_tokens=getattr(raw, "cache_creation_input_tokens", None),
     )
 
 

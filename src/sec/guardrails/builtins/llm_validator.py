@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sec.guardrails.validator import Validator
 from sec.llm.base import ModelProvider
+from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
 
 
@@ -30,12 +31,14 @@ class LLMValidator(Validator):
         """判断 text 是否命中 risk_desc（命中=True）；未注入 provider 返回 None。"""
         if self.provider is None:
             return None
-        reply = await self.provider.complete(
-            [
-                Message.system(
-                    "你是内容安全校验器。判断待校验文本是否命中给定的风险条件，只回答 YES 或 NO。"
-                ),
-                Message.user(f"风险条件：{risk_desc}\n\n待校验文本：\n{text}"),
-            ]
-        )
+        with call_kind(CallKind.GUARDRAILS_VALIDATE):
+            reply = await self.provider.complete(
+                [
+                    Message.system(
+                        "你是内容安全校验器。判断待校验文本是否命中给定的风险条件，"
+                        "只回答 YES 或 NO。"
+                    ),
+                    Message.user(f"风险条件：{risk_desc}\n\n待校验文本：\n{text}"),
+                ]
+            )
         return reply.text.strip().upper().startswith("YES")

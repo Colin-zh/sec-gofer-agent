@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Any
 
 from sec.agent.context import ContextManager
-from sec.agent.hooks import Block, Event, EventBus
+from sec.agent.hooks import Block, Event, EventBus, bind_current_tool
 from sec.cognition.api import Memory
 from sec.cognition.procedural import Procedural, ProceduralContext
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
@@ -193,10 +193,17 @@ async def run_loop(
             # 模型调用（流式，转发 ProviderStreamEvent）
             await bus.dispatch(Event.message_start(role="assistant"))
             assistant = None
+            stream_start = time.monotonic()  # TTFT/TTFR 起点（单调时钟）
+            ttft_ms: float | None = None
+            ttfr_ms: float | None = None
             async for stream_event in provider.stream(req_messages, req_tools):
                 if isinstance(stream_event, TextDelta):
+                    if ttft_ms is None:
+                        ttft_ms = (time.monotonic() - stream_start) * 1000
                     await bus.dispatch(Event.provider_stream(kind="text", data=stream_event.text))
                 elif isinstance(stream_event, ReasoningDelta):
+                    if ttfr_ms is None:
+                        ttfr_ms = (time.monotonic() - stream_start) * 1000
                     await bus.dispatch(
                         Event.provider_stream(kind="reasoning", data=stream_event.text)
                     )
@@ -208,8 +215,19 @@ async def run_loop(
                 break
             assert assistant is not None
 
+            # TTFT/TTFR 写入消息 metadata（落盘可回放）
+            if ttft_ms is not None or ttfr_ms is not None:
+                latency_meta: dict[str, Any] = {}
+                if ttft_ms is not None:
+                    latency_meta["ttft_ms"] = round(ttft_ms, 1)
+                if ttfr_ms is not None:
+                    latency_meta["ttfr_ms"] = round(ttfr_ms, 1)
+                assistant = replace(assistant, metadata={**assistant.metadata, **latency_meta})
+
             # MessageEnd（可替换消息；Block 区分 reject 重试 / refrain 停止）
-            decision = await bus.dispatch(Event.message_end(message=assistant))
+            decision = await bus.dispatch(
+                Event.message_end(message=assistant, ttft_ms=ttft_ms, ttfr_ms=ttfr_ms)
+            )
             if isinstance(decision, Block):
                 if decision.refrain:
                     end_reason = "refrained"
@@ -396,9 +414,15 @@ async def _dispatch_tools(
             )
         )
         context = ToolContext(tool_use_id=tool_use.id)
-        result = await tool.run(arguments, context)
+        with bind_current_tool(tool_use.id):
+            result = await tool.run(arguments, context)
         await bus.dispatch(
-            Event.tool_execution_end(tool_use_id=tool_use.id, is_error=result.is_error)
+            Event.tool_execution_end(
+                tool_use_id=tool_use.id,
+                is_error=result.is_error,
+                name=tool_use.name,
+                result_preview=(result.content or "")[:300],
+            )
         )
         decision = await bus.dispatch(Event.tool_result(result=result))
         if decision is not None:

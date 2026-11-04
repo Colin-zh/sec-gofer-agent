@@ -2,16 +2,9 @@
 
 from __future__ import annotations
 
-import re
-
 from sec.agent.hooks import Event
 from sec.guardrails.validator import ValidationResult, Validator
-
-_PII_RE = re.compile(
-    r"(?:\+?86[- ]?)?1[3-9]\d{9}"  # 手机号
-    r"|\b[\w.-]+@[\w.-]+\.\w+\b"  # 邮箱
-    r"|\b\d{17}[\dXx]\b"  # 身份证
-)
+from sec.utils.redact import PII_RE, redact_pii
 
 
 class DetectPII(Validator):
@@ -34,9 +27,9 @@ class DetectPII(Validator):
     on = (Event.INPUT, Event.MESSAGE_END, Event.TOOL_RESULT)
 
     async def validate(self, text: str, **config) -> ValidationResult:
-        if _PII_RE.search(text) is None:
+        if PII_RE.search(text) is None:
             return self._pass()
         return self._fail(
             reason="检测到个人敏感信息",
-            fixed=_PII_RE.sub("[REDACTED]", text),
+            fixed=redact_pii(text),
         )

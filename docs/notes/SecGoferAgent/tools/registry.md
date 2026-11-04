@@ -55,7 +55,7 @@ class ToolRegistry:
 
 - [[tool]]（Tool / ToolSpec）
 - [[builtins]]（内置工具）
-- [[mcp]]（MCP 外部工具）
+- [[mcp总览]]（MCP 外部工具）
 - [[openai_provider]]（消费 specs 转厂商格式）
 - [[工具总览]]
 - [[工具总览]]

@@ -158,6 +158,23 @@ def create_store(settings: Settings, backend: str | None = None) -> SessionStore
 
 本设计复用「树 append 批次 + active_leaf + 乐观锁 + 门面 + 工厂」。
 
+### session 级用量汇总（P1-5）
+
+```python
+@dataclass(frozen=True, slots=True)
+class SessionTotals:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+```
+
+- **写侧**：`append` 时对每条 `AssistantMessage.usage` 累加到 `SessionRow.tokens_*` / `cost`（只汇总已报告字段）。
+- **读侧**：`load()` 带 `SessionSnapshot.totals`；`load_totals(session_id)` 是轻量单行查询。
+- **内存后端**：`_compute_totals(entries)` 现算（无 DB）。
+
 ## 相关
 
 - [[models]]（表结构：messages.parent_id + sessions.active_leaf_id）

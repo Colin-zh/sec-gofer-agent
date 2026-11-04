@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI
@@ -22,6 +23,8 @@ from sec.llm.base import (
     TextDelta,
     complete_from_stream,
 )
+from sec.llm.calls import ModelCallHook, ModelCallRecord, current_call_kind
+from sec.llm.retry import retry_call
 from sec.messages.content import Content, TextContent, ThinkingContent, ToolUseContent
 from sec.messages.message import (
     AnyMessage,
@@ -34,6 +37,7 @@ from sec.messages.message import (
     UserMessage,
 )
 from sec.messages.usage import Usage
+from sec.observability.logging import get_logger
 from sec.tools.tool import ToolSpec
 
 
@@ -58,14 +62,17 @@ class OpenAIProvider:
         timeout: float = 60.0,
         max_output_tokens: int | None = None,
         max_retries: int = 3,
+        on_call: ModelCallHook | None = None,
     ) -> None:
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._max_retries = max_retries
+        self._on_call = on_call
         self._client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
-            max_retries=max_retries,  # 重试在 provider 层（对齐 pi）
+            max_retries=0,  # 关闭 SDK 内置重试，由 sec.llm.retry 统一控制并计数
         )
 
     async def complete(
@@ -84,6 +91,7 @@ class OpenAIProvider:
         options: ModelRequestOptions | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """流式响应：转发文本/思维链增量，结束时产出完整消息。"""
+        started_at = time.monotonic()
         wire_messages = _to_openai_messages(messages)
         wire_tools = _to_openai_tools(tools)
         opts = options or ModelRequestOptions()
@@ -100,15 +108,11 @@ class OpenAIProvider:
         if max_tokens is not None:
             kwargs["max_completion_tokens"] = max_tokens
 
-        try:
-            response_stream = await self._client.chat.completions.create(**kwargs)
-        except APIConnectionError as exc:
-            raise RetryableProviderError("OpenAI connection error") from exc
-        except APIStatusError as exc:
-            retryable = _retryable_status_error("OpenAI", exc.status_code, exc.response.headers)
-            if retryable is not None:
-                raise retryable from exc
-            raise
+        response_stream, attempts = await retry_call(
+            lambda: self._client.chat.completions.create(**kwargs),
+            classify=_classify_openai_error,
+            max_retries=self._max_retries,
+        )
 
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -188,9 +192,10 @@ class OpenAIProvider:
 
         completed = AssistantMessage(
             content=tuple(blocks),
-            usage=_from_openai_usage(usage_raw),
+            usage=_with_attempts(_from_openai_usage(usage_raw), attempts),
             stop_reason=_openai_stop_reason(finish_reason),
         )
+        await _report_call(self._on_call, self._model, completed.usage, started_at)
         yield Completed(completed)
 
     async def aclose(self) -> None:
@@ -255,16 +260,55 @@ def _to_openai_tools(tools: Sequence[ToolSpec]) -> list[dict[str, Any]]:
     ]
 
 
+async def _report_call(
+    hook: ModelCallHook | None,
+    model: str,
+    usage: Usage | None,
+    started_at: float,
+) -> None:
+    """上报一次调用（观测失败不影响主流程）。"""
+    if hook is None or usage is None:
+        return
+    try:
+        await hook(
+            ModelCallRecord(
+                provider="openai",
+                model=model,
+                usage=usage,
+                kind=current_call_kind(),
+                latency_ms=(time.monotonic() - started_at) * 1000,
+            )
+        )
+    except Exception:  # noqa: BLE001 — 观测异常不应影响调用
+        get_logger(__name__).debug("model_call hook failed", exc_info=True)
+
+
+def _classify_openai_error(exc: Exception) -> RetryableProviderError | None:
+    """把 OpenAI SDK 异常映射为可重试错误（None = 不重试）。"""
+    if isinstance(exc, APIConnectionError):
+        return RetryableProviderError("OpenAI connection error")
+    if isinstance(exc, APIStatusError):
+        return _retryable_status_error("OpenAI", exc.status_code, exc.response.headers)
+    return None
+
+
+def _with_attempts(usage: Usage | None, attempts: int) -> Usage | None:
+    """把实际请求次数写入 Usage（None 时构造一个仅含 attempts 的 Usage）。"""
+    if usage is None:
+        return Usage(attempts=attempts)
+    return replace(usage, attempts=attempts)
+
+
 def _from_openai_usage(raw: dict[str, Any] | None) -> Usage | None:
     """OpenAI usage → 内部 Usage。"""
     if raw is None:
         return None
-    input_tokens = _int_or_zero(raw.get("prompt_tokens"))
-    output_tokens = _int_or_zero(raw.get("completion_tokens"))
+    input_tokens = _int_or_none(raw.get("prompt_tokens"))
+    output_tokens = _int_or_none(raw.get("completion_tokens"))
     details = raw.get("prompt_tokens_details")
-    cache_read = 0
+    cache_read = None
     if isinstance(details, dict):
-        cache_read = _int_or_zero(details.get("cached_tokens"))
+        cache_read = _int_or_none(details.get("cached_tokens"))
     return Usage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -316,7 +360,7 @@ def _retry_after_seconds(headers: Any) -> float | None:
         return None
 
 
-def _int_or_zero(value: Any) -> int:
+def _int_or_none(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0
+        return None
     return int(value)

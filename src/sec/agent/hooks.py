@@ -9,12 +9,37 @@ HookContext 带 trace_id（tracing 关联 span）。
 
 from __future__ import annotations
 
+import contextvars
+import dataclasses
 import inspect
 import time
-import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, overload
+
+from sec.observability import get_logger
+from sec.utils.id import new_trace_id
+from sec.utils.redact import redact, redact_mapping
+
+# 当前正在执行的工具 id（loop 设置，span() 用它决定 parent）
+_CURRENT_TOOL: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "sec_current_tool", default=None
+)
+
+
+@contextmanager
+def bind_current_tool(tool_use_id: str) -> Generator[None, None, None]:
+    """标记「当前正在执行哪个工具」，供工具内的 span() 挂到工具 span 下。"""
+    token = _CURRENT_TOOL.set(tool_use_id)
+    try:
+        yield
+    finally:
+        _CURRENT_TOOL.reset(token)
+
+
+def current_tool() -> str | None:
+    return _CURRENT_TOOL.get()
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +113,8 @@ class ToolExecutionEndEvent:
     type: Literal["tool_execution_end"] = field(default="tool_execution_end", init=False)
     tool_use_id: str
     is_error: bool
+    name: str = ""
+    result_preview: str = ""  # 结果/错误摘要（供 tracing 复现失败原因）
     timestamp: float = field(default_factory=time.time)
 
 
@@ -173,6 +200,43 @@ class BeforeProviderRequestEvent:
 class MessageEndEvent:
     type: Literal["message_end"] = field(default="message_end", init=False)
     message: Any
+    ttft_ms: float | None = None  # 首 token 延迟（首个 TextDelta）
+    ttfr_ms: float | None = None  # 首 reasoning token 延迟（首个 ReasoningDelta）
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCallEvent:
+    """一次完成的 LLM 调用（主对话与辅助调用统一）。"""
+
+    type: Literal["model_call"] = field(default="model_call", init=False)
+    kind: str = ""
+    provider: str = ""
+    model: str = ""
+    usage: Any = None
+    latency_ms: float | None = None
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class SpanStartEvent:
+    """自定义 span 开始（用户业务代码打点用，tracing 消费）。"""
+
+    type: Literal["span_start"] = field(default="span_start", init=False)
+    span_id: str = ""
+    name: str = ""
+    parent_id: str | None = None
+    attrs: dict[str, Any] = field(default_factory=dict)
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True, slots=True)
+class SpanEndEvent:
+    """自定义 span 结束。"""
+
+    type: Literal["span_end"] = field(default="span_end", init=False)
+    span_id: str = ""
+    is_error: bool = False
     timestamp: float = field(default_factory=time.time)
 
 
@@ -241,6 +305,9 @@ class Event:
     CONTEXT = "context"
     BEFORE_PROVIDER_REQUEST = "before_provider_request"
     MESSAGE_END = "message_end"
+    MODEL_CALL = "model_call"
+    SPAN_START = "span_start"
+    SPAN_END = "span_end"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
     TURN_END = "turn_end"
@@ -270,8 +337,15 @@ class Event:
         return ToolExecutionStartEvent(tool_use_id=tool_use_id, name=name, arguments=arguments)
 
     @classmethod
-    def tool_execution_end(cls, tool_use_id: str, is_error: bool) -> ToolExecutionEndEvent:
-        return ToolExecutionEndEvent(tool_use_id=tool_use_id, is_error=is_error)
+    def tool_execution_end(
+        cls, tool_use_id: str, is_error: bool, name: str = "", result_preview: str = ""
+    ) -> ToolExecutionEndEvent:
+        return ToolExecutionEndEvent(
+            tool_use_id=tool_use_id,
+            is_error=is_error,
+            name=name,
+            result_preview=result_preview,
+        )
 
     @classmethod
     def agent_end(cls) -> AgentEndEvent:
@@ -342,8 +416,30 @@ class Event:
         return BeforeProviderRequestEvent(messages=messages, tools=tools)
 
     @classmethod
-    def message_end(cls, message: Any) -> MessageEndEvent:
-        return MessageEndEvent(message=message)
+    def message_end(
+        cls, message: Any, ttft_ms: float | None = None, ttfr_ms: float | None = None
+    ) -> MessageEndEvent:
+        return MessageEndEvent(message=message, ttft_ms=ttft_ms, ttfr_ms=ttfr_ms)
+
+    @classmethod
+    def span_start(
+        cls, span_id: str, name: str, parent_id: str | None = None, **attrs: Any
+    ) -> SpanStartEvent:
+        return SpanStartEvent(span_id=span_id, name=name, parent_id=parent_id, attrs=attrs)
+
+    @classmethod
+    def span_end(cls, span_id: str, is_error: bool = False) -> SpanEndEvent:
+        return SpanEndEvent(span_id=span_id, is_error=is_error)
+
+    @classmethod
+    def model_call(cls, record: Any) -> ModelCallEvent:
+        return ModelCallEvent(
+            kind=record.kind,
+            provider=record.provider,
+            model=record.model,
+            usage=record.usage,
+            latency_ms=record.latency_ms,
+        )
 
     @classmethod
     def tool_call(
@@ -374,6 +470,55 @@ class Event:
 
 # ---- EventBus ----
 
+# 事件 sink：只记录关键事件（排除 provider_stream_event 等高频事件）
+_LOG_EVENTS: frozenset[str] = frozenset(
+    {
+        "agent_start",
+        "turn_start",
+        "turn_end",
+        "agent_end",
+        "tool_execution_start",
+        "tool_execution_end",
+        "message_end",
+        "model_call",
+        "retrieve_completed",
+        "session_after_compact",
+        "session_compact_failed",
+    }
+)
+_log = get_logger("hooks")
+
+
+def _event_fields(event: Any) -> dict[str, Any]:
+    """事件字段 → 日志字段：去掉 type/timestamp，消息体只记摘要，字符串递归脱敏。"""
+    fields: dict[str, Any] = {}
+    for key, value in dataclasses.asdict(event).items():
+        if key in ("type", "timestamp"):
+            continue
+        if key == "usage" and value is not None and not isinstance(value, dict):
+            fields["usage"] = dataclasses.asdict(value)
+            continue
+        if key == "message" and isinstance(value, dict):
+            content = value.get("content") or []
+            fields["message"] = {
+                "role": value.get("role"),
+                "stop_reason": value.get("stop_reason"),
+                "blocks": len(content),
+                "usage": value.get("usage"),
+            }
+            continue
+        fields[key] = _redact_value(value)
+    return fields
+
+
+def _redact_value(value: Any) -> Any:
+    """递归脱敏：dict 按字段名遮蔽，str 走文本级正则。"""
+    if isinstance(value, (dict, list, tuple)):
+        return redact_mapping(value)
+    if isinstance(value, str):
+        return redact(value)
+    return value
+
 
 class EventBus:
     """事件总线：on 订阅，dispatch 派发。"""
@@ -382,7 +527,7 @@ class EventBus:
         self._handlers: dict[str, list[Any]] = {}
         ctx = context or HookContext()
         if ctx.trace_id is None:
-            ctx = replace(ctx, trace_id=uuid.uuid4().hex)
+            ctx = replace(ctx, trace_id=new_trace_id())
         self._context = ctx
 
     def set_context(self, context: HookContext) -> None:
@@ -390,6 +535,11 @@ class EventBus:
         if context.trace_id is None and self._context.trace_id is not None:
             context = replace(context, trace_id=self._context.trace_id)
         self._context = context
+
+    @property
+    def context(self) -> HookContext:
+        """当前运行时上下文（供日志绑定 trace_id 等）。"""
+        return self._context
 
     @overload
     def on(self, event_name: str, handler: Any) -> Callable[[], None]: ...
@@ -418,6 +568,8 @@ class EventBus:
         - `None`：放行
         """
         event_name = event.type
+        if event_name in _LOG_EVENTS:
+            _log.info(event_name, extra={"sec_fields": _event_fields(event)})
         handlers = self._handlers.get(event_name, [])
         result: Any = None
         for handler in handlers:

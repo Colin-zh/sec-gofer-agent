@@ -38,6 +38,9 @@ class RunResult:
     messages: list[AnyMessage]              # 完整消息历史
     final: AssistantMessage | None = None   # 最终 assistant 消息
     session_id: str | None = None           # 会话 id（续跑用）
+    model_calls: tuple[ModelCallRecord, ...] = ()  # 全部 LLM 调用（含主对话）
+    session_totals: SessionTotals | None = None  # 会话累计用量（跨 run 持久化）
+    # aux_usage: 辅助调用（排除 chat），属性派生
 ```
 
 ### 2. run：组装 + 会话恢复 + 执行 + 状态收尾

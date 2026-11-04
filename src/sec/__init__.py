@@ -16,7 +16,7 @@
     result = await run(settings, registry, "助手", "北京几度？")
 """
 
-from sec.agent import Block, Event, EventBus, RunResult, approve, deny, run
+from sec.agent import Block, Event, EventBus, Plan, PlanStep, RunResult, approve, deny, run
 from sec.agent.context import (
     CharCountEstimator,
     ContextBudget,
@@ -26,7 +26,14 @@ from sec.agent.context import (
 )
 from sec.config import Settings
 from sec.llm import ModelProvider, OpenAIProvider
-from sec.messages import Message, SummaryMessage, Usage
+from sec.messages import Message, SessionTotals, SummaryMessage, Usage
+from sec.observability import (
+    MetricsRegistry,
+    TraceRecorder,
+    attach,
+    attach_tracing,
+    span,
+)
 from sec.session import Session, SessionStatus
 from sec.storage import (
     Database,
@@ -49,6 +56,14 @@ __all__ = [
     "Message",
     "SummaryMessage",
     "Usage",
+    "SessionTotals",
+    "Plan",
+    "PlanStep",
+    "span",
+    "MetricsRegistry",
+    "TraceRecorder",
+    "attach",
+    "attach_tracing",
     "Event",
     "EventBus",
     "Block",
