@@ -234,19 +234,155 @@ reports = result.procedural_maintenance
 
 加载与维护已实现；三类资源维护、专用本地 Git 版本与外挂技能包的核心设计统一见 [[记忆总览#Procedural 维护、版本与外挂技能包（已实现）]]。UserProfile、ExecutionRules 和 SkillSource 继续承担读取职责，不在 load 内提取或写文件；独立维护流程按授权更新偏好、执行规则和自有技能，外挂包只读。
 
-### 决策 6：运行中技能加载（待确认）
+### 决策 6：运行中技能加载（已实现）
 
-**背景**：现有技能显式选中后形成快照，任务推进中才发现所需技能时，需要决定是否允许更新。
+**背景**：显式选中技能后形成快照，任务推进中才发现所需技能时，需要决定是否允许更新。
 
-| 方案 | 优点 | 代价 |
+| 方案 | 优点 | 代价 | 采用 |
+| --- | --- | --- | --- |
+| 仅运行入口选择 | 快照稳定 | 中途发现技能需重新运行 | ❌ |
+| **只读 `load_skill(name)` 工具** | 可按任务需要加载 | 需注册范围、去重与预算校验 | ✅ |
+| 任意文件读取作为技能 | 灵活 | 来源和权限不可控 | ❌ |
+
+**实现**：`make_skill_tool(procedural.skills, allowed=...)`（在 [[tool]] 的 `tools/builtins`）。
+
+模型看到 `## Available skills`（name + description + when_to_use）→ 判断需要 →
+调 `load_skill(skill_name="code-review")` → 拿到正文写进对话。
+
+**边界**：
+- 只加载已注册目录/仓库内的文件（`_checked_path` 校验，拒绝越界与 `..`）
+- `allowed` 白名单按用户授权限定；名单外的技能连名字都不出现在「可加载」清单
+- 失败返回**文本**（可加载清单），不抛异常——让模型自纠，不中断 run
+- 加载**不授权**脚本执行或绕过审批（见决策 4）
+
+`selected_skills` 保留为确定性覆盖：命令式触发（`/review`）、短技能必用、权限限定。
+
+### 决策 7：目录指纹缓存 + 正文剥 frontmatter（性能与 token）
+
+`Procedural.load()` **每 turn 调用一次**，技能目录若每 turn 全量扫描就是纯开销。
+
+#### ① mtime 指纹缓存
+
+```python
+key = (self._stamp(), revision)   # 目录 mtime_ns + 每个 SKILL.md 的 (mtime_ns, size)
+if cached and cached[0] == key:
+    return cached[1], cached[2]    # 命中：≈1ms
+...                                # 未命中（有变化）：全量扫描 ≈13ms
+```
+
+| 场景 | 优化前 | 优化后 |
 | --- | --- | --- |
-| 仅运行入口选择 | 快照稳定 | 中途发现技能需重新运行 |
-| 只读 load_skill(name) 更新 context 快照 | 可按任务需要加载 | 需注册范围、去重与预算校验 |
-| 任意文件读取作为技能 | 灵活 | 来源和权限不可控 |
+| 无变化（绝大多数 turn） | 16 ms/turn | **1.2 ms/turn** |
+| 新增 / 修改 / 删除技能 | 16 ms/turn | 16 ms（仅一次） |
+| 自动热更新 | ✅ | ✅ **保持** |
 
-**倾向（待确认）**：只读已注册允许文件，正文交 ContextManager 更新快照；工具返回简短加载确认，避免正文重复注入。加载不授权脚本/工具执行，规则不能覆盖基础 system/审批。
+**实测（100 个技能，10 turn）**：160 ms → 12 ms，**13x**。
 
-### 决策 7：规则与技能维护的采纳流程（已实现）
+实现要点：
+- `os.scandir` 的 `DirEntry` 自带类型缓存（比 `iterdir + is_dir + is_symlink` 快约 2 倍）
+- 遍历顺序与 `_directory_skills()` 一致（否则指纹不变但内容变了）
+- `threading.Lock` 保护，`_stamp()` 在锁外算（不长时间持锁）
+- 目录消失 → 指纹变哨兵值 → 缓存失效 → 错误正确传播（不返回旧结果）
+
+**参考项目都放弃自动热更新换性能**：
+
+| | 缓存 | 刷新 |
+| --- | --- | --- |
+| pi | 启动扫一次 | `/reload` 手动 |
+| sleuth | 进程级 `_SKILLS` | `refresh_skills(force=True)` 启动时 |
+| sec-main | `_available_snapshot` | `resources.reload()` 初始化时 |
+
+我们保留自动热更新，另提供 `SkillSource.refresh()` 兜底
+（网络盘 / 容器挂载 / 粗粒度时间戳这类 mtime 不可靠的场景）。
+
+#### ② 正文剥 frontmatter
+
+元数据（`name` / `description` / `when_to_use`）已单独解析并渲染，
+正文再带一遍 frontmatter 就是**重复信息 + token 浪费**（≈50–100 token/技能）。
+
+```python
+ProceduralBlock(content=_strip_frontmatter(全文),   # 只留正文
+                content_hash=sha256(全文))          # 版本标识仍覆盖 frontmatter
+```
+
+**只对 `category == "skill"` 剥**：`USER.md` / `rules/*.md` 可能带自定义头部
+（如 `<!-- sec:managed:start -->` 维护标记），原样保留。
+
+对齐 pi（`stripFrontmatter`）、sleuth（`parse_file`）、sec-main（`_frontmatter`）。
+
+### 决策 8：资源归属按「类型」分，一个 Agent 服务多用户（F2）
+
+服务化部署时不能「每用户一个 Agent」——`RepoStore(scope=user_id)` 一旦绑定用户，
+Agent 就不可复用。而**不同类型资源的归属不同**：
+
+| 资源 | 谁维护 | 隔离维度 | 载体 |
+| --- | --- | --- | --- |
+| **Skills**（技能市场） | 平台 | 无（共享） | `PLATFORM_SCOPE` 仓库 |
+| **ExecutionRules**（公司制度） | 平台 / 项目 | `workspace` + `applies_to` | 平台仓库（或项目仓库） |
+| **UserProfile**（USER.md） | 用户自己 | `user_id` | 用户仓库（`ScopedRepoStore`） |
+
+#### ① 平台级放行：`PLATFORM_SCOPE`
+
+```python
+PLATFORM_SCOPE = "platform"
+
+def _validate_repository_scope(repository, context):
+    if repository is None or repository.scope == PLATFORM_SCOPE:
+        return                                    # ← 平台级：任何人可读
+    if context.user_id != repository.scope:
+        raise ProceduralError("procedural repository scope does not match the run user")
+```
+
+不放行就得把每个共享技能复制到每个用户仓库——技能市场不成立。
+
+#### ② 用户级分流：`ScopedRepoStore`（LRU）
+
+```python
+user_repos = ScopedRepoStore("/data/users", max_cached=128)
+store = ProceduralStore(
+    sources=[UserProfile("profiles/USER.md", repo_factory=user_repos)],
+    skills=SkillSource(repository=platform_repo),      # 平台固定
+)
+```
+
+`RepoStore.__init__` 有开销（`os.walk` + git 命令 + snapshot），不能每请求重建；
+但永久缓存会随用户数增长，所以 LRU + 上限。**淘汰只丢内存引用**，Git 文件仍在磁盘。
+
+`ScopedRepoStore.__call__` 即 `for_user`，可直接当 `repo_factory` 传。
+
+**路径安全**：`user_id` 要拼进磁盘路径，拒绝 `/`、`\\`、`.`、`..`
+（`_safe_user_segment`），否则 `user_id="../.."` 会逃出 base。
+
+#### ③ `repo_factory`：构造时不知道用户，`load` 时解析
+
+```python
+class _RepositoryResolver:
+    def repository_for(self, context: ProceduralContext) -> RepoStore | None:
+        if self._repo_factory is None:
+            return self._repository                 # 固定（平台 / 单用户）
+        if not context.user_id:
+            raise ProceduralError("repo_factory requires a nonempty run user_id")
+        return self._repo_factory(context.user_id)  # 每用户
+```
+
+`UserProfile` / `ExecutionRules` 继承它；`repository=` 与 `repo_factory=` 互斥。
+
+#### ④ 一次请求的数据来源
+
+```
+alice 请求（同一个 Agent 实例）
+  ├─ UserProfile（用户级）  → /data/users/alice/profiles/USER.md
+  ├─ ExecutionRules global（平台级）→ /data/platform/rules/global.md
+  ├─ Skills（平台级）        → /data/platform/skills/code-review/SKILL.md
+  ├─ semantic / episodic     → vector_store WHERE scope = 'alice'
+  └─ knowledge               → vector_store WHERE scope IN ('public', 'alice')
+```
+
+`bob` 用同一份 `ProceduralStore`，只换 `ProceduralContext(user_id="bob")`。
+
+**测试**：`tests/test_procedural_multiuser.py`（24 个，含 LRU 淘汰、路径穿越、双用户隔离）。
+
+### 决策 9：规则与技能维护的采纳流程（已实现）
 
 **背景**：观察到的成功方法不自动成为长期规则，模型自称成功不足以验证技能；人工文件不能被自动覆盖。
 

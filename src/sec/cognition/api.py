@@ -116,12 +116,18 @@ class Memory:
         query: str,
         top_k: int = 5,
         *,
-        scope: str | None = None,
+        scopes: tuple[str, ...],
         corpus: str | None = None,
     ) -> EvidenceBundle:
-        """读方向：gate 门控 → 检索策略 → 跨源融合 → 按来源加权 → 聚合为证据。"""
-        if scope is not None and not scope.strip():
-            raise ValueError("memory scope must be nonempty")
+        """读方向：gate 门控 → 检索策略 → 跨源融合 → 按来源加权 → 聚合为证据。
+
+        `scopes` 必填：多租户下 `None` 等价「查所有用户」，是最危险的默认值。
+        单用户/本地模式传具体身份（如 `("local",)`），不要留空。
+        """
+        if not scopes:
+            raise ValueError("memory scopes must not be empty")
+        if any(not s.strip() for s in scopes):
+            raise ValueError("memory scopes must be nonempty strings")
         decision = await self._gate.decide(query)
         if not decision.retrieve:
             return EvidenceBundle(status="empty")
@@ -129,7 +135,7 @@ class Memory:
         hits = await self._retriever.retrieve(
             decision.query,
             top_k=top_k * 2,
-            filters=SearchFilters(scope=scope, corpus=corpus),
+            filters=SearchFilters(scopes=scopes, corpus=corpus),
         )
         if not hits:
             return EvidenceBundle(status="empty")
@@ -140,7 +146,7 @@ class Memory:
         self,
         messages: list[AnyMessage],
         *,
-        scope: str = "default",
+        scope: str,
     ) -> ConsolidationResult:
         """写方向：从对话提取候选，经门控/冲突写入（返回逐条明细）。"""
         if not scope.strip():

@@ -51,7 +51,7 @@ async def run_loop(
     memory: Memory | None = None,
     procedural: Procedural | None = None,
     procedural_context: ProceduralContext | None = None,
-    memory_scope: str | None = None,
+    user_id: str = "local",
     cancel: Any = None,
 ) -> list[AnyMessage]:
     """双层循环（实时建树）。
@@ -109,7 +109,7 @@ async def run_loop(
             snapshot = await procedural.load(procedural_context or ProceduralContext())
 
         # 检索证据（每 turn 前一次，临时上下文，不落盘）
-        evidence = await _retrieve_evidence(bus, memory, turn_prompt, memory_scope)
+        evidence = await _retrieve_evidence(bus, memory, turn_prompt, (user_id,))
 
         steps = 0
         end_reason = "max_steps"
@@ -335,9 +335,12 @@ async def _retrieve_evidence(
     bus: EventBus,
     memory: Memory | None,
     query: str,
-    scope: str | None = None,
+    scopes: tuple[str, ...],
 ) -> list[EvidenceMessage]:
-    """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。"""
+    """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。
+
+    `scopes` 必填——多租户下「不传」等价查所有用户，`Memory.retrieve` 已强制非空。
+    """
     if memory is None:
         return []
 
@@ -345,14 +348,7 @@ async def _retrieve_evidence(
     await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
     start = time.monotonic()
     try:
-        result = (
-            await memory.retrieve(query)
-            if scope is None
-            else await memory.retrieve(
-                query,
-                scope=scope,
-            )
-        )
+        result = await memory.retrieve(query, scopes=scopes)
         status = result.status
         all_refs = [*result.knowledge, *result.refs]
         ids = (
@@ -379,6 +375,7 @@ async def _retrieve_evidence(
             latency=latency,
             result_count=len(ids),
             source="memory",
+            scopes=scopes,
         )
     )
     if status != "ok" or result is None or not ids:

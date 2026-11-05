@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sec.agent.context import (
@@ -79,7 +79,7 @@ async def run(
     context_manager: ContextManager | None = None,
     memory: Memory | None = None,
     procedural_context: ProceduralContext | None = None,
-    memory_scope: str | None = None,
+    user_id: str = "local",
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
     cancel: Any = None,
@@ -89,6 +89,7 @@ async def run(
     provider 缺省时从 settings 构造；store 缺省时从 settings 创建。
     session_id 有则恢复会话历史，无则新建；返回 result.session_id 供续跑。
     context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
+    user_id 是唯一身份入口：会话归属 + 记忆 scope + procedural 用户全部由它派生。
     memory 显式传入时，每 turn 前检索记忆证据注入 context（不落盘）。
     memory.procedural（可选）传入时，每 turn 加载规则/技能到 system 上下文。
     行为维护仅在显式提供 maintainer、context 与正整数 threshold 时自动执行。
@@ -96,6 +97,17 @@ async def run(
     # 从 memory 拆出程序记忆门面（procedural 可选）
     procedural: Procedural | None = None
     procedural_maintainer: ProceduralMaintainer | None = None
+    # user_id 是唯一身份入口：会话归属 / 记忆 scope / procedural 用户全部派生自它
+    if not user_id.strip():
+        raise ValueError("user_id must be nonempty")
+    if procedural_context is not None:
+        if procedural_context.user_id not in (None, user_id):
+            raise ValueError(
+                "ProceduralContext.user_id is derived from run(user_id=...); "
+                f"got {procedural_context.user_id!r} vs {user_id!r}"
+            )
+        # 注入运行身份：之后所有 source 解析与 scope 校验都用它
+        procedural_context = replace(procedural_context, user_id=user_id)
     if isinstance(memory, Memory) and memory.procedural is not None:
         procedural = memory.procedural.procedural
         procedural_maintainer = memory.procedural.maintainer
@@ -111,9 +123,8 @@ async def run(
             raise ValueError(
                 "automatic procedural maintenance requires maintainer, Procedural and context"
             )
+        assert procedural_context is not None
         procedural_maintainer.validate(procedural_context)
-        if memory_scope is not None and memory_scope != procedural_context.user_id:
-            raise ValueError("memory scope must match procedural maintenance user")
     bus = bus or EventBus()
     ledger = UsageLedger()
 
@@ -124,25 +135,23 @@ async def run(
     provider = provider or _build_provider(settings, on_call=_on_call)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
     store = store or create_store(settings)
-    if memory_scope is not None and not memory_scope.strip():
-        raise ValueError("memory scope must be nonempty")
     if memory_maintenance_threshold is not None:
         if type(memory_maintenance_threshold) is not int or memory_maintenance_threshold <= 0:
             raise ValueError("memory maintenance threshold must be a positive integer")
-        if not isinstance(memory, Memory) or memory_scope is None:
-            raise ValueError("automatic maintenance requires Memory and memory_scope")
-        memory.validate_maintenance(store, memory_scope)
+        if not isinstance(memory, Memory):
+            raise ValueError("automatic maintenance requires Memory")
+        memory.validate_maintenance(store, user_id)
     if context_manager is None and settings.context_compression:
         context_manager = _build_context_manager(settings, provider)
 
     # 恢复/创建会话
-    session = await _load_or_create_session(store, session_id)
+    session = await _load_or_create_session(store, session_id, user_id)
     bus.set_context(HookContext(session=session, store=store))
     # 观测：日志级别 + run 级上下文（session_id/trace_id 缝合到日志）
     configure(getattr(logging, settings.log_level.upper(), logging.INFO))
     bind(session_id=session.id, trace_id=bus.context.trace_id)
-    if memory_scope is not None:
-        session.unconsolidated_turns(memory_scope)
+    if memory is not None:
+        session.unconsolidated_turns(user_id)
     if procedural_maintenance_threshold is not None:
         assert procedural_maintainer is not None and procedural_context is not None
         procedural_maintainer.pending_turns(session, procedural_context)
@@ -184,9 +193,9 @@ async def run(
     procedural_reports: list[ProceduralMaintenanceResult] = []
     listeners = ExitStack()
     if memory_maintenance_threshold is not None:
-        assert isinstance(memory, Memory) and memory_scope is not None
+        assert isinstance(memory, Memory)
         maintenance_memory = memory
-        scope = memory_scope
+        scope = user_id
         threshold = memory_maintenance_threshold
         failed = False
 
@@ -275,7 +284,7 @@ async def run(
                 memory=memory,
                 procedural=procedural,
                 procedural_context=procedural_context,
-                memory_scope=memory_scope,
+                user_id=user_id,
                 cancel=cancel,
             )
     except asyncio.CancelledError:
@@ -314,22 +323,35 @@ async def run(
         procedural_maintenance=tuple(procedural_reports),
         approval_pending=session.status == SessionStatus.WAITING_INPUT,
         model_calls=ledger.calls,
-        session_totals=await store.load_totals(session.id),
+        session_totals=await store.load_totals(session.id, user_id=user_id),
         cancelled=was_cancelled,
     )
 
 
-async def _load_or_create_session(store: SessionStore, session_id: str | None) -> Session:
-    """恢复已有会话，或新建（含持久化）。"""
+async def _load_or_create_session(
+    store: SessionStore, session_id: str | None, user_id: str
+) -> Session:
+    """恢复已有会话，或新建（含持久化）。
+
+    三态：
+    - 有权 → 恢复
+    - 真的不存在 → 用传入的 id 创建（支持调用方预分配 id）
+    - 存在但属于别人 → 报错，**绝不覆盖**（否则会丢他人数据）
+
+    最后一条的文案不区分「不存在」与「无权限」，避免通过 session_id 探测他人数据。
+    """
     if session_id:
-        snapshot = await store.load(session_id)
+        snapshot = await store.load(session_id, user_id=user_id)
         if snapshot is not None:
             return Session.from_snapshot(snapshot)
+        # 存在性探测（不校验归属）：已存在说明是别人的会话
+        if await store.load(session_id) is not None:
+            raise ValueError(f"session {session_id!r} is not available for this run")
         session = Session(id=session_id)
-        await store.create_session(session_id)
+        await store.create_session(session_id, user_id=user_id)
         return session
     session = Session(id=new_id())
-    await store.create_session(session.id)
+    await store.create_session(session.id, user_id=user_id)
     return session
 
 
@@ -340,10 +362,10 @@ def _last_is_tool_result(session: Session) -> bool:
 
 
 async def _resolve_pending(
-    store: SessionStore, session_id: str, tool_use_id: str
+    store: SessionStore, session_id: str, tool_use_id: str, user_id: str | None = None
 ) -> tuple[Session, PendingApproval]:
     """校验会话处于 WAITING_INPUT 且存在待审批工具，返回 session + 目标。"""
-    snapshot = await store.load(session_id)
+    snapshot = await store.load(session_id, user_id=user_id)
     if snapshot is None:
         raise ValueError(f"session not found: {session_id!r}")
     session = Session.from_snapshot(snapshot)
@@ -361,9 +383,11 @@ async def approve(
     session_id: str,
     tool_use_id: str,
     arguments: dict[str, Any] | None = None,
+    *,
+    user_id: str = "local",
 ) -> None:
     """批准待审批工具调用；arguments 非空时按修改后参数执行（采纳建议）。"""
-    session, target = await _resolve_pending(store, session_id, tool_use_id)
+    session, target = await _resolve_pending(store, session_id, tool_use_id, user_id)
     args = arguments if arguments is not None else target.arguments
     tool = registry.get(target.name)
     if tool is None:
@@ -380,9 +404,11 @@ async def deny(
     store: SessionStore,
     session_id: str,
     tool_use_id: str,
+    *,
+    user_id: str = "local",
 ) -> None:
     """拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。"""
-    session, target = await _resolve_pending(store, session_id, tool_use_id)
+    session, target = await _resolve_pending(store, session_id, tool_use_id, user_id)
     result_message = Message.tool(tool_use_id, f"[denied] {target.name} 审批未通过", is_error=True)
     entry = session.append(result_message)
     session.version = await store.append(session.id, session.version, (entry,), entry.id)

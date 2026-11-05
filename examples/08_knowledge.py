@@ -60,7 +60,7 @@ async def main() -> None:
 
     # ④ version：版本归档（旧版本失效）
     print("\n=== 版本归档 v1 → v2 ===")
-    await kb.version("handbook", "v2")
+    await kb.version("handbook", "v2", scopes=("public",))
     after = await retriever.retrieve(
         "发布前要检查什么？", top_k=5, filters=SearchFilters(corpus="project-handbook")
     )

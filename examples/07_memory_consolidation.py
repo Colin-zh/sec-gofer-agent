@@ -44,7 +44,7 @@ async def main() -> None:
 
     # ① 第一次对话：用户表达偏好 → 提取 + 写入（write）
     print("=== 第一次对话：我喜欢小狗 ===")
-    r1 = await memory.remember([Message.user("我喜欢小狗")])
+    r1 = await memory.remember([Message.user("我喜欢小狗")], scope="alice")
     print(
         f"汇总：extracted={r1.extracted} written={r1.written} "
         f"skipped={r1.skipped} superseded={r1.superseded}"
@@ -54,7 +54,7 @@ async def main() -> None:
 
     # ② 第二次对话：用户改口 → 冲突 → supersede 旧记忆
     print("\n=== 第二次对话：我不喜欢小狗了 ===")
-    r2 = await memory.remember([Message.user("我不喜欢小狗了")])
+    r2 = await memory.remember([Message.user("我不喜欢小狗了")], scope="alice")
     print(
         f"汇总：extracted={r2.extracted} written={r2.written} "
         f"skipped={r2.skipped} superseded={r2.superseded}"
@@ -64,7 +64,7 @@ async def main() -> None:
 
     # ③ 检索验证：旧「喜欢小狗」已失效，新「不喜欢小狗」生效
     print("\n=== 检索验证 ===")
-    evidence = await memory.retrieve("小狗")
+    evidence = await memory.retrieve("小狗", scopes=("alice",))
     for h in evidence.semantic_memories:
         print(f"  当前有效：{h.entry.content}（{h.entry.source}）")
 

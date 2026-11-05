@@ -29,6 +29,7 @@ class SessionRow(Base):
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(100), index=True, default="local")  # 归属
     version: Mapped[int] = mapped_column(Integer, default=0)  # 乐观锁版本号
     active_leaf_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="idle")

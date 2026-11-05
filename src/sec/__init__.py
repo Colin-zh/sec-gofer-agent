@@ -26,7 +26,18 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from sec.agent import Block, Event, EventBus, Plan, PlanStep, RunResult, approve, deny, run
+    from sec.agent import (
+        Agent,
+        Block,
+        Event,
+        EventBus,
+        Plan,
+        PlanStep,
+        RunResult,
+        approve,
+        deny,
+        run,
+    )
     from sec.agent.context import (
         CharCountEstimator,
         ContextBudget,
@@ -55,6 +66,7 @@ if TYPE_CHECKING:
 
 _LAZY: dict[str, str] = {
     # agent 运行时（重：llm / sqlalchemy）
+    "Agent": "sec.agent.agent",
     "run": "sec.agent.runner",
     "approve": "sec.agent.runner",
     "deny": "sec.agent.runner",

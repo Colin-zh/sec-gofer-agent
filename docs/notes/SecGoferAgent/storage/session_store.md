@@ -14,7 +14,7 @@ tags: [storage, design]
 
 ```python
 store = create_store(settings)                    # 工厂：按配置创建（SQL 或内存）
-snapshot = await store.load(session_id)           # 加载会话树（entries + active_leaf）
+snapshot = await store.load(session_id, user_id=user_id)   # 加载（校验归属，不匹配返回 None）
 version = await store.append(session_id, expected_version=0, entries=[...], active_leaf_id="e3")
 # 每轮：加载 → 处理 → 追加节点批次（带版本号，防并发冲突）
 ```
@@ -45,8 +45,9 @@ class SessionSnapshot:
 class SessionStoreProtocol(Protocol):
     @property
     def database(self) -> Database | None: ...
-    async def create_session(self, session_id, status="idle") -> None: ...
-    async def load(self, session_id) -> SessionSnapshot | None: ...
+    async def create_session(self, session_id, status="idle", *, user_id="local") -> None: ...
+    async def load(self, session_id, *, user_id=None) -> SessionSnapshot | None: ...
+    #   user_id=None → 不校验归属（内部一致性检查，调用方已持有经归属校验的 Session）
     async def append(self, session_id, expected_version, entries, active_leaf_id) -> int: ...
     async def delete(self, session_id, expected_version) -> None: ...
     async def update_status(self, session_id, status) -> None: ...
@@ -172,7 +173,10 @@ class SessionTotals:
 ```
 
 - **写侧**：`append` 时对每条 `AssistantMessage.usage` 累加到 `SessionRow.tokens_*` / `cost`（只汇总已报告字段）。
-- **读侧**：`load()` 带 `SessionSnapshot.totals`；`load_totals(session_id)` 是轻量单行查询。
+- **读侧**：`load()` 带 `SessionSnapshot.totals`；`load_totals(session_id, user_id=)` 是轻量单行查询。
+- **归属（F1）**：`SessionRow.user_id` 列 + `index`；`load`/`load_totals` 传 `user_id` 时校验，
+  不匹配返回 `None` / 空汇总——**不泄露「存在但无权」**。归属校验只在边界做一次（`run()` 入口），
+  内部维护流程的 `store.load(session.id)` 传 `None` 跳过重复检查。
 - **内存后端**：`_compute_totals(entries)` 现算（无 DB）。
 
 ## 相关

@@ -93,7 +93,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             provider=provider,
             store=store,
             memory=memory,
-            memory_scope=USER,
+            user_id=USER,
             memory_maintenance_threshold=2,
         )
         check(first.final is not None, "首轮真实回答正常结束")
@@ -107,7 +107,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             store=store,
             session_id=first.session_id,
             memory=memory,
-            memory_scope=USER,
+            user_id=USER,
             memory_maintenance_threshold=2,
         )
         check(
@@ -130,12 +130,12 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
     try:
         store = SessionStore("database", db)
         memory = Memory(embedder, db, provider)
-        evidence = await memory.retrieve(QUERY, scope=USER)
+        evidence = await memory.retrieve(QUERY, scopes=(USER,))
         check(
             any("柚子茶" in h.entry.content for h in evidence.semantic_memories),
             "关闭重开后通过公共 retrieve 召回用户饮料偏好",
         )
-        other = await memory.retrieve(QUERY, scope=OTHER_USER)
+        other = await memory.retrieve(QUERY, scopes=(OTHER_USER,))
         check(
             not other.semantic_memories and not other.episodic_records,
             "其他用户检索不到该记忆",
@@ -148,7 +148,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             provider=provider,
             store=store,
             memory=memory,
-            memory_scope=USER,
+            user_id=USER,
         )
         check(
             recalled.final is not None and "柚子茶" in recalled.final.text,
@@ -171,7 +171,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             provider=provider,
             store=store,
             memory=retry_memory,
-            memory_scope=USER,
+            user_id=USER,
             memory_maintenance_threshold=1,
             bus=failing_bus,
         )

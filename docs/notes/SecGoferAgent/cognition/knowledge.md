@@ -22,7 +22,7 @@ n = await kb.ingest(
     chunk_size=20,
 )                                   # 切分 + content_hash 幂等
 hits = await kb.retrieve("发布前要检查什么？", top_k=3)   # 检索
-await kb.version("handbook", "v2")   # 旧版本归档
+await kb.version("handbook", "v2", scopes=("public",))   # 旧版本归档
 ```
 
 ## 核心抽象（P3-3 实现）
@@ -50,15 +50,38 @@ class KnowledgeChunk:    # 知识块（检索单位；chunk_id = 存储主键，
     valid_until: float | None = None
 
 class Knowledge:
+    PUBLIC_SCOPE = "public"   # 公司制度等公共文档的归属
+
     def __init__(self, vector_store: VectorStore, db: Database, keyword_index: KeywordIndex | None = None): ...
     async def ingest(self, document: Document, *, chunk_size=800) -> int: ...  # 切分 + 嵌入 + 索引（content_hash 列精确去重 + keyword 同步）
     async def vector_search(self, query, top_k, filters) -> list[SearchHit]: ...  # 读（Source 协议，corpus 过滤进 SQL WHERE）
-    async def version(self, document_id: str, new_version: str) -> None: ...  # 当前尝试检索旧块并标过期，不发布新版本
+    async def version(
+        self, document_id: str, new_version: str, *, scopes: tuple[str, ...]
+    ) -> None: ...
+    # 把该文档现存 chunk 标记过期（document_id + scopes 精确过滤，不发布新版本）
+    # new_version 只表达调用方语义；新版本内容要重新 ingest(Document(version="v2"))
+    # scopes 必填：归档是破坏性管理操作，漏传会连带归档他人的同名文档
 ```
 
 > **读写分离**：`retrieve` 已删除——读检索走 `vector_search`（Source 协议，corpus 过滤进召回，不再「先全库 top_k 再后置过滤」）；知识作为第三路 source 可显式接入 [[api]]（retrieval）的 Retriever。
 
 ## 关键决策
+
+### 公共文档自动并入检索（F1）
+
+`Knowledge` 覆盖三个 `*_search`：把 `public` 并入 `filters.scopes`（已含则原样返回）。
+
+```python
+scopes=("alice",)          → WHERE scope IN ('public', 'alice')
+scopes=("public", "alice") → 不重复添加（幂等）
+scopes=None                → 保持不过滤（内部/单租户）
+```
+
+**为什么不是选项**：制度对所有人可见是产品前提。若让调用方每次记得加 `public`，
+必然有人漏掉 → 用户查不到公司制度，却以为是「知识库坏了」。
+
+私有文档（用户上传的合同等）则相反：必须显式出现在 `scopes` 里才可见。
+
 
 ### 决策 1：检索统一（复用 VectorStore），录入分路径（ingestion）
 
@@ -77,7 +100,7 @@ class Knowledge:
 目标文档更新是「版本替换」，不是「冲突」：
 
 ```
-文档 v1（旧版本）→ version(doc_42, "v2") → v2 成为当前版本，v1 归档（可审计）
+文档 v1（旧版本）→ version(doc_42, "v2", scopes=(...)) → 旧 chunk 过期（下线）；v2 内容需另行 ingest 发布
 ```
 
 - 当前检索只查「当前版本」；旧版本按保留策略可审计/回溯

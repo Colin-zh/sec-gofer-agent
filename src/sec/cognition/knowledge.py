@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 
 from sec.cognition.evidence import EvidenceRef
 from sec.cognition.store import VectorStoreBacked
+from sec.retrieval.types import SearchFilters, SearchHit
 from sec.storage.engine import Database
 from sec.storage.models import KnowledgeRow
 from sec.storage.vector_store import VectorHit, VectorStore
@@ -66,12 +67,39 @@ class KnowledgeHit:
 class Knowledge(VectorStoreBacked):
     """知识门面（静态知识，录入分路径 ingestion）。
 
+    `public` 自动并入每次检索——制度对所有人可见是产品前提，不是选项；
+    私有文档（用户上传的合同等）由调用方显式传入 `scopes`。
+
     Example:
         kb = Knowledge(create_vector_store(embedder, db, KnowledgeRow), db)
         doc = Document(document_id="handbook", text="发布前需验收。", version="v1")
         n = await kb.ingest(doc, chunk_size=20)         # 切分 + content_hash 幂等
-        await kb.version("handbook", "v2")               # 旧版本归档
+        await kb.version("handbook", "v2", scopes=("public",))   # 旧版本归档
     """
+
+    PUBLIC_SCOPE = "public"
+
+    @classmethod
+    def _with_public(cls, filters: SearchFilters) -> SearchFilters:
+        """把 `public` 并入 scopes（已包含时原样返回）。"""
+        if filters.scopes is None:
+            return filters
+        if cls.PUBLIC_SCOPE in filters.scopes:
+            return filters
+        return replace(filters, scopes=(cls.PUBLIC_SCOPE, *filters.scopes))
+
+    async def vector_search(
+        self, query: str, top_k: int, filters: SearchFilters
+    ) -> list[SearchHit]:
+        return await super().vector_search(query, top_k, self._with_public(filters))
+
+    async def keyword_search(
+        self, query: str, top_k: int, filters: SearchFilters
+    ) -> list[SearchHit]:
+        return await super().keyword_search(query, top_k, self._with_public(filters))
+
+    async def time_search(self, top_k: int, filters: SearchFilters) -> list[SearchHit]:
+        return await super().time_search(top_k, self._with_public(filters))
 
     kind = "knowledge"
 
@@ -122,12 +150,35 @@ class Knowledge(VectorStoreBacked):
             stmt = select(KnowledgeRow.id).where(KnowledgeRow.content_hash == content_hash)
             return (await s.execute(stmt)).scalar_one_or_none() is not None
 
-    async def version(self, document_id: str, new_version: str) -> None:
-        """版本更新：旧版本归档（标记过期）。"""
-        hits = await self._store.search(document_id, top_k=100)
-        for h in hits:
-            if h.metadata.get("document_id") == document_id:
-                await self._store.update(h.id, expires_at=time.time())
+    async def version(
+        self,
+        document_id: str,
+        new_version: str,
+        *,
+        scopes: tuple[str, ...],
+    ) -> None:
+        """归档旧版本：把该文档的现存 chunk 标记过期（`document_id` + `scopes` 精确匹配）。
+
+        `new_version` 不含内容——新版本要重新 `ingest(Document(version=...))`；
+        这里只负责让旧版本退出检索（`valid_until` 过滤）。
+
+        `scopes` 必填：归档是**破坏性管理操作**，多租户下漏传会连带归档他人的同名文档。
+        """
+        if not scopes:
+            raise ValueError("knowledge scopes must not be empty")
+        if not document_id.strip():
+            raise ValueError("document_id must be nonempty")
+        # 精确过滤（SQL WHERE）：不用向量检索代替 `document_id = ?`
+        hits = await self._store.search(
+            document_id,
+            top_k=10_000,
+            document_id=document_id,
+            scopes=scopes,
+        )
+        now = time.time()
+        for hit in hits:
+            await self._store.update(hit.id, expires_at=now)
+        del new_version  # 仅为调用方语义清晰保留；版本字段由 ingest 写入
 
     @staticmethod
     def _to_chunk(hit: VectorHit) -> KnowledgeChunk:

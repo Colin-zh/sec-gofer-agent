@@ -78,7 +78,7 @@ async def run(settings, registry, system_prompt, task,
 
 **文件行为资源**：run 接收独立的 procedural / procedural_context，透传给 loop。未配置保持原行为；只提供 context 而未提供 Procedural 时拒绝运行。适用文件加载或预算失败会标记会话 FAILED 并向调用方抛出 ProceduralError，不默默丢弃规则。续跑会重新加载文件，详见 [[procedural]]。
 
-**行为资源维护**：`procedural_maintainer` 与正整数 `procedural_maintenance_threshold` 显式开启自动维护，要求同时提供 procedural 与用户绑定的 procedural_context。监听现有 turn_end，按独立的 Procedural 待处理完整 turn 计数；与 Semantic 的阈值、进度、失败状态分离。`RunResult.procedural_maintenance` 返回报告 tuple。自动维护失败保留已完成回答/DONE，明确返回失败报告，同 run 不反复尝试，监听器在 finally 注销；显式维护仍由 [[procedural]] 提供。memory_scope 与已绑定的 procedural 用户不一致时提前拒绝。
+**行为资源维护**：`procedural_maintainer` 与正整数 `procedural_maintenance_threshold` 显式开启自动维护，要求同时提供 procedural 与用户绑定的 procedural_context。监听现有 turn_end，按独立的 Procedural 待处理完整 turn 计数；与 Semantic 的阈值、进度、失败状态分离。`RunResult.procedural_maintenance` 返回报告 tuple。自动维护失败保留已完成回答/DONE，明确返回失败报告，同 run 不反复尝试，监听器在 finally 注销；显式维护仍由 [[procedural]] 提供。`user_id` 是唯一身份入口：会话归属 / 记忆 scope / procedural 用户全部由它派生；若 `ProceduralContext.user_id` 显式传入且与 `run(user_id=)` 不一致，执行前报错（不静默覆盖，也不消耗模型调用）。
 
 ### 3. loop 接 session + store（实时建树）
 

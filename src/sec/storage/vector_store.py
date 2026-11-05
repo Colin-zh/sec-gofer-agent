@@ -71,7 +71,7 @@ class VectorStore(Protocol):
         top_k: int = 5,
         *,
         type: str | None = None,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -84,7 +84,7 @@ class VectorStore(Protocol):
         embedding: Vector,
         top_k: int = 5,
         *,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         type: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
@@ -94,7 +94,7 @@ class VectorStore(Protocol):
         top_k: int = 5,
         *,
         type: str | None = None,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -238,7 +238,7 @@ class SqliteVectorStore:
         top_k: int = 5,
         *,
         type: str | None = None,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -250,7 +250,7 @@ class SqliteVectorStore:
             _normalize(vec),
             top_k,
             type,
-            scope,
+            scopes,
             source,
             session_id,
             corpus,
@@ -263,13 +263,13 @@ class SqliteVectorStore:
         embedding: Vector,
         top_k: int = 5,
         *,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         type: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
         """使用现有向量检索，事务内重评估不调用 embedding 模型。"""
         return await self._search_by_vec(
-            _normalize(embedding), top_k, type, scope, None, transaction=transaction
+            _normalize(embedding), top_k, type, scopes, None, transaction=transaction
         )
 
     async def delete(self, vector_id: str, transaction: AsyncSession | None = None) -> None:
@@ -286,7 +286,7 @@ class SqliteVectorStore:
         top_k: int = 5,
         *,
         type: str | None = None,
-        scope: str | None = None,
+        scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -296,7 +296,7 @@ class SqliteVectorStore:
         """时间召回：ORDER BY updated_at DESC（纯排名，score=0）。"""
         rows = await self._load_rows(
             type=type,
-            scope=scope,
+            scopes=scopes,
             source=source,
             session_id=session_id,
             corpus=corpus,
@@ -333,7 +333,7 @@ class SqliteVectorStore:
         qv: Vector,
         top_k: int,
         type: str | None,
-        scope: str | None,
+        scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -342,7 +342,7 @@ class SqliteVectorStore:
     ) -> list[VectorHit]:
         rows = await self._load_rows(
             type=type,
-            scope=scope,
+            scopes=scopes,
             source=source,
             session_id=session_id,
             corpus=corpus,
@@ -363,7 +363,7 @@ class SqliteVectorStore:
         self,
         *,
         type: str | None,
-        scope: str | None,
+        scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -375,8 +375,10 @@ class SqliteVectorStore:
         stmt = select(self._table)
         if type is not None:
             stmt = stmt.where(self._table.c["type"] == type)
-        if scope is not None:
-            stmt = stmt.where(self._table.c["scope"] == scope)
+        if scopes is not None:
+            if not scopes:
+                raise ValueError("scopes must not be empty")
+            stmt = stmt.where(self._table.c["scope"].in_(scopes))
         if source is not None and "source" in self._table.c:
             stmt = stmt.where(self._table.c["source"] == source)
         if session_id is not None:
@@ -430,7 +432,7 @@ class NativeVectorStore(SqliteVectorStore):
         qv: Vector,
         top_k: int,
         type: str | None,
-        scope: str | None,
+        scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
         corpus: str | None = None,
@@ -448,8 +450,10 @@ class NativeVectorStore(SqliteVectorStore):
         )
         if type is not None:
             stmt = stmt.where(self._table.c["type"] == type)
-        if scope is not None:
-            stmt = stmt.where(self._table.c["scope"] == scope)
+        if scopes is not None:
+            if not scopes:
+                raise ValueError("scopes must not be empty")
+            stmt = stmt.where(self._table.c["scope"].in_(scopes))
         if source is not None and "source" in self._table.c:
             stmt = stmt.where(self._table.c["source"] == source)
         if session_id is not None:

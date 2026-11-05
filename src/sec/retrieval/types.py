@@ -8,9 +8,18 @@ from typing import Any, Protocol
 
 @dataclass(frozen=True, slots=True)
 class SearchFilters:
-    """统一过滤字段（必须进召回，SQL WHERE，不是取完再过滤）。"""
+    """统一过滤字段（必须进召回，SQL WHERE，不是取完再过滤）。
 
-    scope: str | None = None
+    `scopes` 语义：
+    - `None` → 不按 scope 过滤（仅存储层内部 / 单租户工具使用）
+    - `("alice",)` → `WHERE scope IN ('alice')`
+    - `("public", "alice")` → 公共 + 私有并列（知识库场景）
+
+    公开入口（`Memory.retrieve` / `Knowledge.search`）必须传非空元组——
+    `None` 在多租户下等价「查所有用户」，是最危险的默认值。
+    """
+
+    scopes: tuple[str, ...] | None = None
     type: str | None = None
     source: str | None = None
     session_id: str | None = None

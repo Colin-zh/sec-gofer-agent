@@ -45,18 +45,20 @@ class VectorStore(Protocol):
     ) -> str: ...
     async def search(
         self, query: str, top_k: int = 5, *, type: str | None = None,
-        scope: str | None = None, source: str | None = None,
+        scopes: tuple[str, ...] | None = None, source: str | None = None,
         session_id: str | None = None, corpus: str | None = None,
         document_id: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
+    #   scopes=("alice",) → WHERE scope IN ('alice')；None=不过滤；()=ValueError
     async def search_by_embedding(
-        self, embedding: Vector, top_k: int = 5, *, scope: str | None = None,
+        self, embedding: Vector, top_k: int = 5, *,
+        scopes: tuple[str, ...] | None = None,
         type: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
         # 幂等判断用：写入时向量化后，检索 top1 判相似度（见 [[semantic]] 决策 2）
     async def recent(
         self, top_k: int = 5, *, type: str | None = None,
-        scope: str | None = None, source: str | None = None,
+        scopes: tuple[str, ...] | None = None, source: str | None = None,
         session_id: str | None = None, corpus: str | None = None,
         document_id: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...

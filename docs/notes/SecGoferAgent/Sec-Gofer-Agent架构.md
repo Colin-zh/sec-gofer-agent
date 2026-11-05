@@ -120,6 +120,7 @@ src/sec/
 │   └── usage.py             ✅ Usage + SessionTotals
 │
 ├── observability/           可观测（事件消费者）
+│   ├── attach.py            ✅ attach(bus) — metrics + tracing 一行装配
 │   ├── metrics.py           ✅ counter / histogram
 │   ├── tracing.py           ✅ span 树
 │   ├── metering.py          ✅ 调用账本

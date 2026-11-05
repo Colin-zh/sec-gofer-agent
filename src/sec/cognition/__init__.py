@@ -20,6 +20,7 @@ from sec.cognition.evidence import EvidenceBundle, EvidenceRef
 from sec.cognition.gate import MemoryGate, MemoryGateDecision, WriteGateDecision
 from sec.cognition.knowledge import Document, Knowledge, KnowledgeChunk, KnowledgeHit
 from sec.cognition.procedural import (
+    PLATFORM_SCOPE,
     ExecutionRules,
     Procedural,
     ProceduralBlock,
@@ -33,6 +34,7 @@ from sec.cognition.procedural import (
     ProceduralStore,
     ProceduralTarget,
     ProceduralTurnResult,
+    ScopedRepoStore,
     Skill,
     SkillSource,
     UserProfile,
@@ -72,6 +74,8 @@ __all__ = [
     "ExecutionRules",
     "Skill",
     "SkillSource",
+    "PLATFORM_SCOPE",
+    "ScopedRepoStore",
     "RepoStore",
     "ProceduralMaintainer",
     "ProceduralTarget",

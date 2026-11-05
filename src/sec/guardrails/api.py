@@ -147,7 +147,7 @@ class Guardrails:
         merged: list[dict] = []
         for name in presets:
             if name not in PRESETS:
-                raise ValueError(f"unknown preset: {name!r}")
+                raise ValueError(f"unknown preset: {name!r}; available: {sorted(PRESETS)}")
             merged.extend(PRESETS[name])
         if overrides:
             merged = _apply_overrides(merged, overrides)

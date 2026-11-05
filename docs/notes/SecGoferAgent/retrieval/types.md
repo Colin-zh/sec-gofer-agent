@@ -18,8 +18,12 @@ tags: [retrieval, design, types]
 ```python
 @dataclass(frozen=True, slots=True)
 class SearchFilters:
-    """统一过滤字段（必须进召回，SQL WHERE，不是取完再过滤）。"""
-    scope: str | None = None
+    """统一过滤字段（必须进召回，SQL WHERE，不是取完再过滤）。
+
+    scopes 语义：None=不过滤（内部）；("alice",)=WHERE scope IN (...)
+    ("public", "alice")=公共+私有并列。公开入口必须传非空元组。
+    """
+    scopes: tuple[str, ...] | None = None
     type: str | None = None
     source: str | None = None
     session_id: str | None = None

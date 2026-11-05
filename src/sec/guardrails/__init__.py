@@ -3,7 +3,7 @@
 Guard 门面 + Validator 基类（builtins 内置 validator）+ 审批策略（HITL）。
 """
 
-from sec.guardrails.api import Guardrails, ValidatorConfig
+from sec.guardrails.api import PRESETS, Guardrails, ValidatorConfig
 from sec.guardrails.builtins import (
     BanList,
     ContainsString,
@@ -55,6 +55,7 @@ from sec.guardrails.validator import (
 __all__ = [
     "Guardrails",
     "ValidatorConfig",
+    "PRESETS",
     "Guard",
     "Validator",
     "LLMValidator",

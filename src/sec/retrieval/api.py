@@ -34,7 +34,7 @@ class Retriever:
         )
 
     执行（两种方式一样）：
-        hits = await r.retrieve("客户偏好", top_k=5, filters=SearchFilters(scope="alice"))
+        hits = await r.retrieve("客户偏好", top_k=5, filters=SearchFilters(scopes=("alice",)))
     """
 
     def __init__(
@@ -104,7 +104,7 @@ class Retriever:
         """执行检索：构造 SearchRequest → strategy.search → 可选重排 → top_k 截断。
 
         Example:
-            hits = await r.retrieve("客户偏好", top_k=5, filters=SearchFilters(scope="alice"))
+            hits = await r.retrieve("客户偏好", top_k=5, filters=SearchFilters(scopes=("alice",)))
         """
         request = SearchRequest(
             query=query,

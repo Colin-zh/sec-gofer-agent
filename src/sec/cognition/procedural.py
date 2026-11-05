@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
-from collections.abc import Sequence
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal, Protocol, TypedDict, cast
+from typing import Any, Literal, Protocol, TypedDict, cast
 
 from sec.agent.context import CharCountEstimator, TokenEstimator
 from sec.exceptions.errors import ProceduralError
@@ -53,6 +56,33 @@ class ProceduralSource(Protocol):
     async def load(self, context: ProceduralContext) -> tuple[ProceduralBlock, ...]: ...
 
 
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    """(mtime_ns, size)：文件不存在或不可读时返回 None（指纹仍可比较）。"""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def _strip_frontmatter(content: str) -> str:
+    """剥掉 YAML frontmatter（首行 `---` 到闭合 `---`），返回正文。
+
+    元数据（name / description / when_to_use）已单独解析并渲染，
+    正文里再带一遍 frontmatter 就是重复信息 + token 浪费。
+    对齐 pi（`stripFrontmatter`）/ sleuth（`parse_file`）/ sec-main（`_frontmatter`）。
+    """
+    lines = content.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return content
+    try:
+        closing = lines.index("---", 1)
+    except ValueError:
+        return content  # 无闭合 → 不是 frontmatter，原样返回
+    body = "\n".join(lines[closing + 1 :]).strip()
+    return body or content  # 只有 frontmatter、没有正文时保留原文（避免空块）
+
+
 def _block(
     content: str, path: Path, name: str, category: ProceduralCategory
 ) -> tuple[ProceduralBlock, ...]:
@@ -61,9 +91,10 @@ def _block(
     return (
         ProceduralBlock(
             name=name,
-            content=content,
+            content=content if category != "skill" else _strip_frontmatter(content),
             category=category,
             source=path,
+            # 版本标识用全文（含 frontmatter）：改元数据也算版本变化
             content_hash=hashlib.sha256(content.encode("utf-8")).hexdigest(),
         ),
     )
@@ -110,9 +141,52 @@ async def _read_repository_block(
     return _block(content, Path(repository.path) / relative, name, category)
 
 
+PLATFORM_SCOPE = "platform"
+"""平台级仓库 scope：技能市场 / 公司制度规则，所有用户共享只读。
+
+用户级仓库（`scope == user_id`）仍强制匹配；平台级放行——
+否则每加一个共享技能都得复制到每个用户仓库。
+"""
+
+
 def _validate_repository_scope(repository: RepoStore | None, context: ProceduralContext) -> None:
-    if repository is not None and context.user_id != repository.scope:
+    if repository is None or repository.scope == PLATFORM_SCOPE:
+        return
+    if context.user_id != repository.scope:
         raise ProceduralError("procedural repository scope does not match the run user")
+
+
+class _RepositoryResolver:
+    """仓库解析：`repository`（固定）与 `repo_factory`（按 `context.user_id`）二选一。
+
+    - 固定：平台仓库（`PLATFORM_SCOPE`，全员共享）或单用户部署
+    - 工厂：每用户一个仓库（`ScopedRepoStore`），构造时不知道用户，`load` 时解析
+    """
+
+    _repository: RepoStore | None
+    _repo_factory: Callable[[str], RepoStore] | None
+
+    def repository_for(self, context: ProceduralContext) -> RepoStore | None:
+        """本次运行该用的仓库（工厂模式下按 `user_id` 解析）。"""
+        if self._repo_factory is None:
+            return self._repository
+        user_id = context.user_id
+        if user_id is None or not user_id.strip():
+            raise ProceduralError("repo_factory requires a nonempty run user_id")
+        return self._repo_factory(user_id)
+
+
+def _source_repository(source: object, context: ProceduralContext) -> RepoStore | None:
+    """解析任意 source 的仓库；不支持仓库的来源返回 None。
+
+    `ProceduralSource` 是 Protocol，不能强加 `repository_for`（会破坏第三方实现），
+    因此用鸭子类型探测。
+    """
+    resolver = getattr(source, "repository_for", None)
+    if not callable(resolver):
+        return None
+    repository = resolver(context)
+    return repository if isinstance(repository, RepoStore) else None
 
 
 def _repository_revision(repository: RepoStore, context: ProceduralContext) -> str:
@@ -129,7 +203,75 @@ async def _load_revision(repository: RepoStore, context: ProceduralContext) -> s
     return await asyncio.to_thread(lambda: repository.revision)
 
 
-class UserProfile:
+def _safe_user_segment(user_id: str) -> str:
+    """`user_id` 要拼进磁盘路径：拒绝分隔符 / `.` / `..` / 控制字符，防目录穿越。"""
+    segment = user_id.strip()
+    if (
+        not segment
+        or segment in {".", ".."}
+        or "/" in segment
+        or "\\" in segment
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in segment)
+    ):
+        raise ProceduralError(f"invalid user id for repository path: {user_id!r}")
+    return segment
+
+
+class ScopedRepoStore:
+    """按 `user_id` 路由到独立用户仓库（LRU 缓存，避免每请求重建）。
+
+    `RepoStore.__init__` 有开销（`os.walk` + git 命令 + snapshot），不能每请求构造；
+    但用户多了以后永久缓存会涨，所以设上限。淘汰只丢**内存引用**——Git 文件仍在磁盘，
+    下次用到重新构造（`_validate_repository` 会校验 `owner.json`）。
+
+    Example:
+        user_repos = ScopedRepoStore("/data/users", max_cached=128)
+        store = ProceduralStore(
+            sources=[UserProfile("profiles/USER.md", repo_factory=user_repos)],
+            skills=SkillSource(repository=platform_repo),
+        )
+    """
+
+    def __init__(self, base_path: str | Path, *, max_cached: int = 128) -> None:
+        if max_cached < 1:
+            raise ValueError("ScopedRepoStore max_cached must be positive")
+        self._base = Path(base_path)
+        self._max = max_cached
+        self._cache: OrderedDict[str, RepoStore] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __call__(self, user_id: str) -> RepoStore:
+        """可直接作为 `repo_factory` 传入。"""
+        return self.for_user(user_id)
+
+    def for_user(self, user_id: str) -> RepoStore:
+        """取该用户的仓库（首次创建并 `initialize=True`，之后 LRU 命中）。"""
+        segment = _safe_user_segment(user_id)
+        with self._lock:
+            cached = self._cache.get(segment)
+            if cached is not None:
+                self._cache.move_to_end(segment)  # LRU 刷新
+                return cached
+        # 锁外构造：`RepoStore.__init__` 要跑 os.walk + git 命令（慢），
+        # 持锁构造会阻塞所有其他用户。
+        repository = RepoStore(self._base / segment, scope=user_id, initialize=True)
+        with self._lock:
+            existing = self._cache.get(segment)
+            if existing is not None:  # 双检：并发首访问时别人可能先建好
+                return existing
+            self._cache[segment] = repository
+            if len(self._cache) > self._max:
+                self._cache.popitem(last=False)  # 淘汰最久未用
+            return repository
+
+    @property
+    def cached(self) -> int:
+        """当前缓存条目数（测试/监控用）。"""
+        with self._lock:
+            return len(self._cache)
+
+
+class UserProfile(_RepositoryResolver):
     """显式配置 USER.md 路径；可绑定用户，避免跨用户加载。
 
     With ``repository``, ``path`` is repository-relative (for example
@@ -144,35 +286,44 @@ class UserProfile:
         *,
         user_id: str | None = None,
         repository: RepoStore | None = None,
+        repo_factory: Callable[[str], RepoStore] | None = None,
     ) -> None:
+        if repository is not None and repo_factory is not None:
+            raise ValueError("user profile takes either repository or repo_factory, not both")
         self._repository = repository
+        self._repo_factory = repo_factory
         self._relative = ""
-        if repository is not None:
+        if repository is not None or repo_factory is not None:
             self._relative = _repository_path(path, label="user profile path")
-            if user_id is not None and user_id != repository.scope:
+            if user_id is not None and repository is not None and user_id != repository.scope:
                 raise ValueError("user profile user_id must match repository scope")
-            user_id = repository.scope
-            self._path = Path(repository.path) / self._relative
+            if repository is not None:
+                user_id = repository.scope
+            self._path: Path | None = (
+                Path(repository.path) / self._relative if repository is not None else None
+            )
         else:
             self._path = Path(path).resolve()
         self._user_id = user_id
 
     async def load(self, context: ProceduralContext) -> tuple[ProceduralBlock, ...]:
-        _validate_repository_scope(self._repository, context)
+        repository = self.repository_for(context)
+        _validate_repository_scope(repository, context)
         if self._user_id is not None and context.user_id != self._user_id:
             return ()
-        if self._repository is not None:
+        if repository is not None:
             return await _read_repository_block(
-                self._repository,
+                repository,
                 self._relative,
                 "User preferences",
                 "user_preference",
-                revision=await _load_revision(self._repository, context),
+                revision=await _load_revision(repository, context),
             )
+        assert self._path is not None
         return await _read_block(self._path, "User preferences", "user_preference")
 
 
-class ExecutionRules:
+class ExecutionRules(_RepositoryResolver):
     """调用方配置的可信规则；可限制工作区和相关路径子树。
 
     With ``repository``, ``path`` is repository-relative (for example
@@ -189,12 +340,18 @@ class ExecutionRules:
         workspace: str | Path | None = None,
         applies_to: Sequence[str | Path] = (),
         repository: RepoStore | None = None,
+        repo_factory: Callable[[str], RepoStore] | None = None,
     ) -> None:
+        if repository is not None and repo_factory is not None:
+            raise ValueError("execution rules take either repository or repo_factory, not both")
         self._repository = repository
+        self._repo_factory = repo_factory
         self._relative = ""
-        if repository is not None:
+        if repository is not None or repo_factory is not None:
             self._relative = _repository_path(path, label="execution rules path")
-            self._path = Path(repository.path) / self._relative
+            self._path: Path | None = (
+                Path(repository.path) / self._relative if repository is not None else None
+            )
         else:
             self._path = Path(path).resolve()
         self._workspace = Path(workspace).resolve() if workspace is not None else None
@@ -213,7 +370,7 @@ class ExecutionRules:
         Raises ``ProceduralError`` for a repository scope mismatch or when a
         workspace-scoped rule receives no run workspace.
         """
-        _validate_repository_scope(self._repository, context)
+        _validate_repository_scope(self.repository_for(context), context)
         if self._workspace is None:
             return True
         if context.workspace is None:
@@ -229,14 +386,16 @@ class ExecutionRules:
     async def load(self, context: ProceduralContext) -> tuple[ProceduralBlock, ...]:
         if not self.applies(context):
             return ()
-        if self._repository is not None:
+        repository = self.repository_for(context)
+        if repository is not None:
             return await _read_repository_block(
-                self._repository,
+                repository,
                 self._relative,
                 "Execution rules",
                 "execution_rule",
-                revision=await _load_revision(self._repository, context),
+                revision=await _load_revision(repository, context),
             )
+        assert self._path is not None
         return await _read_block(self._path, "Execution rules", "execution_rule")
 
 
@@ -303,6 +462,9 @@ class SkillSource:
         self._repository_prefix = _repository_path(
             repository_prefix.removesuffix("/"), label="skill repository prefix"
         )
+        # 目录指纹缓存：key = (目录/文件 mtime 指纹, 仓库 revision)
+        self._cache_lock = threading.Lock()
+        self._cache: tuple[tuple[Any, ...], dict[str, _CatalogEntry], str | None] | None = None
 
     @staticmethod
     def _read_metadata(skill_file: Path) -> tuple[str, str, str]:
@@ -526,9 +688,59 @@ class SkillSource:
             entries.append(_CatalogEntry(skill, package))
         return entries
 
+    def refresh(self) -> None:
+        """丢弃目录指纹缓存，强制下次 `discover()` / `load()` 全量重扫。
+
+        正常不需要：目录或 `SKILL.md` 变化会改 mtime，缓存自动失效。
+        用于 mtime 不可靠的场景（网络盘、容器挂载、粗粒度时间戳）。
+        对齐 pi 的 `/reload` 与 sleuth 的 `refresh_skills()`。
+        """
+        with self._cache_lock:
+            self._cache = None
+
+    def _stamp(self) -> tuple[Any, ...]:
+        """目录结构指纹：目录 mtime + 每个 `SKILL.md` 的 (mtime_ns, size)。
+
+        遍历顺序与 `_directory_skills()` 一致；100 个技能约 0.5ms，
+        而全量扫描（读文件 + 解析 frontmatter）约 13ms。
+        """
+        parts: list[Any] = []
+        for configured in self._directories:
+            try:
+                root = configured.resolve(strict=True)
+            except OSError:
+                parts.append((str(configured), None))
+                continue
+            try:
+                parts.append((str(root), root.stat().st_mtime_ns))
+                has_root_skill = (root / "SKILL.md").exists() or (root / "SKILL.md").is_symlink()
+            except OSError:
+                parts.append((str(root), "unreadable"))
+                continue
+            if has_root_skill:
+                parts.append((str(root), _file_stamp(root / "SKILL.md")))
+                continue
+            try:
+                # os.scandir 的 DirEntry 自带类型缓存：比 iterdir + is_dir + is_symlink 快约 2 倍
+                with os.scandir(root) as entries:
+                    children = sorted(entries, key=lambda entry: entry.name)
+            except OSError:
+                parts.append((str(root), "unreadable"))
+                continue
+            for entry in children:
+                if not entry.is_dir() and not entry.is_symlink():
+                    continue
+                parts.append((entry.path, _file_stamp(Path(entry.path) / "SKILL.md")))
+        return tuple(parts)
+
     def _catalog(self, revision: str | None = None) -> tuple[dict[str, _CatalogEntry], str | None]:
         if self._repository is not None and revision is None:
             revision = self._repository.revision
+        key = (self._stamp(), revision)
+        with self._cache_lock:
+            cached = self._cache
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2]
         all_entries = [
             *(_CatalogEntry(skill) for skill in self._skills),
             *(_CatalogEntry(skill) for skill in self._directory_skills()),
@@ -545,6 +757,8 @@ class SkillSource:
                     f"{sources[0]} and {sources[1]}"
                 )
             by_name[skill.name] = entry
+        with self._cache_lock:
+            self._cache = (key, by_name, revision)
         return by_name, revision
 
     @staticmethod
@@ -685,7 +899,12 @@ class ProceduralSnapshot:
                         f"Source: {block.source}\nVersion: {block.content_hash}\n\n{block.content}"
                     )
         if self.skills:
-            lines = ["## Available skills (select by name to load the full method)"]
+            # 只给元数据：正文仅由调用方通过 selected_skills 预加载。
+            # 不要写成「select by name to load」——当前没有对应工具，模型无法自行加载。
+            lines = [
+                "## Available skills (discovery metadata; "
+                "the full method is loaded only when the caller selects it)"
+            ]
             for skill in self.skills:
                 lines.append(f"- {skill.name}: {skill.description}")
                 if skill.when_to_use:
@@ -726,13 +945,20 @@ class Procedural:
         self._budget = token_budget
         self._estimator = estimator or CharCountEstimator()
 
+    @property
+    def skills(self) -> SkillSource | None:
+        """技能来源（供 `make_skill_tool` 构造按需加载工具；未配置时为 None）。"""
+        return self._skills
+
     async def load(self, context: ProceduralContext) -> ProceduralSnapshot:
         if self._skills is not None:
             self._skills.validate_context(context)
+        # 仓库 revision 在本 turn 内钉住（所有 source 看到同一快照，防并发发布撕裂）
         repositories: dict[str, RepoStore] = {}
         for source in self._sources:
-            if isinstance(source, (UserProfile, ExecutionRules)) and source._repository is not None:
-                repositories[str(source._repository.path)] = source._repository
+            repository = _source_repository(source, context)
+            if repository is not None:
+                repositories[str(repository.path)] = repository
         if self._skills is not None and self._skills._repository is not None:
             repositories[str(self._skills._repository.path)] = self._skills._repository
         revisions: list[tuple[str, str]] = []

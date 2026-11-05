@@ -201,12 +201,12 @@ class HookContext:
 | 27 | `message_update` | message | 消息更新 | | — |
 | 28 | `message_end` | message | 消息结束（可替换） | ✏️ | ✓ |
 | 29 | `retrieve_started` | 检索 | 检索开始（source / query_hash / filters / corpus_version） | — | ✓ P3-2 |
-| 30 | `retrieve_completed` | 检索 | 检索完成（result_ids / scores / latency / result_count） | — | ✓ P3-2 |
+| 30 | `retrieve_completed` | 检索 | 检索完成（result_ids / scores / latency / result_count / scopes） | — | ✓ P3-2 |
 | 31 | `model_call` | 计量 | 一次 LLM 调用（kind / provider / model / usage / latency_ms） | — | ✓ P0-4 |
 
 > **调用计量事件**：`model_call` 由 provider 的 `on_call` 回调触发，主对话（`chat`）与辅助调用（`context.summarize` / `memory.extract` / …）统一走这一条，见 [[calls]] 与 [[metering]]。
 >
-> **检索事件链（每 turn 前，memory 传入时）**：一次检索 = `started → completed`。`source` 区分记忆/知识（默认 memory）；记 ID / 哈希 / 摘要，不复制全文；query 只存 `query_hash`（脱敏）。
+> **检索事件链（每 turn 前，memory 传入时）**：一次检索 = `started → completed`。`source` 区分记忆/知识（默认 memory）；记 ID / 哈希 / 摘要，不复制全文；query 只存 `query_hash`（脱敏）；`completed.scopes` 记录本次归属范围（多租户审计：可复核「谁查了谁的数据」）。
 >
 > 后置：`evidence.selected`（证据选择）+ `answer.completed`（引用追踪）。
 >

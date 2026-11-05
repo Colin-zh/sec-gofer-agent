@@ -25,6 +25,7 @@ from sec.agent.plan import Plan, PlanStep
 from sec.agent.progress import AgentProgress, ProgressSink, attach_progress
 
 if TYPE_CHECKING:
+    from sec.agent.agent import Agent
     from sec.agent.context import (
         CharCountEstimator,
         CompactResult,
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
     from sec.agent.runner import RunResult, approve, deny, run
 
 _LAZY: dict[str, str] = {
+    # 名片（依赖 runner → llm）
+    "Agent": "sec.agent.agent",
     # 运行时（重：llm / sqlalchemy）
     "run": "sec.agent.runner",
     "approve": "sec.agent.runner",

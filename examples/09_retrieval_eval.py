@@ -100,7 +100,7 @@ async def main() -> None:
     print("\n②③ 对比（top_k=3）")
     print(f"{'查询':<18} {'策略':<8} {'Recall@3':<10} {'MRR':<8} {'nDCG@3':<8}")
     for query, relevant in queries:
-        filters = SearchFilters(scope="alice")
+        filters = SearchFilters(scopes=("alice",))
         for name, retriever in (("vector", vector), ("hybrid", hybrid)):
             hits = await retriever.retrieve(query, top_k=3, filters=filters)
             r = recall_at_k(hits, relevant)

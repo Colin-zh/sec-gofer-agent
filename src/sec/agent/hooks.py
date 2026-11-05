@@ -160,6 +160,7 @@ class RetrieveCompletedEvent:
     latency: float  # 检索耗时（秒）
     result_count: int  # 命中总数
     source: Literal["memory", "knowledge"] = "memory"  # 检索来源（记忆/知识）
+    scopes: tuple[str, ...] = ()  # 本次检索的归属范围（审计用）
     timestamp: float = field(default_factory=time.time)
 
 
@@ -384,6 +385,7 @@ class Event:
         latency: float,
         result_count: int,
         source: Literal["memory", "knowledge"] = "memory",
+        scopes: tuple[str, ...] = (),
     ) -> RetrieveCompletedEvent:
         return RetrieveCompletedEvent(
             source=source,
@@ -392,6 +394,7 @@ class Event:
             scores=scores,
             latency=latency,
             result_count=result_count,
+            scopes=scopes,
         )
 
     # actionable 型工厂

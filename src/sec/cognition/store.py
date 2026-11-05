@@ -39,7 +39,7 @@ class VectorStoreBacked:
         hits = await self._store.search(
             query,
             top_k=top_k,
-            scope=filters.scope,
+            scopes=filters.scopes,
             type=filters.type,
             source=filters.source,
             session_id=filters.session_id,
@@ -70,7 +70,7 @@ class VectorStoreBacked:
         """时间召回（ORDER BY updated_at DESC，score=0 纯排名）。"""
         hits = await self._store.recent(
             top_k,
-            scope=filters.scope,
+            scopes=filters.scopes,
             type=filters.type,
             source=filters.source,
             session_id=filters.session_id,

@@ -27,17 +27,18 @@ Memory 是长期记忆操作门面，不是 Agent 运行管理器。同一对象
 
 | 接口 | 职责 | 宿主使用场景 |
 | --- | --- | --- |
-| retrieve(query, ..., scope=...) | 检索该用户的长期记忆 | 回答前查询证据 |
+| retrieve(query, *, scopes=...) | 检索该用户的长期记忆（scopes 必填） | 回答前查询证据 |
 | remember(messages, *, scope=...) | 整理宿主指定内容，不维护 Session 进度 | 导入历史或显式整理内容 |
 | maintain(session, store, *, scope=...) | 处理当前路径未整理完整 turn，原子提交结果与进度 | 会话维护与失败重试 |
 
-三个操作均为 async 接口；retrieve 的 scope 默认 None 保留既有未过滤行为，remember 默认 scope="default"，maintain 要求显式用户 scope：
+三个操作均为 async 接口；**`scopes` 必填、remember/maintain 的 `scope` 无默认值**——
+多租户下「不传 scope」等价「查所有用户」，是最危险的默认值，因此全部去掉：
 
 ```python
 memory = Memory(embedder, db, provider)
 store = SessionStore(backend="database", database=db)
 
-evidence = await memory.retrieve("用户偏好的检查流程是什么？", scope=user_id)
+evidence = await memory.retrieve("用户偏好的检查流程是什么？", scopes=(user_id,))
 result = await memory.remember(messages, scope=user_id)
 result = await memory.maintain(session, store, scope=user_id)
 ```
@@ -53,7 +54,7 @@ result = await run(
     system_prompt,
     task,
     memory=memory,
-    memory_scope=user_id,
+    user_id=user_id,              # 唯一身份入口（会话归属 + 记忆 scope + procedural 用户）
     memory_maintenance_threshold=5,
     store=store,
     session_id=session_id,

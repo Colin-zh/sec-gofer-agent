@@ -69,7 +69,7 @@ Memory 从完整 turn 的真实节点生成可检索表示，不另调用摘要�
 
 prepare(record) 在事务外准备 embedding，add_prepared(record, embedding, transaction) 在维护事务内写入。索引和 Semantic 结果、turn 成功标记一起提交，不能仅因一个索引存在就认定整个 turn 已整理。
 
-search(query, *, top_k=5, session_id=None, scope=None) 的用户/会话过滤在底层排名和 top-k 前执行；同用户的跨会话/分支经历可共享检索，session_id 只用于可选来源定位。
+search(query, *, top_k=5, session_id=None, scopes=None) 的用户/会话过滤在底层排名和 top-k 前执行（`scopes` 多值 → `WHERE scope IN (...)`）；同用户的跨会话/分支经历可共享检索，session_id 只用于可选来源定位。公开入口（[[api]] 的 `Memory.retrieve`）强制非空 `scopes`。
 
 ### 决策：超长消息分段（待补）
 

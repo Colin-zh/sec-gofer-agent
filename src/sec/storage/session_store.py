@@ -51,6 +51,7 @@ class SessionSnapshot:
     entries: tuple[SessionEntry, ...]
     pending_approval: tuple[PendingApproval, ...] = ()
     totals: SessionTotals = field(default_factory=SessionTotals)
+    user_id: str = "local"
 
 
 def _compute_totals(entries: Any) -> SessionTotals:
@@ -128,9 +129,15 @@ class SessionStoreProtocol(Protocol):
     @property
     def database(self) -> Database | None: ...
 
-    async def create_session(self, session_id: str, status: str = "idle") -> None: ...
-    async def load(self, session_id: str) -> SessionSnapshot | None: ...
-    async def load_totals(self, session_id: str) -> SessionTotals: ...
+    async def create_session(
+        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+    ) -> None: ...
+    async def load(
+        self, session_id: str, *, user_id: str | None = None
+    ) -> SessionSnapshot | None: ...
+    async def load_totals(
+        self, session_id: str, *, user_id: str | None = None
+    ) -> SessionTotals: ...
     async def append(
         self,
         session_id: str,
@@ -179,14 +186,16 @@ class SessionStore:
     def database(self) -> Database | None:
         return self._store.database
 
-    async def create_session(self, session_id: str, status: str = "idle") -> None:
-        return await self._store.create_session(session_id, status)
+    async def create_session(
+        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+    ) -> None:
+        return await self._store.create_session(session_id, status, user_id=user_id)
 
-    async def load(self, session_id: str) -> SessionSnapshot | None:
-        return await self._store.load(session_id)
+    async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
+        return await self._store.load(session_id, user_id=user_id)
 
-    async def load_totals(self, session_id: str) -> SessionTotals:
-        return await self._store.load_totals(session_id)
+    async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
+        return await self._store.load_totals(session_id, user_id=user_id)
 
     async def append(
         self,
@@ -243,9 +252,13 @@ class DatabaseSessionStore:
     def database(self) -> Database:
         return self._db
 
-    async def create_session(self, session_id: str, status: str = "idle") -> None:
+    async def create_session(
+        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+    ) -> None:
+        if not user_id.strip():
+            raise ValueError("session user_id must be nonempty")
         async with self._db.session() as s:
-            s.add(SessionRow(id=session_id, version=0, status=status))
+            s.add(SessionRow(id=session_id, user_id=user_id, version=0, status=status))
             await s.commit()
 
     async def update_metadata(
@@ -313,10 +326,11 @@ class DatabaseSessionStore:
             await s.flush()
         return expected_version + 1
 
-    async def load(self, session_id: str) -> SessionSnapshot | None:
+    async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
+        """按 id 加载。`user_id` 非 None 时校验归属（不匹配返回 None，不泄露「存在但无权」）。"""
         async with self._db.session() as s:
             row = await s.get(SessionRow, session_id)
-            if row is None:
+            if row is None or (user_id is not None and row.user_id != user_id):
                 return None
             result = await s.execute(select(MessageRow).where(MessageRow.session_id == session_id))
             rows = result.scalars().all()
@@ -337,12 +351,15 @@ class DatabaseSessionStore:
             entries=entries,
             pending_approval=_pending_from_json(row.pending_approval),
             totals=_totals_from_row(row),
+            user_id=row.user_id,
         )
 
-    async def load_totals(self, session_id: str) -> SessionTotals:
+    async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
         async with self._db.session() as s:
             row = await s.get(SessionRow, session_id)
-        return _totals_from_row(row) if row is not None else SessionTotals()
+        if row is None or (user_id is not None and row.user_id != user_id):
+            return SessionTotals()
+        return _totals_from_row(row)
 
     async def append(
         self,
@@ -477,15 +494,24 @@ class InMemorySessionStore:
         ] = {}  # id -> (version, status, active_leaf)
         self._entries: dict[str, dict[str, SessionEntry]] = {}  # session_id -> {entry_id: entry}
         self._pending: dict[str, tuple[PendingApproval, ...]] = {}  # session_id -> 审批队列
+        self._owners: dict[str, str] = {}  # session_id -> user_id（归属校验）
 
     @property
     def database(self) -> None:
         return None
 
-    async def create_session(self, session_id: str, status: str = "idle") -> None:
+    async def create_session(
+        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+    ) -> None:
+        if not user_id.strip():
+            raise ValueError("session user_id must be nonempty")
+        if session_id in self._sessions:
+            # 与 database 后端一致：不静默覆盖已有会话（可能是别人的）
+            raise ValueError(f"session already exists: {session_id!r}")
         self._sessions[session_id] = (0, status, None)
         self._entries[session_id] = {}
         self._pending[session_id] = ()
+        self._owners[session_id] = user_id
 
     async def update_metadata(
         self,
@@ -511,9 +537,10 @@ class InMemorySessionStore:
         self._sessions[session_id] = (expected_version + 1, meta[1], meta[2])
         return expected_version + 1
 
-    async def load(self, session_id: str) -> SessionSnapshot | None:
+    async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
+        """按 id 加载。`user_id` 非 None 时校验归属（不匹配返回 None）。"""
         meta = self._sessions.get(session_id)
-        if meta is None:
+        if meta is None or (user_id is not None and self._owners.get(session_id) != user_id):
             return None
         version, status, active_leaf_id = meta
         entries = tuple(self._entries.get(session_id, {}).values())
@@ -525,9 +552,12 @@ class InMemorySessionStore:
             entries=entries,
             pending_approval=self._pending.get(session_id, ()),
             totals=_compute_totals(entries),
+            user_id=user_id if user_id is not None else self._owners.get(session_id, "local"),
         )
 
-    async def load_totals(self, session_id: str) -> SessionTotals:
+    async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
+        if user_id is not None and self._owners.get(session_id) != user_id:
+            return SessionTotals()
         return _compute_totals(self._entries.get(session_id, {}).values())
 
     async def append(

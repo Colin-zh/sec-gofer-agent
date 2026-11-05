@@ -98,7 +98,7 @@ class SemanticStore(VectorStoreBacked):
 
     async def find_duplicate(self, content: str, type: SemanticType, scope: str) -> str | None:
         """写入判重（固定向量余弦 > 0.95，不走进策略层）。"""
-        hits = await self._store.search(content, top_k=1, type=type, scope=scope)
+        hits = await self._store.search(content, top_k=1, type=type, scopes=(scope,))
         if hits and hits[0].score > 0.95:
             return hits[0].id
         return None
@@ -107,7 +107,7 @@ class SemanticStore(VectorStoreBacked):
         self, content: str, type: SemanticType, scope: str
     ) -> tuple[MemoryHit, ...]:
         """写入维护的冲突检测（固定向量，不走进策略层）。"""
-        hits = await self._store.search(content, top_k=5, type=type, scope=scope)
+        hits = await self._store.search(content, top_k=5, type=type, scopes=(scope,))
         return tuple(MemoryHit(id=h.id, entry=self._to_entry(h), score=h.score) for h in hits)
 
     async def delete(self, memory_id: str) -> None:
@@ -129,7 +129,7 @@ class SemanticStore(VectorStoreBacked):
         hits = await self._store.search_by_embedding(
             embedding,
             top_k=5,
-            scope=entry.scope,
+            scopes=(entry.scope,),
             type=entry.type,
             transaction=transaction,
         )

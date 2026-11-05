@@ -178,8 +178,15 @@ class SqliteKeywordIndex:
         match = " OR ".join(f'"{w}"' for w in tokenize(query)) or '""'
         where = "keyword_fts MATCH :m"
         params: dict[str, Any] = {"m": match}
+        # scope 多值（IN）：公共 + 私有并列；单值元组等价 `WHERE scope = ?`
+        if filters.scopes is not None:
+            if not filters.scopes:
+                raise ValueError("scopes must not be empty")
+            names = ", ".join(f":sc{i}" for i in range(len(filters.scopes)))
+            where += f" AND scope IN ({names})"
+            for i, value in enumerate(filters.scopes):
+                params[f"sc{i}"] = value
         for col, val in (
-            ("scope", filters.scope),
             ("type", filters.type),
             ("source", filters.source),
             ("session_id", filters.session_id),
@@ -281,8 +288,15 @@ class PostgresKeywordIndex:
         q = " | ".join(words)  # OR 语义，对齐 FTS5 的 "词" OR "词"
         where = "tsv @@ to_tsquery('simple', :q)"
         params: dict[str, Any] = {"q": q}
+        # scope 多值（IN）：公共 + 私有并列；单值元组等价 `WHERE scope = ?`
+        if filters.scopes is not None:
+            if not filters.scopes:
+                raise ValueError("scopes must not be empty")
+            names = ", ".join(f":sc{i}" for i in range(len(filters.scopes)))
+            where += f" AND scope IN ({names})"
+            for i, value in enumerate(filters.scopes):
+                params[f"sc{i}"] = value
         for col, val in (
-            ("scope", filters.scope),
             ("type", filters.type),
             ("source", filters.source),
             ("session_id", filters.session_id),
