@@ -1,18 +1,21 @@
 ---
 tags: [observability, design, logging]
-所属模块: src/sec/observability/logging.py
+所属模块: src/sec/utils/logging.py
 ---
 
 # 结构化日志设计
 
-> 对应源码：`src/sec/observability/logging.py`。
+> 对应源码：`src/sec/utils/logging.py`
+>
+> **位置说明**：它是「零依赖基础设施」（只依赖 `utils/redact`），从 `observability/` 移来，
+> 以解除 `agent.hooks ↔ observability.metrics` 的循环依赖。。
 
 ## 职责（先看这个）
 
 **logging = 统一结构化日志**：JSON 格式 + 上下文注入（session_id/trace_id）+ 敏感字段脱敏，贯穿各模块。横切关注点，各模块通过 `get_logger(name)` 获取带上下文的 logger。
 
 ```python
-from sec.observability import get_logger, bind
+from sec.utils import get_logger, bind
 
 logger = get_logger("runner")
 bind(session_id="abc123", trace_id="trace-xyz")
@@ -148,6 +151,28 @@ async def dispatch(self, event):
 | **python-json-logger** | JSON formatter |
 | **loguru** | 简化 API（bind/level） |
 | **OpenTelemetry** | trace_id/span_id 与日志关联 |
+
+## 为什么在 `utils/` 而不是 `observability/`
+
+| 维度 | `utils/logging.py` | `observability/metrics.py` 等 |
+| --- | --- | --- |
+| 依赖 | 仅 `utils/redact`（零业务依赖） | 依赖 `agent.hooks` 的事件定义 |
+| 定位 | **基础设施**（谁都能用） | **事件消费者**（订阅 bus） |
+
+放在 `observability/` 会导致循环依赖：
+
+```
+agent.hooks → from sec.observability import get_logger   （旧写法，已成环）
+  → observability/__init__ → metrics
+    → from sec.agent.hooks import Event      ← 回到起点 ✗
+```
+
+现在能工作只是因为 `sec/__init__.py` 的导入顺序碰巧对了——任何顺序调整都可能崩。
+
+移到 `utils/` 后链路单向：`hooks → utils.logging → utils.redact` ✓
+
+**`observability/__init__.py` 不再 re-export 日志组件**——日志只有 `sec.utils.logging` 一个入口
+（`from sec.observability import get_logger` 已移除，避免「同一能力两个入口」）。
 
 ## 相关
 

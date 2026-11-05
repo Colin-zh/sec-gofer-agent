@@ -52,6 +52,7 @@ async def run_loop(
     procedural: Procedural | None = None,
     procedural_context: ProceduralContext | None = None,
     memory_scope: str | None = None,
+    cancel: Any = None,
 ) -> list[AnyMessage]:
     """双层循环（实时建树）。
 
@@ -66,6 +67,9 @@ async def run_loop(
     turn_prompt = task
     turn = 0
     compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
+
+    def _cancelled() -> bool:
+        return cancel is not None and cancel.is_set()
 
     while True:  # 外层：用户消息循环
         if resume_turn:
@@ -111,6 +115,9 @@ async def run_loop(
         end_reason = "max_steps"
         assistant = None
         while steps < max_steps:  # 内层：模型 ↔ 工具循环
+            if _cancelled():
+                end_reason = "cancelled"
+                break
             steps += 1
 
             # 给模型的 context = assemble（system + 检索证据 + 历史）
@@ -245,7 +252,43 @@ async def run_loop(
 
             # 工具派发（read_only 并行，其余串行），结果落盘
             if assistant.tool_uses:
-                results = await _dispatch_tools(bus, registry, assistant)
+                if _cancelled():
+                    # 中断：为每个未完成的 tool_use 补一条 cancelled 结果
+                    # （否则 session 树上 assistant.tool_calls 无对应 tool 消息，
+                    #   下次请求 provider 会 400）
+                    for tool_use in assistant.tool_uses:
+                        cancelled_result = Message.tool(tool_use.id, "cancelled", is_error=True)
+                        await _append_and_persist(session, store, cancelled_result)
+                        await bus.dispatch(
+                            Event.tool_execution_end(
+                                tool_use_id=tool_use.id,
+                                is_error=True,
+                                name=tool_use.name,
+                                result_preview="cancelled",
+                            )
+                        )
+                    end_reason = "cancelled"
+                    break
+                try:
+                    results = await _dispatch_tools(bus, registry, assistant, cancel)
+                except asyncio.CancelledError:
+                    # 强制中断（task.cancel）：工具结果丢失，必须补 cancelled 结果
+                    # 否则 session 树上 tool_calls 无对应 tool 消息 → 下次请求 400
+                    for tool_use in assistant.tool_uses:
+                        await _append_and_persist(
+                            session,
+                            store,
+                            Message.tool(tool_use.id, "cancelled", is_error=True),
+                        )
+                        await bus.dispatch(
+                            Event.tool_execution_end(
+                                tool_use_id=tool_use.id,
+                                is_error=True,
+                                name=tool_use.name,
+                                result_preview="cancelled",
+                            )
+                        )
+                    raise
                 for r in results:
                     await _append_and_persist(session, store, r)
 
@@ -311,10 +354,18 @@ async def _retrieve_evidence(
             )
         )
         status = result.status
-        ids = [h.id for h in result.semantic_memories] + [h.id for h in result.episodic_records]
-        scores = [h.score for h in result.semantic_memories] + [
-            h.score for h in result.episodic_records
-        ]
+        all_refs = [*result.knowledge, *result.refs]
+        ids = (
+            [h.id for h in result.semantic_memories]
+            + [h.id for h in result.episodic_records]
+            + [r.source_id for r in result.knowledge]
+        )
+        scores = (
+            [h.score for h in result.semantic_memories]
+            + [h.score for h in result.episodic_records]
+            + [r.score for r in result.knowledge]
+        )
+        del all_refs  # 只用于说明 refs 已含 knowledge
     except Exception:  # noqa: BLE001 - 检索失败不中断 run
         result = None
         status = "failed"
@@ -333,14 +384,39 @@ async def _retrieve_evidence(
     if status != "ok" or result is None or not ids:
         return []
 
-    lines = ["相关记忆："]
-    for h in result.semantic_memories:
-        src = _SOURCE_LABEL.get(h.entry.source, h.entry.source)
-        lines.append(f"- [{h.entry.type} | {src} | {h.entry.confidence}] {h.entry.content}")
-    for h in result.episodic_records:
-        src = _SOURCE_LABEL.get(h.record.source, h.record.source)
-        lines.append(f"- [episode | {src}] {h.record.text}")
-    return [Message.evidence("\n".join(lines))]
+    return [Message.evidence(_render_evidence(result))]
+
+
+def _render_evidence(bundle: Any) -> str:
+    """按来源分组渲染证据：知识库（权威）在前，记忆/历史在后。
+
+    分组的意义：**不把用户偏好伪装成权威知识**（见 `记忆总览.md` 决策 2）。
+    """
+    parts: list[str] = []
+
+    if bundle.knowledge:
+        lines = ["[知识库]"]
+        for ref in bundle.knowledge:
+            meta = [m for m in (ref.source_version, ref.locator) if m]
+            suffix = f"（{'，'.join(meta)}）" if meta else ""
+            lines.append(f"- {ref.content}{suffix}")
+        parts.append("\n".join(lines))
+
+    if bundle.semantic_memories:
+        lines = ["[相关记忆]"]
+        for h in bundle.semantic_memories:
+            src = _SOURCE_LABEL.get(h.entry.source, h.entry.source)
+            lines.append(f"- [{h.entry.type} | {src} | {h.entry.confidence}] {h.entry.content}")
+        parts.append("\n".join(lines))
+
+    if bundle.episodic_records:
+        lines = ["[历史片段]"]
+        for h in bundle.episodic_records:
+            src = _SOURCE_LABEL.get(h.record.source, h.record.source)
+            lines.append(f"- [episode | {src}] {h.record.text}")
+        parts.append("\n".join(lines))
+
+    return "\n\n".join(parts)
 
 
 async def _append_and_persist(
@@ -371,6 +447,7 @@ async def _dispatch_tools(
     bus: EventBus,
     registry: ToolRegistry,
     assistant: AssistantMessage,
+    cancel: Any = None,
 ) -> list[AnyMessage]:
     """并行 batch 执行工具调用，按原顺序回填结果。"""
     ordered_ids: list[str] = []
@@ -413,7 +490,7 @@ async def _dispatch_tools(
                 arguments=arguments,
             )
         )
-        context = ToolContext(tool_use_id=tool_use.id)
+        context = ToolContext(tool_use_id=tool_use.id, cancel=cancel, bus=bus)
         with bind_current_tool(tool_use.id):
             result = await tool.run(arguments, context)
         await bus.dispatch(

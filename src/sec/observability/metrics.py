@@ -6,7 +6,7 @@
 用法：
 
     registry = MetricsRegistry()
-    attach(bus, registry)
+    attach(bus, metrics=registry)
     await run(..., bus=bus)
     print(registry.render_text())     # 人读
     values = registry.snapshot()      # 程序用
@@ -169,7 +169,7 @@ class MetricsRegistry:
 _METRIC_PREFIX = "sec"
 
 
-def attach(bus: EventBus, registry: MetricsRegistry) -> None:
+def _attach_metrics(bus: EventBus, registry: MetricsRegistry) -> None:
     """订阅事件 → 自动采指标（重复 attach 同一 bus 会重复计数，调用方自行保证）。"""
 
     async def on_model_call(event: Any, context: Any) -> None:

@@ -182,6 +182,47 @@ loop 不内嵌重试，重试由 provider 层（SDK `max_retries`）承接，详
 
 本设计的双层循环（steering/follow-up）和事件流对齐 pi。
 
+## 证据渲染（按来源分组）
+
+`_render_evidence(bundle)` 把检索结果按来源分组，**不把用户偏好伪装成权威知识**：
+
+```text
+[知识库]
+- 禁止裸 except。（v1，chunk-0）
+
+[相关记忆]
+- [preference | user | high] 用户喜欢简短回复
+
+[历史片段]
+- [episode | user] 上次讨论过 X
+```
+
+| 来源 | 标题 | 注入位置 |
+| --- | --- | --- |
+| `knowledge` | `[知识库]` | evidence message |
+| `semantic` | `[相关记忆]` | 同上 |
+| `episodic` | `[历史片段]` | 同上 |
+
+## 中断处理
+
+`run(cancel=...)` 请求中断时，loop 在每个 step 边界与工具之间检查：
+
+```python
+for tool_use in assistant.tool_uses:
+    if cancel is not None and cancel.is_set():
+        # 为每个未完成的 tool_use 补一条 cancelled 结果（否则 session 报废）
+        await _append_and_persist(session, store, Message.tool_result(
+            ToolResultContent(tool_use_id=tool_use.id, content="cancelled", is_error=True)))
+        await bus.dispatch(Event.tool_execution_end(
+            tool_use_id=tool_use.id, is_error=True, name=tool_use.name,
+            result_preview="cancelled"))
+    else:
+        result = await tool.run(arguments, context)   # context.cancel 已注入
+        await _append_and_persist(session, store, result)
+```
+
+`end_reason = "cancelled"` 时 runner 转 `SessionStatus.CANCELLED`，保留已完成消息以便续跑。
+
 ## 相关
 
 - [[runner]]（组装 + run 级事件）

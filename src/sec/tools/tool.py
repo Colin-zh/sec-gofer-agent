@@ -7,17 +7,34 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextvars
-import functools
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol, get_args, get_origin, get_type_hints, overload
+from dataclasses import dataclass, field
+from typing import Any, Literal, get_args, get_origin, get_type_hints, overload
 
 import jsonschema
 
 from sec.messages.content import ToolResultContent
+from sec.tools.executor import (
+    IsolatedExecutor,
+    LocalExecutor,
+    ToolContext,
+    ToolExecutor,
+    current_tool_context,
+)
+
+__all__ = [
+    "Tool",
+    "ToolAnnotations",
+    "ToolContext",
+    "ToolExecutor",
+    "ToolExposure",
+    "ToolSpec",
+    "IsolatedExecutor",
+    "LocalExecutor",
+    "current_tool_context",
+    "tool",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,16 +44,6 @@ class ToolSpec:
     name: str
     description: str
     parameters: dict[str, Any]
-
-
-@dataclass(frozen=True, slots=True)
-class ToolContext:
-    """执行器运行时上下文（最小必要注入）。"""
-
-    session: Any = None
-    progress: Any = None  # ProgressSink（P1 未实现）
-    cancel: Any = None  # CancelSignal（P1 未实现）
-    tool_use_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,16 +59,6 @@ class ToolAnnotations:
 type ToolExposure = Literal["direct", "model_only", "codemode", "deferred", "hidden"]
 
 
-class ToolExecutor(Protocol):
-    """工具执行器协议：统一入口。"""
-
-    async def run(
-        self,
-        arguments: dict[str, Any],
-        context: ToolContext,
-    ) -> ToolResultContent: ...
-
-
 @dataclass(frozen=True, slots=True)
 class Tool:
     """工具：规范 + 执行器 + 注解 + 暴露方式。"""
@@ -70,6 +67,7 @@ class Tool:
     executor: ToolExecutor
     annotations: ToolAnnotations = field(default_factory=ToolAnnotations)
     exposure: ToolExposure = "direct"
+    isolated: bool = False  # 子进程执行（可硬停，见 sec.tools.isolated）
 
     async def run(
         self,
@@ -92,8 +90,14 @@ class Tool:
         idempotent: bool = False,
         open_world: bool = True,
         exposure: ToolExposure = "direct",
+        isolated: bool = False,
+        timeout: float | None = None,
     ) -> Tool:
-        """从 Python 函数生成 schema + LocalExecutor。"""
+        """从 Python 函数生成 schema + 执行器。
+
+        `isolated=True` 时用 IsolatedExecutor（子进程，可 terminate 硬停）；
+        `timeout` 仅对 isolated 生效（普通工具的超时由调用方 wait_for 控制）。
+        """
         signature = inspect.signature(function)
         type_hints = get_type_hints(function)
         properties: dict[str, Any] = {}
@@ -109,6 +113,12 @@ class Tool:
             if param.default is inspect.Parameter.empty:
                 required.append(param_name)
 
+        executor: Any
+        if isolated:
+            executor = IsolatedExecutor(function, timeout=timeout)
+        else:
+            executor = LocalExecutor(function)
+
         tool_name = (name or function.__name__).strip()
         if not tool_name:
             raise ValueError("tool name must not be empty")
@@ -123,7 +133,8 @@ class Tool:
         )
         return cls(
             spec=spec,
-            executor=LocalExecutor(function),
+            executor=executor,
+            isolated=isolated,
             annotations=ToolAnnotations(
                 read_only=read_only,
                 destructive=destructive,
@@ -165,48 +176,6 @@ class Tool:
     ) -> Tool:
         """从子 agent 绑定（P3 实现 SubagentExecutor）。"""
         raise NotImplementedError("from_subagent is not implemented yet (P3)")
-
-
-class LocalExecutor:
-    """本地函数执行器（同步函数跑线程，异步函数直接 await）。"""
-
-    def __init__(self, function: Callable[..., Any]) -> None:
-        self._function = function
-
-    async def run(
-        self,
-        arguments: dict[str, Any],
-        context: ToolContext,
-    ) -> ToolResultContent:
-        try:
-            if inspect.iscoroutinefunction(self._function):
-                result = await self._function(**arguments)
-            else:
-                # 传播 contextvar（当前 bus 等）到线程池，同步工具内 span() 才可用
-                ctx = contextvars.copy_context()
-                result = await asyncio.to_thread(
-                    ctx.run, functools.partial(self._function, **arguments)
-                )
-        except Exception as exc:
-            return ToolResultContent(
-                tool_use_id=context.tool_use_id or "",
-                content=str(exc),
-                is_error=True,
-            )
-        return _pack_result(result, context.tool_use_id or "")
-
-
-def _pack_result(result: Any, tool_use_id: str) -> ToolResultContent:
-    """把函数返回值包装为 ToolResultContent。"""
-    if isinstance(result, ToolResultContent):
-        if result.tool_use_id:
-            return result
-        return replace(result, tool_use_id=tool_use_id)
-    return ToolResultContent(
-        tool_use_id=tool_use_id,
-        content=str(result),
-        is_error=False,
-    )
 
 
 def _schema_for(annotation: Any) -> dict[str, Any]:
@@ -253,6 +222,8 @@ def tool(
     idempotent: bool = False,
     open_world: bool = True,
     exposure: ToolExposure = "direct",
+    isolated: bool = False,
+    timeout: float | None = None,
 ) -> Tool: ...
 
 
@@ -267,6 +238,8 @@ def tool(
     idempotent: bool = False,
     open_world: bool = True,
     exposure: ToolExposure = "direct",
+    isolated: bool = False,
+    timeout: float | None = None,
 ) -> Callable[[Callable[..., Any]], Tool]: ...
 
 
@@ -280,8 +253,35 @@ def tool(
     idempotent: bool = False,
     open_world: bool = True,
     exposure: ToolExposure = "direct",
+    isolated: bool = False,
+    timeout: float | None = None,
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
-    """将 Python 函数封装为工具（装饰器，支持带/不带参数）。"""
+    """将 Python 函数封装为工具（装饰器，支持带/不带参数）。
+
+    参数分组（详见 docs/notes/SecGoferAgent/tools/tool.md）：
+
+    标识:
+        name: 工具名（默认函数名，需匹配 ^[a-zA-Z0-9_-]{1,64}$）。
+        description: 模型理解用途的唯一依据（默认为 docstring）。
+
+    注解（写进 ToolAnnotations，影响并行/审批/重试）:
+        read_only: 只读 → 可并行执行 + 免审批。默认 False（保守）。
+        destructive: 破坏性 → 需人工审批。默认 True。
+        idempotent: 幂等 → 可安全重试。默认 False。
+        open_world: 触达外部（网络/第三方）。默认 True。
+
+    执行:
+        exposure: 暴露方式（direct/model_only/codemode/deferred/hidden）。
+        isolated: 子进程执行 → 可 terminate 硬停、崩溃隔离。
+            代价：函数必须模块级（可 pickle）、参数/返回值可 pickle、
+            额外丢失：闭包（不可 pickle）、全局状态/连接池（独立进程）。
+            注意 `ToolContext.session` 在两种执行器下都是 None（预留字段）。
+        timeout: 执行超时（秒），仅对 isolated 生效。
+
+    工具内部可用（不是参数，走 contextvar 自动注入）:
+        span(name, **attrs): 打点；同步函数用 `with`，async 用 `async with`。
+        current_tool_context(): 取 cancel / progress。
+    """
 
     def decorate(target: Callable[..., Any]) -> Tool:
         return Tool.from_callable(
@@ -293,6 +293,8 @@ def tool(
             idempotent=idempotent,
             open_world=open_world,
             exposure=exposure,
+            isolated=isolated,
+            timeout=timeout,
         )
 
     if function is not None:

@@ -80,6 +80,8 @@ class Memory:
         *,
         backend: str = "sqlite",
         procedural: ProceduralStore | None = None,
+        knowledge: Any | None = None,
+        source_weights: dict[str, float] | None = None,
     ) -> None:
         keyword_index = create_keyword_index(db, backend)
         self._keyword_index = keyword_index
@@ -90,13 +92,19 @@ class Memory:
             create_vector_store(embedder, db, EpisodicRow, backend), keyword_index
         )
         self._gate = MemoryGate(provider)
-        self._retriever = Retriever.hybrid([semantic, episodic], keyword_index=keyword_index)
+        sources: list[Any] = [semantic, episodic]
+        if knowledge is not None:
+            sources.append(knowledge)
+        self._retriever = Retriever.hybrid(sources, keyword_index=keyword_index)
         self._semantic = semantic
         self._conflict = ConflictResolver()
         self._consolidator = MemoryConsolidator(provider, semantic, self._gate, self._conflict)
         self._episodic = episodic
         self._db = db
         self._procedural = procedural
+        self._knowledge = knowledge
+        # 来源权重：知识库默认略高于个人记忆（制度优先于偏好），可覆盖
+        self._source_weights = {"knowledge": 1.5, **(source_weights or {})}
 
     @property
     def procedural(self) -> ProceduralStore | None:
@@ -109,18 +117,23 @@ class Memory:
         top_k: int = 5,
         *,
         scope: str | None = None,
+        corpus: str | None = None,
     ) -> EvidenceBundle:
-        """读方向：gate 门控 → 检索策略 → 跨源融合 → 聚合为证据。"""
+        """读方向：gate 门控 → 检索策略 → 跨源融合 → 按来源加权 → 聚合为证据。"""
         if scope is not None and not scope.strip():
             raise ValueError("memory scope must be nonempty")
         decision = await self._gate.decide(query)
         if not decision.retrieve:
             return EvidenceBundle(status="empty")
+        # 候选翻倍：给来源加权留出重排空间（避免 top_k 截断后无法翻盘）
         hits = await self._retriever.retrieve(
-            decision.query, top_k=top_k, filters=SearchFilters(scope=scope)
+            decision.query,
+            top_k=top_k * 2,
+            filters=SearchFilters(scope=scope, corpus=corpus),
         )
         if not hits:
             return EvidenceBundle(status="empty")
+        hits = _rerank_by_source(hits, self._source_weights)[:top_k]
         return _to_bundle(hits)
 
     async def remember(
@@ -266,8 +279,22 @@ class Memory:
         return MaintenanceTurnResult(start_entry_id, end.id, len(records), result)
 
 
+_SOURCE_WEIGHTS_DEFAULT: dict[str, float] = {}
+
+
+def _rerank_by_source(hits: list[SearchHit], weights: dict[str, float]) -> list[SearchHit]:
+    """按来源加权重排：score × weight（知识库默认 1.5，制度优先于个人偏好）。"""
+    if not weights:
+        return hits
+    return sorted(
+        hits,
+        key=lambda h: h.score * weights.get(h.source_kind, 1.0),
+        reverse=True,
+    )
+
+
 def _to_bundle(hits: list[SearchHit]) -> EvidenceBundle:
-    """把跨源融合的 SearchHit 转回记忆证据分组（EvidenceBundle 结构不变）。"""
+    """把跨源融合的 SearchHit 转回证据分组（knowledge 单独一组，不混进记忆）。"""
     semantic_memories = tuple(
         MemoryHit(id=h.id, entry=_to_memory_entry(h), score=h.score)
         for h in hits
@@ -291,6 +318,7 @@ def _to_bundle(hits: list[SearchHit]) -> EvidenceBundle:
     )
     return EvidenceBundle(
         status="ok",
+        knowledge=tuple(r for r in refs if r.source_kind == "knowledge"),
         semantic_memories=semantic_memories,
         episodic_records=episodic_records,
         refs=refs,

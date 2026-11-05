@@ -7,6 +7,7 @@ provider 默认从 Settings 构造，重试在 provider 层（SDK max_retries）
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -34,7 +35,6 @@ from sec.llm.base import ModelProvider
 from sec.llm.calls import ModelCallRecord
 from sec.llm.openai_provider import OpenAIProvider
 from sec.messages.message import AnyMessage, AssistantMessage, Message, ToolResultMessage
-from sec.observability import bind, configure
 from sec.observability.metering import UsageLedger
 from sec.observability.tracing import bind_bus
 from sec.session.session import Session
@@ -43,6 +43,7 @@ from sec.storage.session_store import SessionStore, SessionTotals, create_store
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import ToolContext
 from sec.utils.id import new_id
+from sec.utils.logging import bind, configure
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,7 @@ class RunResult:
     approval_pending: bool = False  # 是否有待审批的工具调用（session WAITING_INPUT）
     model_calls: tuple[ModelCallRecord, ...] = ()  # 全部 LLM 调用记录（含主对话）
     session_totals: SessionTotals | None = None  # 会话累计用量（跨 run 持久化）
+    cancelled: bool = False  # 是否被外部中断（session = CANCELLED）
 
     @property
     def aux_usage(self) -> tuple[ModelCallRecord, ...]:
@@ -80,6 +82,7 @@ async def run(
     memory_scope: str | None = None,
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
+    cancel: Any = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
 
@@ -168,7 +171,8 @@ async def run(
     # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
     # 审批恢复：approve/deny 后 RUNNING + pending turn + 末尾 tool_result 也 resume。
     resume_turn = (
-        session.status == SessionStatus.FAILED and session.pending_turn_start() is not None
+        session.status in (SessionStatus.FAILED, SessionStatus.CANCELLED)
+        and session.pending_turn_start() is not None
     ) or (
         session.status == SessionStatus.RUNNING
         and session.pending_turn_start() is not None
@@ -272,7 +276,13 @@ async def run(
                 procedural=procedural,
                 procedural_context=procedural_context,
                 memory_scope=memory_scope,
+                cancel=cancel,
             )
+    except asyncio.CancelledError:
+        # CancelledError 继承 BaseException，必须单独捕（except Exception 抓不到）
+        session.transition(SessionStatus.CANCELLED)
+        await store.update_status(session.id, str(session.status))
+        raise
     except Exception:
         session.transition(SessionStatus.FAILED)
         await store.update_status(session.id, str(session.status))
@@ -282,8 +292,9 @@ async def run(
 
     # 状态收尾（消息已在 loop 内实时落盘，runner 不再批量持久化）
     # WAITING_INPUT（审批挂起）时不转 DONE，等 approve/deny 恢复。
+    was_cancelled = cancel is not None and cancel.is_set()
     if session.status != SessionStatus.WAITING_INPUT:
-        session.transition(SessionStatus.DONE)
+        session.transition(SessionStatus.CANCELLED if was_cancelled else SessionStatus.DONE)
         await store.update_status(session.id, str(session.status))
 
     await bus.dispatch(Event.agent_before_settle())
@@ -304,6 +315,7 @@ async def run(
         approval_pending=session.status == SessionStatus.WAITING_INPUT,
         model_calls=ledger.calls,
         session_totals=await store.load_totals(session.id),
+        cancelled=was_cancelled,
     )
 
 

@@ -12,11 +12,13 @@ tags: [observability, design, tracing]
 **事件消费者**：把成对的 start/end 事件翻译成 span 树，回答「**这一次** run 的时间去哪了」。
 
 ```python
-recorder = TraceRecorder()
-attach_tracing(bus, recorder)
+from sec import EventBus, attach
+
+bus = EventBus()
+attach(bus)                           # 一行挂上 metrics + tracing
 await run(..., bus=bus)
 
-print(recorder.render_tree())
+print(bus.tracing.render_tree())
 ```
 
 输出：
@@ -59,7 +61,8 @@ class TraceRecorder:
     def render_tree(self) -> str: ...
     def handle(self, event: Any) -> None: ...   # 状态机入口
 
-def attach_tracing(bus: EventBus, recorder: TraceRecorder) -> None: ...
+def _attach_tracing(bus: EventBus, recorder: TraceRecorder) -> None: ...
+# 用户入口：`attach(bus, tracing=recorder)`（见 [[metrics]] 的 attach 统一挂载）
 ```
 
 ### 事件 → span 映射（全部是已有事件，零新增打点）
@@ -142,18 +145,25 @@ turn #1
 ### 决策 3：`span()` 支持三种用法（显式 / 自动 / 降级）
 
 ```python
-# ① 自动：在 run 内（含工具内部），不用传 bus
+# ① 异步工具：async with
 async with span("fetch_profile", case_id="A1"):
     ...
 
-# ② 显式：run 外或需要指定其他 bus
-async with span("warmup", bus=bus):
+# ② 同步工具：with（同一个 API，两个协议）
+with span("read_source", target=path):
     ...
 
-# ③ 降级：既无 bus 也不在 run 内 → 静默 no-op（yield None）
-async with span("orphan"):
+# ③ 显式指定 bus（run 外）
+with span("warmup", bus=bus):
+    ...
+
+# ④ 降级：既无 bus 也不在 run 内 → 静默 no-op
+with span("orphan"):
     ...
 ```
+
+**实现**：`span()` 返回 `_Span` 对象，同时实现 `__enter__/__exit__`（同步）和 `__aenter__/__aexit__`（异步）。
+同步路径通过 `bind_bus` 时保存的事件循环引用，用 `run_coroutine_threadsafe` 把 dispatch 投递回主循环（实测不死锁）。
 
 **为什么支持自动发现**：`span()` 在工具函数内部最有用（框架看不见工具内部），但工具只接收模型参数，拿不到 bus。
 

@@ -26,7 +26,7 @@ from sec.messages.usage import SessionTotals
 from sec.storage.engine import Database
 from sec.storage.models import MessageRow, SessionRow
 
-if TYPE_CHECKING:
+if TYPE_CHECKING:  # 运行时延迟 import（见 _pending_from_json），避免 storage ↔ session 环
     from sec.session.state import PendingApproval
 
 

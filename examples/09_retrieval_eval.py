@@ -24,10 +24,7 @@ class HashEmbedder:
     """哈希向量（演示）：无语义，用于展示 BM25/时间的互补。"""
 
     async def embed(self, texts):
-        return [
-            tuple(hashlib.md5(t.encode()).digest()[i] / 255.0 for i in range(8))
-            for t in texts
-        ]
+        return [tuple(hashlib.md5(t.encode()).digest()[i] / 255.0 for i in range(8)) for t in texts]
 
     async def aclose(self) -> None:
         pass
@@ -57,9 +54,7 @@ def mrr(hits, relevant) -> float:
 
 
 def ndcg_at_k(hits, relevant, k: int = 3) -> float:
-    dcg = sum(
-        1.0 / math.log2(i + 2) for i, h in enumerate(hits[:k]) if h.id in relevant
-    )
+    dcg = sum(1.0 / math.log2(i + 2) for i, h in enumerate(hits[:k]) if h.id in relevant)
     ideal = sum(1.0 / math.log2(i + 2) for i in range(min(len(relevant), k)))
     return dcg / ideal if ideal else 0.0
 
@@ -93,9 +88,9 @@ async def main() -> None:
 
     # ② 固定查询集（query → 相关 doc）
     queries = [
-        ("VIP", {m2}),               # 关键词：精确词匹配（BM25 强，hash 向量随机）
-        ("最近聊了什么", {e1}),      # 时间：最近优先（时间强）
-        ("Alice 用什么语言", {m1}),   # 语义：同义（真实 embedding 强，hash 弱）
+        ("VIP", {m2}),  # 关键词：精确词匹配（BM25 强，hash 向量随机）
+        ("最近聊了什么", {e1}),  # 时间：最近优先（时间强）
+        ("Alice 用什么语言", {m1}),  # 语义：同义（真实 embedding 强，hash 弱）
     ]
 
     # ③ 对比 vector vs hybrid

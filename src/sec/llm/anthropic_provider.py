@@ -40,8 +40,8 @@ from sec.messages.message import (
     UserMessage,
 )
 from sec.messages.usage import Usage
-from sec.observability.logging import get_logger
 from sec.tools.tool import ToolSpec
+from sec.utils.logging import get_logger
 
 
 class AnthropicProvider:

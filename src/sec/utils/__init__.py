@@ -5,6 +5,16 @@
 """
 
 from sec.utils.id import new_id, new_span_id, new_trace_id
+from sec.utils.logging import bind, configure, get_logger, unbind
 from sec.utils.text import split_text
 
-__all__ = ["split_text", "new_id", "new_trace_id", "new_span_id"]
+__all__ = [
+    "split_text",
+    "new_id",
+    "new_trace_id",
+    "new_span_id",
+    "get_logger",
+    "bind",
+    "unbind",
+    "configure",
+]

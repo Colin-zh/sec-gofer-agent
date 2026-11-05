@@ -18,8 +18,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, overload
 
-from sec.observability import get_logger
 from sec.utils.id import new_trace_id
+from sec.utils.logging import get_logger
 from sec.utils.redact import redact, redact_mapping
 
 # 当前正在执行的工具 id（loop 设置，span() 用它决定 parent）
@@ -529,6 +529,9 @@ class EventBus:
         if ctx.trace_id is None:
             ctx = replace(ctx, trace_id=new_trace_id())
         self._context = ctx
+        # 观测器（由 sec.observability.attach 装配；未挂载时为 None）
+        self.metrics: Any = None  # MetricsRegistry
+        self.tracing: Any = None  # TraceRecorder
 
     def set_context(self, context: HookContext) -> None:
         """运行期更新上下文（session/store 在 run 开始后才知道）。"""

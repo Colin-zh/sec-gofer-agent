@@ -12,14 +12,14 @@ tags: [observability, design, metrics]
 **事件消费者**：订阅 hooks 事件，聚合成 counter / histogram。
 
 ```python
-from sec.observability import MetricsRegistry, attach
+from sec import EventBus, attach
 
-registry = MetricsRegistry()
-attach(bus, registry)                 # 挂在事件总线上「旁听」
+bus = EventBus()
+attach(bus)                           # 一行挂上 metrics + tracing
 result = await run(..., bus=bus)
 
-print(registry.render_text())         # 人读
-values = registry.snapshot()          # 程序用
+print(bus.metrics.render_text())      # 人读
+values = bus.metrics.snapshot()       # 程序用
 ```
 
 **runner 完全不知道 metrics 存在**——与 logging 同构，都是事件订阅者。
@@ -49,7 +49,8 @@ class MetricsRegistry:
     def snapshot(self) -> tuple[CounterValue | HistogramValue, ...]: ...
     def render_text(self) -> str: ...
 
-def attach(bus: EventBus, registry: MetricsRegistry) -> None: ...
+def _attach_metrics(bus: EventBus, registry: MetricsRegistry) -> None: ...
+# 用户入口：`attach(bus, metrics=registry)`
 ```
 
 ### 指标清单
@@ -92,7 +93,7 @@ sec.tool.calls{is_error="false",tool="ls"} 1
 | 方案 | 做法 | 问题 |
 | --- | --- | --- |
 | 集成 | `run(..., metrics=registry)`，`RunResult.metrics` | runner 多一参数；返回值混职责 |
-| **旁听者** | `attach(bus, registry)`，runner 零改动 | 用户自己拿 registry |
+| **旁听者** | `attach(bus, metrics=registry)`，runner 零改动 | 用户自己拿 registry |
 
 选旁听者：与 logging 一致（`configure()` 后自己输出），也符合「观测不侵入主流程」。
 

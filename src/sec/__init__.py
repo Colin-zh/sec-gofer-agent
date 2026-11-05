@@ -14,71 +14,107 @@
 
     registry.register(get_weather)
     result = await run(settings, registry, "助手", "北京几度？")
+
+**懒加载**：顶层名字按需 import（PEP 562 `__getattr__`），
+所以 `import sec.tools.tool` 不会连带加载 `sec.llm` / `sqlalchemy` 等重依赖。
+`from sec import run` 仍然可用，只是真正用到时才加载 runner。
 """
 
-from sec.agent import Block, Event, EventBus, Plan, PlanStep, RunResult, approve, deny, run
-from sec.agent.context import (
-    CharCountEstimator,
-    ContextBudget,
-    ContextManager,
-    LlmSummarizer,
-    TruncatingSummarizer,
-)
-from sec.config import Settings
-from sec.llm import ModelProvider, OpenAIProvider
-from sec.messages import Message, SessionTotals, SummaryMessage, Usage
-from sec.observability import (
-    MetricsRegistry,
-    TraceRecorder,
-    attach,
-    attach_tracing,
-    span,
-)
-from sec.session import Session, SessionStatus
-from sec.storage import (
-    Database,
-    SessionEntry,
-    SessionSnapshot,
-    SessionStore,
-    create_store,
-)
-from sec.tools import Tool, ToolRegistry, tool
+from __future__ import annotations
 
-__all__ = [
-    "Settings",
-    "run",
-    "approve",
-    "deny",
-    "RunResult",
-    "tool",
-    "Tool",
-    "ToolRegistry",
-    "Message",
-    "SummaryMessage",
-    "Usage",
-    "SessionTotals",
-    "Plan",
-    "PlanStep",
-    "span",
-    "MetricsRegistry",
-    "TraceRecorder",
-    "attach",
-    "attach_tracing",
-    "Event",
-    "EventBus",
-    "Block",
-    "ModelProvider",
-    "OpenAIProvider",
-    "ContextManager",
-    "ContextBudget",
-    "CharCountEstimator",
-    "LlmSummarizer",
-    "TruncatingSummarizer",
-    "Session",
-    "SessionStatus",
-    "SessionStore",
-    "SessionEntry",
-    "SessionSnapshot",
-    "Database",
-    "create_store",
-]
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sec.agent import Block, Event, EventBus, Plan, PlanStep, RunResult, approve, deny, run
+    from sec.agent.context import (
+        CharCountEstimator,
+        ContextBudget,
+        ContextManager,
+        LlmSummarizer,
+        TruncatingSummarizer,
+    )
+    from sec.config import Settings
+    from sec.llm import ModelProvider, OpenAIProvider
+    from sec.messages import Message, SessionTotals, SummaryMessage, Usage
+    from sec.observability import (
+        MetricsRegistry,
+        TraceRecorder,
+        attach,
+        span,
+    )
+    from sec.session import Session, SessionStatus
+    from sec.storage import (
+        Database,
+        SessionEntry,
+        SessionSnapshot,
+        SessionStore,
+        create_store,
+    )
+    from sec.tools import Tool, ToolRegistry, tool
+
+_LAZY: dict[str, str] = {
+    # agent 运行时（重：llm / sqlalchemy）
+    "run": "sec.agent.runner",
+    "approve": "sec.agent.runner",
+    "deny": "sec.agent.runner",
+    "RunResult": "sec.agent.runner",
+    "Block": "sec.agent.hooks",
+    "Event": "sec.agent.hooks",
+    "EventBus": "sec.agent.hooks",
+    "Plan": "sec.agent.plan",
+    "PlanStep": "sec.agent.plan",
+    # 上下文管理
+    "ContextManager": "sec.agent.context",
+    "ContextBudget": "sec.agent.context",
+    "CharCountEstimator": "sec.agent.context",
+    "LlmSummarizer": "sec.agent.context",
+    "TruncatingSummarizer": "sec.agent.context",
+    # 配置
+    "Settings": "sec.config",
+    # 模型
+    "ModelProvider": "sec.llm.base",
+    "OpenAIProvider": "sec.llm.openai_provider",
+    # 消息（轻）
+    "Message": "sec.messages",
+    "SummaryMessage": "sec.messages",
+    "Usage": "sec.messages",
+    "SessionTotals": "sec.messages",
+    # 观测（重：metrics/tracing 依赖 agent.hooks）
+    "span": "sec.observability",
+    "MetricsRegistry": "sec.observability",
+    "TraceRecorder": "sec.observability",
+    "attach": "sec.observability",
+    # 会话 / 存储
+    "Session": "sec.session",
+    "SessionStatus": "sec.session",
+    "SessionStore": "sec.storage",
+    "SessionEntry": "sec.storage",
+    "SessionSnapshot": "sec.storage",
+    "Database": "sec.storage",
+    "create_store": "sec.storage",
+    # 工具
+    "tool": "sec.tools",
+    "Tool": "sec.tools",
+    "ToolRegistry": "sec.tools",
+}
+
+__all__ = sorted(_LAZY)
+
+# 名字 → 模块路径（按需加载）
+
+
+def __getattr__(name: str) -> Any:
+    """按需加载顶层名字（首次访问后缓存到 globals）。"""
+    module_path = _LAZY.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(module_path)
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    """让 `dir(sec)` / IDE 补全看到全部公开名字。"""
+    return sorted(__all__)

@@ -119,8 +119,7 @@ src/sec/
 │   ├── content.py           ✅ Content 块
 │   └── usage.py             ✅ Usage + SessionTotals
 │
-├── observability/           可观测
-│   ├── logging.py           ✅ 结构化日志 + 脱敏
+├── observability/           可观测（事件消费者）
 │   ├── metrics.py           ✅ counter / histogram
 │   ├── tracing.py           ✅ span 树
 │   ├── metering.py          ✅ 调用账本
@@ -148,6 +147,7 @@ src/sec/
 │
 ├── tools/                   工具
 │   ├── tool.py              ✅ Tool / ToolSpec / ToolContext / ToolAnnotations
+│   ├── executor.py          ✅ 执行器（Local 同进程 / Isolated 子进程可硬停）
 │   ├── registry.py          ✅ ToolRegistry
 │   ├── builtins/            ✅ 7 个内置工具（清单见 [[builtins]]）
 │   └── mcp/                 ⏸ MCP 工具来源
@@ -168,6 +168,7 @@ src/sec/
 │
 ├── utils/                   ✅ 通用函数
 │   ├── id.py                ✅ UUIDv7 / trace(v4) / span(v4[:16])
+│   ├── logging.py           ✅ 结构化日志 + 脱敏（零依赖基础设施）
 │   ├── redact.py            ✅ 脱敏（密钥 + PII，logging 与 guardrails 共用）
 │   └── text.py              ✅ split_text（段落 + 句尾 + 聚合 + 硬切）
 │
@@ -229,6 +230,69 @@ src/sec/
 | 不设 `runtime/` | `agent/` = Agent 及其运行时 | 对齐 OpenAI Agents SDK 包组织 |
 
 ## 三、核心机制
+
+### 1. 导入策略（lazy `__init__`）
+
+**问题**：`from sec.agent.hooks import Event` 会触发 `sec/__init__.py` 的全部 import，
+连带加载 `runner → llm → anthropic SDK`（~1.5s）。
+
+**解法**（PEP 562）：
+
+```python
+# sec/__init__.py（单文件：运行时懒加载 + 类型声明）
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:                       # 只给 pyright / IDE 看
+    from sec.agent import Block, Event, EventBus, Plan, PlanStep, RunResult, approve, deny, run
+    from sec.config import Settings
+    ...
+
+_LAZY: dict[str, str] = {"run": "sec.agent.runner", ...}
+__all__ = sorted(_LAZY)
+
+def __getattr__(name: str) -> Any:      # 首次访问才 import
+    module = importlib.import_module(_LAZY[name])
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
+def __dir__() -> list[str]:             # IDE 补全
+    return sorted(__all__)
+```
+
+**为什么用 `if TYPE_CHECKING:` 而不是 `.pyi`**：
+
+| | `.pyi` | `if TYPE_CHECKING:` |
+| --- | --- | --- |
+| 文件数 | 2（`.py` + `.pyi`） | **1** |
+| 同步风险 | ⚠️ 改一处忘另一处 | ✅ 无 |
+| 运行时纯净度 | ✅ 文件只有懒加载 | ⚠️ 源码含类型专用 import |
+
+选单文件：**维护成本优先**（曾因改 `.py` 忘改 `.pyi` 导致 pyright 报 `unknown import symbol`）。
+
+`sec/agent/__init__.py` 同理：`Event`/`EventBus`/`Plan` 立即加载，`run`/`run_loop`/`ContextManager` 延迟。
+
+> `TYPE_CHECKING` 块里的 import 在 ruff 视角是「未使用」→ `pyproject.toml` 里对这两个文件关掉 `F401`。
+
+**实测收益**：
+
+| 导入 | 之前 | 现在 |
+| --- | --- | --- |
+| `import sec.agent.hooks` | 1651ms | **51ms** |
+| `from sec import tool` | 902ms | **72ms** |
+| `from sec import Settings` | 902ms | **28ms** |
+| `from sec import run` | 902ms | ~1800ms（必须加载 llm） |
+
+**全仓库 `TYPE_CHECKING` 的三个使用点**：
+
+| 文件 | 用途 | 性质 |
+| --- | --- | --- |
+| `sec/__init__.py` | 懒加载的类型声明 | 风格选择（`.pyi` 也行） |
+| `sec/agent/__init__.py` | 同上 | 风格选择 |
+| `storage/session_store.py` | **解 `storage ↔ session` 循环** | **必要**（运行时 import 会成环，函数内延迟 import） |
+
+**前提**：`logging.py` 从 `observability/` 移到 `utils/`，解除 `hooks ↔ observability.metrics` 的循环依赖。
+否则清空 `__init__` 会 `ImportError`（现在能工作靠导入顺序，是隐患）。
 
 ### 1. 主循环（plan → act → observe → reflect）
 

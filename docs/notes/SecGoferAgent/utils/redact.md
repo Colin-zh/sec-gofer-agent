@@ -67,7 +67,7 @@ def redact(text: str) -> str:           # 两者叠加（日志用）
 
 ```
 utils/redact.py
-   ├─ observability/logging.py   RedactFilter（日志字段）
+   ├─ utils/logging.py           RedactFilter（日志字段）
    └─ agent/hooks.py             _redact_value（事件 sink 递归脱敏）
 ```
 

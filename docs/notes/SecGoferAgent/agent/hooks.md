@@ -413,7 +413,7 @@ target = bus or _CURRENT_BUS.get()   # ← 取出来
 import asyncio
 import json
 
-from sec import EventBus, TraceRecorder, attach_tracing, span
+from sec import EventBus, attach, span
 from sec.agent.hooks import Event
 from sec.agent.runner import run
 from sec.config.settings import Settings
@@ -478,7 +478,7 @@ class DemoProvider:
 async def main():
     bus = EventBus()
     recorder = TraceRecorder()
-    attach_tracing(bus, recorder)                  # 挂 tracing（旁听）
+    attach(bus)                  # 挂 tracing（旁听）
 
     bus.on(Event.BEFORE_PROVIDER_REQUEST, prefetch_on_request)   # ← 场景 3 的挂载
 

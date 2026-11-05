@@ -3,7 +3,7 @@
 事件消费者：把成对事件（start/end）翻译成 span 树，回答「这一次 run 的时间去哪了」。
 
     recorder = TraceRecorder()
-    attach_tracing(bus, recorder)
+    attach(bus, tracing=recorder)
     await run(..., bus=bus)
     print(recorder.render_tree())
 
@@ -13,9 +13,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import AsyncGenerator, Generator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -285,7 +286,7 @@ def _render(span: Span, lines: list[str], prefix: str, is_last: bool) -> None:
         _render(child, lines, child_prefix, index == len(span.children) - 1)
 
 
-def attach_tracing(bus: EventBus, recorder: TraceRecorder) -> None:
+def _attach_tracing(bus: EventBus, recorder: TraceRecorder) -> None:
     """订阅 tracing 相关事件（同步消费，保持事件顺序）。"""
 
     async def on_event(event: Any, context: Any) -> None:
@@ -314,6 +315,7 @@ def attach_tracing(bus: EventBus, recorder: TraceRecorder) -> None:
 
 _CUSTOM_STACK: ContextVar[tuple[str, ...]] = ContextVar("sec_custom_spans", default=())
 _CURRENT_BUS: ContextVar[EventBus | None] = ContextVar("sec_current_bus", default=None)
+_CURRENT_LOOP: ContextVar[Any] = ContextVar("sec_current_loop", default=None)
 
 
 @contextmanager
@@ -325,8 +327,14 @@ def bind_bus(bus: EventBus) -> Generator[None, None, None]:
     """
     token = _CURRENT_BUS.set(bus)
     try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # 子进程等无事件循环环境
+        loop = None
+    token_loop = _CURRENT_LOOP.set(loop)
+    try:
         yield
     finally:
+        _CURRENT_LOOP.reset(token_loop)
         _CURRENT_BUS.reset(token)
 
 
@@ -335,49 +343,115 @@ def current_bus() -> EventBus | None:
     return _CURRENT_BUS.get()
 
 
-@asynccontextmanager
-async def span(
+class _Span:
+    """span 上下文管理器：同时支持 `with`（同步工具）和 `async with`（异步工具）。
+
+    同步路径通过 `run_coroutine_threadsafe` 把 dispatch 投递回主事件循环
+    （`bind_bus` 时保存），因此同步工具无需 `await` 也能打点。
+    """
+
+    def __init__(self, name: str, bus: EventBus | None, attrs: dict[str, Any]) -> None:
+        self._name = name
+        self._explicit_bus = bus
+        self._attrs = attrs
+        self._bus: EventBus | None = None
+        self._loop: Any = None
+        self._span_id: str | None = None
+        self._stack_token: Any = None
+
+    # ---- 公共 ----
+
+    def _begin(self) -> str | None:
+        bus = self._explicit_bus or _CURRENT_BUS.get()
+        if bus is None:
+            return None
+        self._bus = bus
+        stack = _CUSTOM_STACK.get()
+        parent = stack[-1] if stack else current_tool()
+        span_id = new_span_id()
+        self._stack_token = _CUSTOM_STACK.set((*stack, span_id))
+        self._span_id = span_id
+        self._event = Event.span_start(
+            span_id=span_id,
+            name=self._name,
+            parent_id=parent,
+            **redact_mapping(self._attrs),
+        )
+        return span_id
+
+    def _finish(self, is_error: bool) -> Any:
+        assert self._span_id is not None
+        return Event.span_end(span_id=self._span_id, is_error=is_error)
+
+    def _close(self) -> None:
+        if self._stack_token is not None:
+            _CUSTOM_STACK.reset(self._stack_token)
+            self._stack_token = None
+
+    # ---- 同步：with ----
+
+    def __enter__(self) -> str | None:
+        span_id = self._begin()
+        if span_id is None:
+            return None
+        self._loop = _CURRENT_LOOP.get()
+        _dispatch_sync(self._loop, self._bus, self._event)
+        return span_id
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._span_id is not None and self._bus is not None:
+            _dispatch_sync(self._loop, self._bus, self._finish(exc is not None))
+        self._close()
+
+    # ---- 异步：async with ----
+
+    async def __aenter__(self) -> str | None:
+        span_id = self._begin()
+        if span_id is None:
+            return None
+        await self._bus.dispatch(self._event)  # type: ignore[union-attr]
+        return span_id
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._span_id is not None and self._bus is not None:
+            await self._bus.dispatch(self._finish(exc is not None))
+        self._close()
+
+
+def span(
     name: str,
     *,
     bus: EventBus | None = None,
     **attrs: Any,
-) -> AsyncGenerator[str | None, None]:
-    """给业务代码打点（可选能力）。
+) -> _Span:
+    """给业务代码打点（显式 bus 或当前 run 的 bus）。
 
-        # 在 run 内（或显式传 bus）
-        async with span("fetch_profile", case_id="A1"):
-            profile = await api.get_profile(...)
+        # 同步工具
+        with span("read_source", target=path):
+            ...
 
-        # 显式指定 bus（run 外）
-        async with span("warmup", bus=bus):
+        # 异步工具
+        async with span("http_get", url=url):
             ...
 
     无 bus 且不在 run 内时静默 no-op（yield None），不抛异常也不打点。
     """
-    target = bus or _CURRENT_BUS.get()
-    if target is None:
-        yield None
-        return
+    return _Span(name, bus, attrs)
 
-    stack = _CUSTOM_STACK.get()
-    # parent 优先级：自定义 span 栈 > 当前执行的工具 > turn（None）
-    parent_id = stack[-1] if stack else current_tool()
-    span_id = new_span_id()
-    token = _CUSTOM_STACK.set((*stack, span_id))
-    await target.dispatch(
-        Event.span_start(
-            span_id=span_id,
-            name=name,
-            parent_id=parent_id,
-            **redact_mapping(attrs),  # span attrs 同样脱敏（P1-8）
-        )
-    )
+
+def _dispatch_sync(loop: Any, bus: EventBus | None, event: Any) -> None:
+    """在同步上下文里把事件投递回主事件循环；无循环时用 bus.emit 降级。"""
+    if bus is None:
+        return
+    if loop is None or loop.is_closed():
+        emit = getattr(bus, "emit", None)
+        if emit is not None:
+            emit(event)
+        return
     try:
-        yield span_id
-    except Exception:
-        await target.dispatch(Event.span_end(span_id=span_id, is_error=True))
-        raise
-    else:
-        await target.dispatch(Event.span_end(span_id=span_id))
-    finally:
-        _CUSTOM_STACK.reset(token)
+        future = asyncio.run_coroutine_threadsafe(bus.dispatch(event), loop)
+        future.result(timeout=5)
+    except Exception:  # noqa: BLE001 — 观测失败不影响工具
+        from sec.utils.logging import get_logger
+
+        get_logger(__name__).debug("sync span dispatch failed", exc_info=True)

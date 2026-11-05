@@ -20,6 +20,118 @@ def get_weather(city: str) -> str:          # 类型注解自动生成 schema
 
 Agent 调它时：`tool.run({"city": "北京"}, ctx)` → 得到 `ToolResultContent`（消息块）。
 
+## `@tool` 参数说明
+
+`@tool` 有 **9 个参数**，按用途分四组。
+
+```python
+@tool(
+    name=None,          # ── 标识
+    description=None,
+    read_only=False,    # ── 注解（给模型/审批/并行判断）
+    destructive=True,
+    idempotent=False,
+    open_world=True,
+    exposure="direct",  # ── 执行（给运行时）
+    isolated=False,     # ← 子进程执行（可硬停）
+    timeout=None,       # ← 超时秒数
+)
+def my_tool(arg: str) -> str: ...
+```
+
+### ① 标识类
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `name` | 函数名 | 模型看到的工具名。需匹配 `^[a-zA-Z0-9_-]{1,64}$`（provider 限制） |
+| `description` | docstring | 模型理解用途的唯一依据。**写清楚「什么时候该用」比「怎么实现」重要** |
+
+### ② 注解类（写进 `ToolAnnotations`）
+
+| 参数 | 默认 | 影响 |
+| --- | --- | --- |
+| `read_only` | `False` | ✅ 可并行执行（`asyncio.gather`）<br>✅ 免审批 |
+| `destructive` | `True` | ⚠️ 需人工审批（HITL） |
+| `idempotent` | `False` | 可安全重试 |
+| `open_world` | `True` | 触达外部（网络/第三方） |
+
+> **默认值是「保守」的**：`destructive=True` 意味着「默认需要审批」，只读工具要显式声明 `read_only=True` 才免审批。
+
+### ③ 执行类
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `exposure` | `"direct"` | 暴露方式：`direct` / `model_only` / `codemode` / `deferred` / `hidden` |
+| **`isolated`** | `False` | **子进程执行**：可 `terminate()` 硬停、崩溃隔离。⚠️ 启动 ~1.1–1.6s（spawn 重 import 主模块），只给跑 >10s 的工具用。详见 [[executor]] |
+| **`timeout`** | `None` | 执行超时（秒）。超时后：普通工具标记失败，`isolated` 工具直接 `terminate()` |
+
+### ④ 能力类（不是参数，工具内部可用）
+
+| API | 用途 | 需要什么 |
+| --- | --- | --- |
+| `span(name, **attrs)` | 打点（tracing 能看到） | 无（自动从 contextvar 取 bus） |
+| `current_tool_context()` | 取 `cancel` / `progress` | 无（自动注入） |
+
+```python
+from sec import span
+from sec.tools import current_tool_context
+
+@tool(read_only=False)
+def import_rows(rows: list[dict]) -> str:
+    ctx = current_tool_context()
+    for i, row in enumerate(rows, 1):
+        if ctx.cancel.is_set():                     # ← 取消
+            return f"stopped at {i}"
+        with span("insert_row", index=i):           # ← 打点
+            insert(row)
+    return "done"
+```
+
+## 同步 vs 异步工具
+
+**同一套 `@tool` 语法**，只有「内部怎么执行」不同。
+
+```python
+# 同步：阻塞库（requests / open / sqlite3）
+@tool(read_only=True)
+def read_file(path: str) -> str:
+    with span("read_source"):                       # ← with（同步）
+        return open(path).read()
+
+# 异步：异步库（httpx / aiofiles / asyncpg）
+@tool(read_only=True)
+async def fetch(url: str) -> str:
+    async with span("http_get"):                    # ← async with（异步）
+        return (await client.get(url)).text
+```
+
+| | `def`（同步） | `async def`（异步） |
+| --- | --- | --- |
+| 执行位置 | 线程池（`asyncio.to_thread`） | 事件循环 |
+| span 语法 | `with span(...)` | `async with span(...)` |
+| 能否被 `task.cancel()` 中断 | ❌ | ✅（在 await 点） |
+| 协作式取消（`ctx.cancel`） | ✅ | ✅ |
+| 并发上限 | 线程池（`min(32, cpu+4)`） | 无 |
+| 阻塞事件循环 | ✅ 不会 | ⚠️ 内部同步阻塞会 |
+| ⚠️ 陷阱 | — | `async def` 里写同步阻塞 → **卡死所有人** |
+
+**选型标准**：看**库**是同步还是异步，不看要不要打点。
+
+## 中断语义（重要）
+
+用户在 agent 运行中中断时，工具的行为：
+
+| 工具类型 | 中断后 | 说明 |
+| --- | --- | --- |
+| 普通 `def` / `async def` | ⚠️ **协作式**：在 `ctx.cancel.is_set()` 检查点退出 | 死在单次阻塞里（`sleep(60)`）就停不下来 |
+| `isolated=True` | ✅ **硬停**：`terminate()`，~1ms（但启动 ~1.5s） | 死循环也能停 |
+
+**为什么不能统一**：Python 线程不可 kill（OS 限制）。业界同样绕：
+- OpenAI Agents SDK：`signal` 从未传给工具（issue #1521）
+- Claude Code：只对 `bash` 用 subprocess
+- LangGraph：`interrupt()` 协作式
+- E2B：微虚拟机沙箱
+
 ## 核心抽象（重点代码 + 说明）
 
 ### 1. ToolSpec：模型看到的「规范」
@@ -54,7 +166,7 @@ class ToolExecutor(Protocol):
     async def run(self, arguments: dict, context: ToolContext) -> ToolResultContent: ...
 ```
 
-三种执行形态同一协议：`LocalExecutor`（本地函数）、`McpExecutor`（P4 远程）、`SubagentExecutor`（P3 委派）。loop 只看到 `executor.run()`，不关心背后是哪种。
+四种执行形态同一协议：`LocalExecutor`（本地函数）、`IsolatedExecutor`（子进程）、`McpExecutor`（P4 远程）、`SubagentExecutor`（P3 委派）。详见 [[executor]]。loop 只看到 `executor.run()`，不关心背后是哪种。
 
 ### 4. Tool：规范 + 执行器 + 注解
 
@@ -127,6 +239,7 @@ class Tool:
 
 ## 相关
 
+- [[executor]]（执行器：本地 / 子进程）
 - [[registry]]（工具的注册与查找）
 - [[content]]（ToolUseContent / ToolResultContent）
 - [[hooks]]（tool_call / tool_result 事件）

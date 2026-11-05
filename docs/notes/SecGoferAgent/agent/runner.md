@@ -168,6 +168,17 @@ runner 的 Provider、Procedural 类型和其他依赖全部在模块头部导�
 
 本设计对齐 pi 的 run 级生命周期 + OpenAI Agents SDK 的会话恢复语义。
 
+## 中断（`run(cancel=...)`）
+
+```python
+async def run(..., cancel: threading.Event | None = None) -> RunResult:
+```
+
+- `cancel.set()` → loop 在边界检查 → 补 tool_result → 结束
+- `except asyncio.CancelledError` 单独处理（`BaseException`，`except Exception` 捕不到）→ `SessionStatus.CANCELLED`
+- `RunResult.cancelled: bool` 让调用方区分「正常结束」与「被中断」
+- 续跑条件包含 `CANCELLED`（`run(session_id=...)` 可恢复）
+
 ## 相关
 
 - [[session]]（会话树，恢复/持久化）
