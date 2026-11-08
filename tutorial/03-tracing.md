@@ -50,7 +50,7 @@ trace (5051ms)
     └── turn #1  5051ms  stop=stop
         ├── chat (deepseek-v4-pro)  3151ms  in=983 out=176
         ├── scan({"path": "src/sec/retrieval/types.py"})  3ms  ok: 0 处裸 except
-        │   ├── read_source  2ms  target=src/sec/retrieval/types.py
+        │   ├── read_source  1ms  path=src/sec/retrieval/types.py
         │   └── rule_scan  0ms
         └── chat (deepseek-v4-pro)  1896ms  in=1176 out=114
 --- 指标 ---
@@ -65,7 +65,7 @@ sec.message.ttft_ms count=1 avg=1666.4 p50=1500 p90=1900
 sec.tool.calls{is_error="false",tool="scan"} 1
 ```
 
-**注意 `read_source` 那一行的 `target=src/sec/retrieval/types.py`**——就是你传的 kwarg，
+**注意 `read_source` 那一行的 `path=src/sec/retrieval/types.py`**——就是你传的 kwarg，
 见下面「代码 3」。
 
 ---
@@ -96,7 +96,7 @@ attach(bus, metrics=None)     # 只开追踪
 ### 代码 2：`span()` —— 给框架看不见的东西打点
 
 ```python
-async with span("read_source", target=path):
+async with span("read_source", path=path):
     text = await asyncio.to_thread(...)
 ```
 
@@ -106,7 +106,7 @@ async with span("read_source", target=path):
 
 ```text
 ├── scan({"path": "..."})  3ms
-│   ├── read_source  2ms  target=src/sec/retrieval/types.py   ← 你自己的打点
+│   ├── read_source  1ms  path=src/sec/retrieval/types.py   ← 你自己的打点
 │   └── rule_scan  0ms
 ```
 
@@ -126,13 +126,34 @@ def span(name: str, *, bus: EventBus | None = None, **attrs: Any) -> _Span: ...
 | `bus` | ❌ | **一般不用传**——工具里调用时会自动拿到当前 run 的 bus |
 | `**attrs` | ❌ | 任意键值对，渲染成 `k=v` |
 
-**`target=` 不是预定义的参数**，它只是 `**attrs` 里的一个普通键。
-写 `span("read_source", target=path)` 等价于 `span("read_source", **{"target": path})`。
-惯例是「记录让你能复现这一步的最小信息」：
+**`**attrs` 没有任何约束**——键名随便起。写 `span("x", foo=1)` 等价于
+`span("x", **{"foo": 1})`，树里就显示 `foo=1`。
 
-| span | 该带的 attrs |
+但**注意上面树里两行的名字来源不同**：
+
+```text
+├── scan({"path": "src/sec/retrieval/types.py"})   ← args：模型实际传的参数
+│   └── read_source  path=src/...                 ← attrs：你自己写的 kwarg
+```
+
+| | tool span 的 `args` | custom span 的 `attrs` |
+| --- | --- | --- |
+| 谁决定 | **工具函数签名**（`async def scan(path: str)`） | **你**（`span(..., path=path)`） |
+| 能改名吗 | ❌ 改了模型就不传了（它是给模型的契约） | ✅ 随便起 |
+| 谁填值 | 模型 | 你 |
+| 用途 | 记录「模型要做什么」 | 记录「这一步为什么慢/在哪」 |
+
+**`scan` 里的 `path` 是函数参数名**，`@tool` 用 `inspect.signature` 生成 JSON Schema
+发给模型，模型按 schema 回传 `{"path": "..."}`——所以它必须是 `path`。
+
+**`read_source` 里的 `path` 是你自己起的**（你完全可以写 `target=`、`file=`）。
+本课故意让它和工具参数同名，因为记录的是同一个东西；不一致会让人以为有隐藏约定。
+
+**惯例：记录让你能复现这一步的最小信息**：
+
+| span | 该带什么 |
 | --- | --- |
-| 读文件 | `target=path`（哪个文件慢？） |
+| 读文件 | `path=path`（哪个文件慢？） |
 | HTTP 调用 | `url=url, status=200` |
 | 数据库查询 | `table=name, rows=len(rs)` |
 | 重试 | `attempt=3` |
@@ -164,15 +185,15 @@ print(span_node.attrs["payload"])      # {"a": 1}
 
 ### 代码 4：trace 树怎么读
 
-```
-trace (3658ms)                              ← 整个 run
-└── run  3658ms
-    └── turn #1  3657ms  stop=stop          ← 一轮对话（stop=正常结束）
-        ├── chat (...)  1535ms  in=983 out=79    ← 第 1 次模型调用
-        ├── scan({...})  2ms  ok: ...            ← 工具执行（带完整参数！）
-        │   ├── read_source  1ms
+```text
+trace (3667ms)                              ← 整个 run
+└── run  3667ms
+    └── turn #1  3667ms  stop=stop          ← 一轮对话（stop=正常结束）
+        ├── chat (...)  2358ms  in=983 out=124     ← 第 1 次模型调用
+        ├── scan({"path": "..."})  3ms  ok: ...    ← 工具执行（模型传的参数）
+        │   ├── read_source  1ms  path=src/...     ← 工具内部，你自己打点
         │   └── rule_scan  0ms
-        └── chat (...)  2119ms  in=1079 out=127  ← 第 2 次（带工具结果）
+        └── chat (...)  1305ms  in=1124 out=41     ← 第 2 次（带工具结果）
 ```
 
 **四个信息**：

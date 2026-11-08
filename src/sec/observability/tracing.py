@@ -447,12 +447,12 @@ def span(
 ) -> _Span:
     """给业务代码打点（显式 bus 或当前 run 的 bus）。
 
-        # 同步工具
-        with span("read_source", target=path):
+        # 同步工具（**attrs 是任意 kwarg，惯例是「复现这一步所需的最小信息」）
+        with span("read_source", path=path):
             ...
 
         # 异步工具
-        async with span("http_get", url=url):
+        async with span("http_get", url=url, status=status):
             ...
 
     无 bus 且不在 run 内时静默 no-op（yield None），不抛异常也不打点。
