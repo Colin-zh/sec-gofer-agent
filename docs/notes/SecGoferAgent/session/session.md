@@ -1,16 +1,19 @@
 ---
 tags: [session, design]
 所属模块: src/sec/session/session.py
+status: current implementation; target Session/Run boundary documented
 ---
 
 # 会话设计
 
-> 对应源码：`src/sec/session/session.py`（P2 实现）
+> 对应当前源码：`src/sec/session/session.py`（P2 实现）。目标职责仍是 Session 原始历史，非 Run 执行控制或完整检查点。
 > 精华版：只记决策与关键机制。
 
 ## 职责（先看这个）
 
-**Session = 一次 Agent 运行的会话树**：消息组成树（每条有 `id + parent_id`），`active_leaf` 指向当前执行点。支持从历史某点分支、fork、clone。
+**Session = 跨运行复用的原始交互树**：消息组成树（每条有 `id + parent_id`），`active_leaf` 指向当前历史分支。一次 Run 的执行控制、动作日志和恢复位置属于不同对象。
+
+本页代码块记录当前接口形态；`session.append()` 仅修改内存对象，loop / 调用方再委托 `SessionStore` 持久化。当前每次 `run()` 入口的生命周期是历史实现行为，目标 durable Run 与 attempt 由 [[storage/run_store]] 说明。
 
 ```python
 session = Session(id="s1")
@@ -63,19 +66,19 @@ class Session:
 
 ## 核心机制（技术要点）
 
-### 树 = checkpoint（实时建树兼任断点续跑）
+### 当前边界：会话历史可恢复，不等于任意位置的 checkpoint
 
-断点续跑（崩溃恢复）需要「消息历史 + 进度标记」。实时建树让树**天然兼任 checkpoint**，无需独立存储：
+当前实时建树可恢复崩溃前已保存的消息历史，并用 `active_leaf_id` 表示历史分支位置：
 
-| checkpoint 要的 | 树的哪部分提供 |
+| 会话历史恢复需要的 | 当前树提供 |
 | --- | --- |
 | 崩溃前有什么消息 | messages 表（每条 append 就 INSERT） |
-| 执行到哪了 | active_leaf_id（树的当前位置） |
-| 是否崩溃过 | status = FAILED |
+| 当前历史分支位置 | active_leaf_id |
+| 旧状态是否记录为失败 | status = FAILED（仅表示 Session 兼容状态） |
 
-恢复 = 加载树 + 检测 FAILED + `resume_turn`（跳过重复 user，重新调模型）。
+当前有限续跑 = 加载树 + 检测旧状态 + `resume_turn`（跳过重复 user，重新调模型）。这只恢复消息上下文，不表示工具副作用、活动 Agent、Manifest 或任意执行 step 已得到一致恢复。
 
-**三方案对比（为何选树 = checkpoint）**：
+**当前选择 append-only 消息树的原因**：
 
 | 方案 | 做法 | 成本 | 问题 |
 | --- | --- | --- | --- |
@@ -83,9 +86,9 @@ class Session:
 | B. 独立增量快照 | 每次只存新增，恢复时叠加 | O(N) | 要管快照链，实现复杂 |
 | C. **实时建树** | 每条消息 append 落盘 | O(N) | ✅ 简单 |
 
-**快照链由 parent_id 天然提供**（类比 git commit 链）：增量快照要维护的「父指针 + 叠加逻辑」，树的 parent_id 链免费提供——每条 append = 追加快照节点，history() 回溯 = 沿链还原完整状态。
+`parent_id` 链可回溯消息历史，但不包含树外执行状态。目标架构由 Checkpoint 保存可序列化的运行控制位置，并引用 Run 版本与 Session 历史 cursor；Run 动作另有 durable 状态和未知结果处理，见 [[storage/checkpoint_store]] 与 [[storage/run_store]]。
 
-**边界**：前提是「所有状态都是消息」（在树上，被压缩的也 omitted 保留）。若出现「树之外的状态」（working_memory 等），才需独立 checkpoint 补记录。
+**当前简化续跑的边界**：它假设需要恢复的模型上下文能从消息历史重建。目标 Runtime 还需持久化树外执行状态（working memory、活动 Agent、动作与预算），因此单独建立 RunState 与 Checkpoint；不能把当前历史树描述为涵盖所有状态。
 
 ### 为什么不用 git 做存储（借鉴思想，不复用实现）
 
@@ -114,6 +117,10 @@ class Session:
 
 - 消息（对话内容）→ 数据库（高频 append + SQL 查询）
 - 文件（代码改动回滚）→ git（tree hash 快照，sleuth 的 snapshot）
+
+### 目标 Session / Run / Checkpoint 分工（尚未实现）
+
+Session 保存原始交互与分支；Run 保存一次执行的状态、Manifest、动作及 fencing 版本；Checkpoint 保存可恢复的控制状态并校验 Run 版本和 Session cursor。检查点引用不使这些分开写入自动原子。执行恢复需重新获取租约、核实权限与资源版本；动作结果 `outcome_unknown` 时禁止盲目重放非幂等副作用。
 
 两者各司其职：会话消息是「消息序列」，用数据库；文件改动是「版本管理」，用 git。
 
@@ -217,4 +224,7 @@ clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话�
 - [[message]]（树节点内容）
 - [[runner]]（运行前恢复、运行后保存）
 - [[会话总览]]
+- [[session/turns]]
+- [[storage/run_store]]
+- [[storage/checkpoint_store]]
 - [[会话总览]]

@@ -24,6 +24,7 @@ class SearchFilters:
     ("public", "alice")=公共+私有并列。公开入口必须传非空元组。
     """
     scopes: tuple[str, ...] | None = None
+    corpora: tuple[str, ...] | None = None   # 语料库多值（None=不过滤；()=ValueError）
     type: str | None = None
     source: str | None = None
     session_id: str | None = None

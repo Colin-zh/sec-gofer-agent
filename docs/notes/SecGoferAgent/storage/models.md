@@ -6,12 +6,13 @@ tags: [storage, design, orm]
 # ORM 模型设计
 
 > 对应源码：`src/sec/storage/models.py`
+> **当前实现说明。** SDK 目标模型拆分方案见 [[storage/models/模型总览]]；拆分尚未实现。
 
 ## 职责（先看这个）
 
 **models = 数据库的「表结构」**：定义 sessions / messages 两张关系表 + 三张向量表（语义/情景/知识）的 ORM 映射，承载会话元信息、消息历史、长期记忆，以及**乐观锁版本号、会话树、usage 汇总**。
 
-[[procedural]] 使用文件资源，不定义 ORM 模型或向量表；开发阶段已移除旧向量方案，不提供数据迁移兼容层。
+[[cognition/procedural/程序记忆总览]] 使用文件资源，不定义 ORM 模型或向量表；开发阶段已移除旧向量方案，不提供数据迁移兼容层。
 
 ## 核心抽象（重点代码 + 说明）
 
@@ -148,3 +149,4 @@ Semantic/Episodic/Knowledge.embedding 已统一 `_embedding_column()`（SQLite T
 - [[message]]（message_to_dict 序列化）
 - [[session_store]]（读写表）
 - [[存储总览]]
+- [[storage/models/模型总览]]（目标：共享 Base 与 Session / Run / Cognition 模型拆分）

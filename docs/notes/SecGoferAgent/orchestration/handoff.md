@@ -7,6 +7,42 @@ tags: [orchestration, design, handoff]
 
 > 对应源码：`src/sec/orchestration/handoff.py`（🔨 P4 待实现）。
 
+## 目标接口与代码讲解
+
+以下为目标契约示例，尚非当前可导入 API：
+
+```python
+from dataclasses import dataclass
+from typing import Literal
+
+@dataclass(frozen=True, slots=True)
+class HandoffRequest:
+    binding_id: str
+    reason: str
+    context_mode: Literal["summary", "selected", "full"]
+
+@dataclass(frozen=True, slots=True)
+class HandoffTransition:
+    run_id: str
+    source_agent_revision: str
+    target_agent_revision: str
+    action_id: str
+    expected_run_version: int
+```
+
+`binding_id` 指向已解析的绑定，不是任意模型提供的 Agent ID。转移记录保存源/目标精确版本及动作身份，`expected_run_version` 防止旧状态覆盖新状态。上下文策略受绑定和权限约束；`full` 不等于允许读取目标无权访问的全部历史。
+
+Runtime 先解析目标、校验权限、预算和上下文，再提交活动 Agent 与转移记录。若转移由模型工具调用触发，消息适配必须给该工具调用合法的协议确认结果；“不返回专家业务结果”不等于“不闭合 tool_call/tool_result”。随后目标用自己的 instructions、工具和 Cognition 绑定继续执行，源 Agent 不恢复主导权。
+
+### 恢复与验证边界
+
+- 目标解析失败：保留源 Agent，明确报告失败，不提交半次转移。
+- 结果提交与检查点必须遵守 [[runtime/checkpoint]]；观测事件不能成为唯一转移记录。
+- 允许合法循环，但绑定 `max_handoffs` 与总预算，不依赖模型自行退出。
+- 验证审批等待后恢复、目标权限撤销、同名绑定冲突、转移提交前后崩溃、工具消息协议闭合、源工具不泄漏至目标。
+
+下列原始设计说明保留语义比较；其中“直接改 prompt 后 continue”的草图由上述持久转移契约替代。
+
 ## 职责（先看这个）
 
 **控制权转移**：当前 agent 把后续处理交给另一个 agent，**同一 session、对话延续**。
@@ -20,7 +56,7 @@ reception = Agent(
 )
 ```
 
-模型调用 `transfer_to_refund` → `reception` 不再继续，`refund` 接手（看到完整对话历史）。
+模型调用 `transfer_to_refund` → `reception` 不再继续，`refund` 接手绑定允许的上下文；完整历史不是默认授权。
 
 ## 与 Subagent 的区别（核心）
 
@@ -57,7 +93,7 @@ if tool_use.name.startswith("transfer_to_"):
     current_registry = registry_of(target.tools)
     current_agent = target.name
     await bus.dispatch(Event.handoff(from_agent=..., to_agent=...))
-    continue          # 不追加 tool_result
+    continue          # 旧草图；目标须先闭合工具消息协议并提交转移
 ```
 
 ### 3. 事件
@@ -75,7 +111,7 @@ if tool_use.name.startswith("transfer_to_"):
 | 方案 | 结果 |
 | --- | --- |
 | 返回文本（当普通工具） | ❌ 模型仍以为自己是原 agent，交接形同虚设 |
-| **换 instructions/tools 后 `continue`** | ✅ 新 agent 用完整历史继续推理 |
+| **提交控制转移后换 instructions/tools** | ✅ 目标使用授权历史继续推理，协议确认不等于业务结果返回 |
 
 ### 决策 2：同一 session，不新建
 

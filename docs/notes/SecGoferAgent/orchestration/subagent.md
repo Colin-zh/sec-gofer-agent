@@ -7,6 +7,40 @@ tags: [orchestration, design, subagent]
 
 > 对应源码：`src/sec/orchestration/subagent.py`（🔨 P4 待实现）。
 
+## 目标接口与代码讲解
+
+以下为目标契约，不代表当前可调用：
+
+```python
+from dataclasses import dataclass
+from typing import Literal
+
+@dataclass(frozen=True, slots=True)
+class SubagentInvocation:
+    parent_run_id: str
+    parent_action_id: str
+    child_run_id: str
+    target_agent_revision: str
+    task: str
+
+@dataclass(frozen=True, slots=True)
+class SubagentOutcome:
+    child_run_id: str
+    status: Literal["succeeded", "failed", "cancelled", "waiting_approval"]
+    output: str | None
+    error_code: str | None
+```
+
+父动作先保存确定的 `child_run_id`，重放时读取同一子任务，而不是再创建一份。目标版本在启动前解析，子任务以独立历史执行；共享 store 可承载不同 session，隔离靠身份和状态边界，不靠强制复制数据库。
+
+子任务预算受父级授权和剩余预算限制；配置 `read_only=True` 必须有能力约束，不能用一个标签掩盖子 Agent 的写工具。取消向子任务传播，已完成外部副作用不因取消而自动撤销。子任务待审批不是成功的空输出，应让父动作进入等待状态。
+
+### 错误与验证
+
+工具适配可将可预期任务失败转换为明确的 `is_error` 结果；身份错误、存储损坏和恢复冲突不能用 broad catch 转成普通文本。用量以子 run 为来源记账，父聚合去重，不重复计入父消息累计。
+
+验证：父进程崩溃后不重复启动子任务、共享 store 下双子会话隔离、取消传播、审批等待与恢复、子预算耗尽、输出错误结构、跨 run 用量不重复。恢复契约见 [[runtime/运行总览]]。
+
 ## 职责（先看这个）
 
 把 Agent 包装成**工具**（agent as tool）：主 agent 调用 → 子 agent 独立执行 → 返回结果。**控制权不转移**。
@@ -48,13 +82,15 @@ def as_tool(
 
 ## 关键决策（含方案对比）
 
-### 决策 1：子 agent 用独立 session + 独立 store
+### 决策 1：子 agent 用独立 session，store 可共享
 
 | 方案 | 问题 |
 | --- | --- |
 | 共享 session | 子 agent 的历史污染主子对话；上下文爆炸 |
-| 共享 store（多子 agent 并发） | SQLite 乐观锁冲突 / `database is locked` |
-| **独立 session + 默认 in_memory store** | 隔离；需要持久化时显式传 `store=` |
+| 共享 store、独立 session/run | 可以隔离；数据库写并发由后端管理，不是必然乐观锁冲突 |
+| 独立 in_memory store | 适合本地临时任务，不满足持久父子任务恢复 |
+
+原先“每子任务独立 store”的倾向由目标替代：隔离历史与状态，但允许共享基础设施。平台恢复任务必须使用持久 store。
 
 ### 决策 2：子 agent 用独立 EventBus（独立 trace）
 

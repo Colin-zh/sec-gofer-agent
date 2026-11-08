@@ -7,9 +7,11 @@ tags: [memory, design]
 
 > 对应源码：`src/sec/cognition/store.py`
 
+**迁移基线，不是新的通用 MemoryStore。** 目标移除这个跨领域继承入口：共有召回原语归 [[retrieval/检索总览]] 与 [[storage/存储总览]]，写入和去重语义分别归 [[cognition/memory/记忆总览]]、[[cognition/knowledge/知识总览]]。下文保留当前实现解释；迁移必须保持 scope、corpus 过滤及事务行为。
+
 ## 职责（先看这个）
 
-**VectorStoreBacked = 基于 VectorStore 的 store 基类**：收敛 [[semantic]] / [[episodic]] / [[knowledge]] 共用的「存储引用 + 预计算向量 + 只读召回」。
+**VectorStoreBacked = 基于 VectorStore 的 store 基类**：收敛 [[semantic]] / [[episodic]] / [[cognition/knowledge/知识总览]] 共用的「存储引用 + 预计算向量 + 只读召回」。
 
 ```python
 class VectorStoreBacked:

@@ -21,6 +21,36 @@ tags: [exceptions, design]
 | EmbedderError | SecError | embedding 调用失败 |
 | VersionConflictError | SecError | 会话乐观锁版本不匹配 |
 | ProceduralError | SecError | 文件行为资源读取、技能选择或独立上下文预算失败 |
+| KeywordSyncError | SecError | 关键词索引写入失败，事务整体回滚 |
+
+### 当前实现代码讲解
+
+```python
+class SecError(Exception):
+    """SDK 基础异常。"""
+
+class RetryableProviderError(SecError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+        self.status_code = status_code
+```
+
+此段摘自当前源码，区分可重试连接/限流错误与不可重试协议错误。可重试属性不是“所有动作都能重试”的授权：工具的外部副作用恢复仍由 [[runtime/actions]] 决定。
+
+### 目标错误契约
+
+新增资源解析、运行恢复和权限失败应采用精确的错误类型或稳定错误码；最终类型归属在各同名详设中定义，实现时统一导出。恢复冲突不能变成普通模型工具文本，结果未知不能自动归类为未执行。平台将错误映射为 API 响应，SDK 不依赖 HTTP 状态码。
+
+调用方可预期的工具输入错误可转换为明确错误结果；存储损坏、租约失效及取消必须按运行契约传播。包装错误保留异常链，但向无权限用户报告时不泄露私有资源名称、凭据或完整连接地址。
+
+验收异常链保留、错误码稳定、取消传播、重试分类、索引失败回滚及无权资源信息脱敏。目标错误尚未实现，不把下游设计示例中的错误名称当成当前公共 API。
 
 `sec.exceptions` 包导出 SecError、RetryableProviderError、ProviderProtocolError、EmbedderError 和 ProceduralError；VersionConflictError 当前从本模块导入。
 
@@ -36,7 +66,7 @@ tags: [exceptions, design]
 | 非正预算、重复技能名、无效路径范围等配置错误 | ValueError，在配置阶段明确拒绝 |
 | 未配置来源、来源不适用、空规则文件 | 合法空结果，不是读取失败 |
 
-在 [[runner]] 的运行阶段，ProceduralError 从 [[loop]] 传播，runner 将会话标记 FAILED 后重新抛出。资源加载失败不调用模型；修复配置/文件后可续跑，并重新加载快照。错误日志持久化和统一错误码后置。
+在当前 runner 的运行阶段，ProceduralError 从 loop 传播，runner 将会话标记 FAILED 后重新抛出。资源加载失败不调用模型；修复配置/文件后可续跑，并重新加载快照。错误日志持久化和统一错误码后置。
 
 ## 关键决策
 
@@ -52,5 +82,5 @@ tags: [exceptions, design]
 ## 相关
 
 - [[Sec-Gofer-Agent架构]]
-- [[procedural]]（行为资源错误）
+- [[cognition/procedural/程序记忆总览]]（行为资源错误）
 - [[runner]]（运行失败与状态收尾）

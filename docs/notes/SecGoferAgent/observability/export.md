@@ -36,7 +36,31 @@ tags: [observability, design, export]
      `usage.input_tokens` → `gen_ai.usage.input_tokens`
 2. **Prometheus 文本格式**：`MetricsRegistry.snapshot()` → exposition format
 3. **可选依赖**：`opentelemetry-sdk` / `prometheus-client` 放 extra，不强耦合
-4. **不阻塞主流程**：导出失败只记 debug 日志（与 `on_call` 回调同策略）
+4. **故障隔离但明确报告**：导出失败不重跑用户任务；队列有界、丢弃计数可见，失败以告警日志及 flush 报告反馈，不能只记不可见 debug 日志。
+
+## 目标接口与代码讲解
+
+```python
+from dataclasses import dataclass
+from typing import Protocol
+
+@dataclass(frozen=True, slots=True)
+class ExportReport:
+    exported: int
+    failed: int
+    dropped: int
+    errors: tuple[str, ...]
+
+class Exporter(Protocol):
+    async def flush(self) -> ExportReport: ...
+    async def close(self) -> ExportReport: ...
+```
+
+这是目标契约，当前占位脚本尚不提供 Exporter。`flush` 报告已导出、失败和因容量限制丢弃的数量，合法空队列返回零计数；错误不是成功的空报告。`close` 在宿主关闭阶段释放导出连接，不能在每次 run 结束时关闭宿主共享 exporter。
+
+导出模型输入、工具参数和文档内容前必须应用宿主允许的脱敏与内容策略，默认不能把完整任务资料发送到外部系统。事件记录关联 run/attempt/trace，观测数据不能代替 [[runtime/actions]] 的执行事实或 [[runtime/checkpoint]] 的恢复位置。
+
+验证：不可用端点、队列溢出、关闭超时、敏感字段脱敏、错误报告计数与不重复执行用户动作。导出失败可影响观测健康状态，但不能伪装成 Agent 任务失败后自动重试。
 
 ## 关键决策
 

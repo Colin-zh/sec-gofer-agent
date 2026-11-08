@@ -7,6 +7,10 @@ tags: [architecture, moc, glossary]
 > 一个通用 Agent SDK，把「LLM + 工具 + 状态 + 编排」做成可复用基础设施。
 > 本文是项目总架构（顶层 MOC）：分层架构 + 模块导航 + 核心机制 + 术语。内部双链只链接各模块 MOC。
 
+**目标架构已确认，源码尚未迁移。** 本文的目标目录与各同名详设描述后续实现契约；现有目录与实现状态单独保留。代码示例标为目标接口时，不代表当前 SDK 已提供这些导入或行为。此次调整只修改文档，不创建、移动或修改 Python 脚本。
+
+项目采用 **SDK-first**：SDK 可独立运行，平台服务调用 SDK，Web UI 调用平台 API。SDK 不依赖平台的用户、项目、HTTP 路由、资源管理数据库或任务队列。源码与同名 Obsidian 文档同步迁移，实施过程不得把目标状态标成已实现。
+
 ## 一、分层架构
 
 ```mermaid
@@ -20,7 +24,7 @@ flowchart TB
         HITL["Human-in-the-loop"]
     end
     subgraph Core["核心层"]
-        Loop["Agent Loop 主循环"]
+        Loop["Runtime：装配、循环、执行状态与恢复"]
         LLM["LLM 抽象层"]
         Ctx["上下文管理"]
     end
@@ -29,9 +33,9 @@ flowchart TB
         Skills["技能"]
     end
     subgraph Mem["记忆层 & 状态"]
-        SM["短期记忆"]
-        LM["长期记忆"]
-        State["状态机"]
+        SM["Session：原始交互与分支"]
+        LM["Cognition：Memory / Knowledge / Skills / Procedural"]
+        State["RunState / Checkpoint / 动作记录"]
     end
     subgraph Infra["基础设施"]
         Obs["可观测性"]
@@ -46,25 +50,127 @@ flowchart TB
 
 ## 二、模块导航（一级子文件夹 → MOC）
 
-| 模块 | 目录 | MOC | 职责 |
-| --- | --- | --- | --- |
-| 运行时 | `agent/` | [[运行总览]] | Agent 基类、主循环、事件、上下文、编排 |
-| 模型层 | `llm/` | [[模型总览]] | chat 模型协议 + 厂商实现 + 向量化 |
-| 消息 | `messages/` | [[消息总览]] | 内容块、消息角色、用量 |
-| 会话 | `session/` | [[会话总览]] | 会话树 + 状态机 |
-| 存储 | `storage/` | [[存储总览]] | 关系型 + 向量两种存储 |
-| 检索 | `retrieval/` | [[检索总览]] | 重排 / 关键词 / 混合检索 |
-| 工具 | `tools/` | [[工具总览]] | 工具定义、注册、MCP |
-| 记忆 | `cognition/` | [[记忆总览]] | 长期记忆（L2-L4）+ 知识库 + 门控 |
-| 护栏 | `guardrails/` | [[护栏总览]] | 输入输出过滤 + 审批 |
-| 观测 | `observability/` | [[观测总览]] | 日志、指标、追踪、计量 |
-| 编排 | `orchestration/` | [[编排总览]] | 子代理、交接、工作流 |
-| 评估 | `evaluation/` | [[评估总览]] | 数据集、执行、评分、报告（骨架） |
-| 配置 | `config/` | [[settings]] | 集中配置 |
-| 异常 | `exceptions/` | [[errors]] | 统一异常 |
-| 工具函数 | `utils/` | [[通用函数总览]] | 通用函数 |
+| 模块    | 目录                      | MOC                             | 职责                         |
+| ----- | ----------------------- | ------------------------------- | -------------------------- |
+| Agent | `agent/`                | [[agent/Agent总览]]               | 编程对象、纯声明、资源绑定              |
+| 运行时   | `runtime/`              | [[runtime/运行总览]]                | 解析、装配、执行循环、状态、检查点与恢复       |
+| 模型层   | `llm/`                  | [[模型总览]]                        | chat 模型协议 + 厂商实现 + 向量化     |
+| 消息    | `messages/`             | [[消息总览]]                        | 内容块、消息角色、用量                |
+| 会话    | `session/`              | [[会话总览]]                        | 会话树 + 状态机                  |
+| 存储    | `storage/`              | [[存储总览]]                        | 关系型 + 向量两种存储               |
+| 检索    | `retrieval/`            | [[检索总览]]                        | 重排 / 关键词 / 混合检索            |
+| 工具    | `tools/`                | [[工具总览]]                        | 工具定义、注册、MCP                |
+| 认知    | `cognition/`            | [[cognition/记忆总览]]              | CoALA 分类与可组合 Cognition 门面  |
+| 动态记忆  | `cognition/memory/`     | [[cognition/memory/记忆总览]]       | Semantic、Episodic、提取、冲突与维护 |
+| 知识    | `cognition/knowledge/`  | [[cognition/knowledge/知识总览]]    | 文档、版本、录入、索引与知识检索           |
+| 技能    | `cognition/skills/`     | [[cognition/skills/技能总览]]       | 方法包、依赖、目录、版本与加载            |
+| 程序记忆  | `cognition/procedural/` | [[cognition/procedural/程序记忆总览]] | 已采纳规则、适用范围、技能激活与行为快照       |
+| 护栏    | `guardrails/`           | [[护栏总览]]                        | 输入输出过滤 + 审批                |
+| 观测    | `observability/`        | [[观测总览]]                        | 日志、指标、追踪、计量                |
+| 编排    | `orchestration/`        | [[编排总览]]                        | 子代理、交接、工作流                 |
+| 评估    | `evaluation/`           | [[评估总览]]                        | 数据集、执行、评分、报告（骨架）           |
+| 配置    | `config/`               | [[settings]]                    | 集中配置                       |
+| 异常    | `exceptions/`           | [[errors]]                      | 统一异常                       |
+| 工具函数  | `utils/`                | [[通用函数总览]]                      | 通用函数                       |
 
-### 2.1 完整目录树（含实现状态）
+### 2.1 已确认的目标目录
+
+下列文件是目标源码位置，各模块详设按同一路径编写。未改变的模块沿用下一节所列文件及已有详设；`__init__.py` 的导出与依赖由所属 MOC 说明，`py.typed` 是类型标记，不另建组件详设。内置工具和校验器继续采用集合汇总，技能工具因涉及独立装配契约另有详设。
+
+```text
+src/sec/
+├── __init__.py                         # 稳定公共 API 与轻量导入
+├── py.typed
+├── agent/
+│   ├── agent.py                        # 编程式 Agent，允许持有 Tool
+│   ├── definition.py                   # 纯声明，不持有函数或连接
+│   └── bindings.py                     # 类型化工具/技能/知识/handoff 绑定
+├── runtime/
+│   ├── runner.py                       # 单次运行生命周期
+│   ├── loop.py                         # turn / step 执行循环
+│   ├── resolver.py                     # 声明依赖解析接口
+│   ├── assembly.py                     # 每次运行装配、自动 Skill 接入
+│   ├── context.py                      # 模型视图、预算与压缩
+│   ├── state.py                        # RunState 与合法状态转换
+│   ├── manifest.py                     # 实际采用的资源版本与配置
+│   ├── checkpoint.py                   # 检查点与恢复协调
+│   ├── actions.py                      # 动作状态与恢复规则
+│   ├── hooks.py                        # 运行事件与干预
+│   ├── progress.py                     # 进度视图，不替代持久状态
+│   └── plan.py                         # Plan / PlanStep，策略不归 SDK
+├── cognition/
+│   ├── api.py                          # Cognition 可组合门面
+│   ├── evidence.py                     # 事实证据与引用
+│   ├── memory/
+│   │   ├── api.py                      # 动态 Memory 门面
+│   │   ├── semantic.py
+│   │   ├── episodic.py
+│   │   ├── gate.py
+│   │   ├── conflict.py
+│   │   ├── consolidation.py
+│   │   └── maintenance.py              # 来源进度与原子事实提交
+│   ├── knowledge/
+│   │   ├── api.py
+│   │   ├── models.py                   # 文档、版本、chunk、命中
+│   │   ├── ingestion.py                # 内容与索引准备
+│   │   └── publication.py              # 内容/索引版本原子可见性
+│   ├── skills/
+│   │   ├── models.py                   # 方法包与依赖
+│   │   ├── source.py
+│   │   ├── package.py
+│   │   ├── catalog.py
+│   │   └── loader.py
+│   └── procedural/
+│       ├── api.py
+│       ├── sources.py                  # 用户偏好与执行规则
+│       ├── selection.py                # 适用范围与技能激活
+│       ├── snapshot.py                 # 行为上下文与预算
+│       └── maintenance.py              # 明确采纳后的行为资源更新
+├── tools/
+│   ├── tool.py
+│   ├── executor.py                     # 执行契约
+│   ├── registry.py
+│   ├── local.py                        # 同进程实现
+│   ├── isolated.py                     # 隔离进程实现
+│   ├── builtins/                       # 含 skill.py：加载工具适配
+│   └── mcp/
+│       ├── client.py
+│       └── bridge.py
+├── orchestration/
+│   ├── subagent.py
+│   ├── handoff.py
+│   └── workflow.py
+├── session/
+│   ├── session.py                      # 原始消息树
+│   ├── state.py                        # 会话层状态
+│   └── turns.py                        # 稀疏 metadata 的完整来源边界
+├── storage/
+│   ├── engine.py
+│   ├── session_store.py
+│   ├── run_store.py
+│   ├── checkpoint_store.py
+│   ├── vector_store.py
+│   ├── keyword_store.py
+│   ├── repo_store.py
+│   └── models/
+│       ├── __init__.py                 # 单一 Base 与模型导出
+│       ├── session.py
+│       ├── run.py
+│       └── cognition.py
+├── retrieval/                          # 保留现有检索协议和实现
+├── llm/                                # 保留模型与 embedding
+├── messages/
+├── guardrails/
+├── observability/
+├── evaluation/
+├── config/
+├── exceptions/
+└── utils/
+```
+
+`cognition/store.py` 当前的 `VectorStoreBacked` 支援基类仍为过渡实现，不在目标中增加通用 MemoryStore；其共有检索能力迁入存储/检索适配，领域行为留在 Memory 与 Knowledge。迁移验收包含原有检索过滤与事务行为，不以删除脚本代替职责迁移。
+
+### 2.1.1 当前源码目录（迁移基线）
 
 > ✅ 已实现 · 🔨 P4 进行中 · ⏸ 后置/占位
 
@@ -178,6 +284,24 @@ src/sec/
 
 ### 2.2 分层关系
 
+**目标依赖与职责**：
+
+```text
+apps/web → apps/server → SDK 公共 API
+                           ├─ agent：编程对象 / 纯声明
+                           └─ runtime：解析 → 装配 → 执行 / 恢复
+                                  ├─ cognition：认知能力组合
+                                  ├─ tools / orchestration：动作与协作
+                                  ├─ session：交互来源
+                                  └─ 模型 / 存储接口及适配
+```
+
+声明层不导入 ORM、模型客户端或执行器。资源解析器返回带精确版本和访问约束的运行依赖；装配层将其接入一次运行。平台实现解析、身份、凭据、执行环境与调度，SDK 实现检查、执行和恢复机制。基础类型和协议由拥有其语义的模块定义，不建立万能 `common` 或无类型资源接口。
+
+宿主管理共享客户端和连接池，runtime 管理本次创建的临时资源。共享对象不保存可变的当前用户；目录展示、检索过滤和实际执行使用同一本次授权范围。观测订阅事件，不作为执行成功或恢复进度的权威存储。
+
+下面保留**当前源码依赖**，不是目标包布局：
+
 ```text
 用户 API（sec/__init__.py）
    │
@@ -222,13 +346,139 @@ src/sec/
 
 | 差异 | 决策 | 理由 |
 | --- | --- | --- |
-| 删除 `agent/planner.py` | 只保留 [[plan]] 数据结构 | 规划策略属应用层（见 [[编排总览]]） |
+| 删除 `agent/planner.py` | 只保留 [[runtime/plan]] 数据结构 | 规划策略属应用层（见 [[编排总览]]） |
 | `tools` 用 `Tool` 而非 `ToolSpec` | [[agent]] 持有可执行工具 | `ToolSpec` 无 executor |
 | 删除 `AgentContext` | 复用 `session_id`/`store`/`bus` | 避免第三份运行上下文 |
 | `SessionTotals` 归 `messages/usage.py` | 与 `Usage` 同域 | 纯数据结构，storage 只是生产者 |
 | MCP 放 `tools/mcp/` | 不设顶层 `mcp/` | MCP 本质是工具来源 |
 | 不设 `prompts/` | 提示词跟随逻辑 | 避免「改一句话跨两个文件」 |
-| 不设 `runtime/` | `agent/` = Agent 及其运行时 | 对齐 OpenAI Agents SDK 包组织 |
+| Agent 与运行时组织 | 目标拆为 `agent/` + `runtime/`，替代原“不设 runtime”选择 | 声明与装配、状态及恢复具有独立生命周期 |
+| Cognition 门面 | 目标 `Cognition` 组合独立 Memory / Knowledge / Procedural | 广义认知分类不再强制事实记忆基础设施 |
+| Skill 组织 | 方法包属 Skills，激活及行为快照属 Procedural | 资源生命周期与认知作用分开 |
+| 会话与恢复 | Session / RunState / Checkpoint / 动作记录分别建模 | 原始交互不等于完整执行检查点 |
+
+### 2.5 文档与迁移契约
+
+本总览是 SDK/apps 边界、目录及跨领域职责的单一来源；运行机制见 [[runtime/运行总览]]，认知分类与组合见 [[cognition/记忆总览]]，具体脚本以同名详设定义接口、错误和验证条件。旧路径文档保留当前接口和有效取舍，明确目标迁移链接；不得通过复制旧文档并改标题宣称完成新设计。
+
+代码块分为“当前实现摘录”和“目标接口示例”。后者用类型化数据、协议或调用片段解释契约，不声称可直接从当前 SDK 导入。候选接口签名需在实现时统一验证；用户已确认的是架构方向，不意味着示例中所有字段已成为稳定 API。
+
+公共 `from sec import ...` 入口在迁移中保持兼容；旧模块路径是否提供过渡导出和弃用周期，应在实现变更前写入所属模块详设。源码迁移时同步处理 Obsidian 双链、公共导出和测试，不删除仍有效的来源/事务约束。
+
+### 2.6 目标架构验收边界
+
+| 验收 | 要求 | 设计归属 |
+| --- | --- | --- |
+| SDK 独立安装 | 未安装平台/Web 依赖也能构造并运行代码 Agent | [[agent/Agent总览]] |
+| 声明可恢复 | JSON 往返后以已部署实现引用重建，不序列化 executor/连接 | [[runtime/运行总览]] |
+| 认知组件独立 | Skill-only 不创建 embedding/事实数据库；Knowledge-only 不启用个人学习 | [[cognition/记忆总览]] |
+| 自动技能接入 | 目录、正文、附件同一允许范围和版本；预加载/按需加载预算一致 | [[cognition/skills/技能总览]] |
+| 事实维护原子性 | 事实更新与来源成功进度同一事务，失败可重放且不误标成功 | [[cognition/memory/记忆总览]] |
+| 知识发布可见性 | 新版索引完整后切换；半成品不可检索；权限撤销即时生效 | [[cognition/knowledge/知识总览]] |
+| 行为资源维护 | 明确采纳、限定写目标；Git 与来源进度有可恢复发布身份 | [[cognition/procedural/程序记忆总览]] |
+| 执行恢复 | 活动 Agent、历史位置、预算、技能和动作状态一致，不盲目重放副作用 | [[runtime/运行总览]] |
+| 多实例接管 | 旧 Worker 被 fencing 拒绝提交；外部未知结果进入核对流程 | [[storage/存储总览]] |
+| 原有行为保留 | 消息树、分支、turn、steering、审批、检索过滤和计费不因迁移改变 | [[session/会话总览]] |
+
+这些是实现验收要求，不是本次文档更新已经完成的运行测试。平台资源 CRUD、用户登录、租户角色及部署调度不纳入 SDK 实现，但它们提供的授权约束必须贯穿 SDK 执行。
+
+### 2.7 迁移进度（代码 ↔ 文档对齐表）
+
+> 状态：`✅ 已迁移` / `🔨 目标文档已建、代码未迁` / `⏸ 保留现状（判断为不迁移）`
+
+#### Agent 与 Runtime
+
+| 当前路径 | 目标路径 | 状态 |
+| --- | --- | --- |
+| `agent/agent.py` | `agent/agent.py` | ✅ 保留（编程式，持有 `Tool`） |
+| — | `agent/definition.py` | ✅ 新增（`AgentDefinition`，可序列化） |
+| — | `agent/bindings.py` | ✅ 新增（`AgentBindings`，资源引用） |
+| `agent/hooks.py` | `runtime/hooks.py` | ✅ 已迁（`agent` 再导出保持兼容） |
+| `agent/loop.py` | `runtime/loop.py` | ✅ 已迁 |
+| `agent/runner.py` | `runtime/runner.py` | ✅ 已迁 |
+| `agent/context.py` | `runtime/context.py` | ✅ 已迁 |
+| `agent/plan.py` | `runtime/plan.py` | ✅ 已迁 |
+| `agent/progress.py` | `runtime/progress.py` | ✅ 已迁 |
+| — | `runtime/resolver.py` | ✅ 新增（`ToolResolver`，引用解析） |
+| — | `runtime/assembly.py` | ✅ 新增（装配 + 自动 Skill 接入） |
+| — | `runtime/state.py` | ❌ **不做**（见下方「不迁移决策」） |
+| — | `runtime/manifest.py` | ❌ **不做** |
+| — | `runtime/checkpoint.py` | ❌ **不做** |
+| — | `runtime/actions.py` | ❌ **不做** |
+
+#### Cognition
+
+| 当前路径 | 目标路径 | 状态 |
+| --- | --- | --- |
+| `cognition/procedural.py`（`SkillSource` 440 行） | `cognition/skills/{models,package,source}.py` | ✅ 已拆 |
+| （共享原语） | `cognition/block.py`（`ProceduralBlock` / `PLATFORM_SCOPE` / 正文加载） | ✅ 新增（解 skills ↔ procedural 循环） |
+| `cognition/knowledge.py` | `cognition/knowledge/{models,ingestion,publication,api}.py` | ✅ 已拆 |
+| `cognition/procedural.py`（其余 1135 行） | `cognition/procedural/{api,sources,selection,snapshot,maintenance}.py` | ✅ 已拆（5 文件） |
+| `cognition/{api,semantic,episodic,gate,conflict,consolidation}.py` | `cognition/memory/{api,semantic,episodic,gate,conflict,consolidation,maintenance}.py` | ✅ 已拆（7 文件） |
+| `cognition/store.py` | 迁入存储/检索适配 | ⏸ 过渡实现（`VectorStoreBacked` 基类） |
+| — | `cognition/skills/{catalog,loader}.py` | ⏸ **不拆**：`SkillSource` 的发现与读取共享 catalog 缓存 + pinned revision，拆两个类会引入状态同步成本；保留在 `source.py` 内以方法分组 |
+
+#### Tools
+
+| 当前路径 | 目标路径 | 状态 |
+| --- | --- | --- |
+| `tools/executor.py`（323 行） | `tools/executor.py`（契约 111 行） | ✅ 已拆 |
+| 同上 | `tools/local.py` | ✅ 已拆 |
+| 同上 | `tools/isolated.py` | ✅ 已拆 |
+
+#### Storage / Session
+
+| 当前路径 | 目标路径 | 状态 |
+| --- | --- | --- |
+| `storage/models.py`（129 行） | `storage/models/{session,run,cognition}.py` | ❌ **不拆** |
+| — | `storage/run_store.py` | ❌ **不做** |
+| — | `storage/checkpoint_store.py` | ❌ **不做** |
+| `session/session.py` | `session/session.py` | ✅ 保留 |
+| — | `session/turns.py` | ❌ **不做**（纯语义描述，已并入 `session/session.md`） |
+
+#### 不迁移决策（附理由）
+
+| 项 | 判定 | 理由 |
+| --- | --- | --- |
+| `runtime/state.py`（`RunState`） | ❌ 不做 | 「跑到哪」由 session 树隐含（每条消息 append 落盘）；单机重启不需要独立控制状态表 |
+| `runtime/manifest.py`（`RunManifest`） | ❌ 不做 | 资源版本已由 `ProceduralContext._repository_revisions` 在 turn 内钉住 |
+| `runtime/checkpoint.py` | ❌ 不做 | **消息级 append 就是检查点**；不需要第二个快照层 |
+| `runtime/actions.py`（含 `outcome_unknown`） | ❌ 不做 | 为「多 worker 抢占 + 工具副作用未知」设计；单进程 SDK 不产生该状态 |
+| `storage/run_store.py` | ❌ 不做 | 平台 DB schema（`runs` 表）由宿主定义；SDK 只提供可序列化的 `AgentDefinition` |
+| `storage/checkpoint_store.py` | ❌ 不做 | 同上；且与 `session_store` 职责重叠 |
+| `storage/models/` 拆包 | ❌ 不拆 | 129 行 / 5 个 Row，拆 3 个文件 ≈ 40 行/个，IDE 跳转成本增加、边界问题为零 |
+| `session/turns.py` | ❌ 不做 | 描述的是现有 `SessionEntry.metadata` 语义，已写进 `session/session.md` |
+| `cognition/skills/{catalog,loader}.py` | ❌ 不拆 | 发现与读取共享 catalog 缓存 + pinned revision（见 Cognition 表） |
+
+**统一判据**：这些项解决的是「多副本调度 + 工具副作用精确恢复」，而 SDK 的边界是
+「单机内服务重启不丢」。后者靠三件事已满足：
+
+| 需求 | 满足方式 |
+| --- | --- |
+| Agent 定义不丢 | `AgentDefinition`（纯数据，宿主存 DB） |
+| 对话历史不丢 | session 树增量落盘（每条消息 append） |
+| 重启后能继续 | `SessionStatus.FAILED/CANCELLED` + `run(session_id=...)` |
+| 定义 → 能跑 | `run_definition()`（装配 + 执行一条链路） |
+
+若将来要支持多 worker 抢占，再按 `runtime/state` 等目标契约实现，不预先建空文件。
+
+#### 迁移对公共 API 的影响
+
+- `from sec import ...`：**零变化** ✅
+- `from sec.agent import Event, run, RunResult, ...`：**仍可用**（`agent/__init__.py` 从 `runtime` 再导出）✅
+- `from sec.tools.executor import LocalExecutor`：**仍可用**（executor 再导出）✅
+- `from sec.cognition.procedural import SkillSource`：**仍可用**（procedural 再导出）✅
+- `from sec.cognition.knowledge import Knowledge, Document`：**仍可用**（包 `__init__` 再导出）✅
+
+新增入口（无需破坏旧路径）：
+
+```python
+from sec.agent.definition import AgentDefinition
+from sec.agent.bindings import AgentBindings, SkillBinding, ToolBinding, ResourceRef
+from sec.runtime.assembly import assemble, HostResources
+from sec.runtime.resolver import DefaultToolResolver
+from sec.runtime.runner import run_definition   # 定义 → 一次运行（装配 + 执行）
+```
 
 ## 三、核心机制
 
@@ -308,11 +558,17 @@ flowchart LR
     F -- 是 --> G["产出结果"]
 ```
 
-双层循环：外层 turn（用户消息→完整响应），内层 step（模型↔工具）。详见 [[运行总览]]。
+双层循环：外层 turn（用户消息→完整响应），内层 step（模型↔工具）。目标详见 [[runtime/运行总览]]，当前实现见 [[agent/运行总览]]。
 
-### 2. 断点续跑（树 = checkpoint）
+### 2. 会话恢复与执行恢复
 
 会话树实时建树（每条消息 append 落盘 = 增量存档），失败不丢；恢复 = 检测 FAILED + 重新调模型。详见 [[会话总览]] 核心机制。
+
+上段是当前有限续跑能力，**不等于任意执行位置可恢复**。目标以 RunState 管控制阶段，以 RunManifest 管已解析版本，以 Checkpoint 管可恢复位置，以动作记录区分 prepared / executing / succeeded / failed / outcome_unknown。
+
+恢复必须重新获得执行所有权、校验资源与权限、重建运行对象，再按动作恢复规则继续。租约配合 fencing token 阻止旧 Worker 提交；数据库 CAS 不能独自阻止外部副作用。外部动作结果未知时先核对或人工确认，不默认重试非幂等操作，不承诺任意工具恰好执行一次。检查点不可持久化函数、连接或不可见模型推理。
+
+详见 [[runtime/运行总览]]、[[storage/存储总览]] 与 [[session/会话总览]]。
 
 ### 3. 记忆分层（L1-L4）
 
@@ -321,7 +577,7 @@ L1 Working（窗口内）→ session 树 + 上下文压缩
 L2 Episodic / L3 Semantic / L4 Procedural（窗口外）→ 长期记忆
 ```
 
-详见 [[记忆总览]]。
+详见 [[cognition/记忆总览]]。
 
 ## 四、术语（执行粒度 + 交互控制 + 记忆/状态 + 观测概念）
 
@@ -334,7 +590,7 @@ session（会话）→ run（运行）→ turn（轮次）→ step（步骤）�
 | 粒度        | 定义                                                | 生命周期     |
 | --------- | ------------------------------------------------- | -------- |
 | session   | 跨多次 run 的会话树                                      | 跨 run    |
-| run       | 一次 `run()` 调用；失败续跑可能跨 run 继续同一 turn               | 单次（续跑例外） |
+| run       | 当前指一次入口调用；目标指一次持久任务，恢复创建新 attempt 而非新 run | 任务生命周期 |
 | turn      | 一次「用户消息→完整响应」；steering 属于原 turn，follow-up 开新 turn | 外层循环     |
 | step      | 一次「模型调用→工具执行」；一个 turn 可包含多个 step                  | 内层循环     |
 | tool call | 一次工具执行                                            | step 内   |
@@ -346,20 +602,23 @@ session（会话）→ run（运行）→ turn（轮次）→ step（步骤）�
 | steer（steering） | turn 内中途插入的用户消息，模型据此**重新生成**（不结束当前 turn） | 内层循环里 `_drain`，`continue` 同一 turn |
 | follow-up | turn 正常结束后用户的新消息，**开启新 turn** | 内层结束后 `_drain`，下一轮外层迭代 |
 
-> steer 是「同一 turn 内的重生成事件」，follow-up 是「新 turn 的起点」——见 [[运行总览]]。
+> steer 是「同一 turn 内的重生成事件」，follow-up 是「新 turn 的起点」——见 [[runtime/运行总览]]。
 
 ### 记忆 / 状态
 
 | 术语 | 定义 | 层级 |
 | --- | --- | --- |
 | session 树 | 会话的树形结构（节点带 parent_id，实时建树 = 增量存档，失败不丢） | 状态 |
-| working memory | 当前决策周期的瞬态状态（活跃窗口 + scratchpad） | 记忆 L1 |
+| working memory | 当前有效模型视图、目标和显式工作数据；执行控制由 RunState 管理，不读取隐藏推理 | 记忆 L1 |
 | episodic memory | 过去经历的事件（session 树落盘历史 + 事件索引） | 记忆 L2 |
 | semantic memory | 事实 / 用户偏好 / 实体关系（动态事实） | 记忆 L3 |
 | procedural memory | 如何做：长期偏好指令 / 执行规则 / 任务技能 | 记忆 L4 |
 | knowledge | 静态资料（FAQ/文档），semantic 的静态扩展，独立录入 | 知识库 |
+| RunState | 单次任务的控制阶段、活动 Agent、动作与预算 | 执行状态 |
+| Checkpoint | 精确关联资源版本、历史位置、激活技能和动作记录的恢复快照 | 恢复 |
+| Cognition | 组合 Memory、Knowledge 和 Procedural 的可选能力，不强制初始化全部组件 | 认知门面 |
 
-> 记忆四分类对齐 CoALA 认知架构；session 树的「活跃窗口 = Working，落盘历史 = Episodic」双重身份。详见 [[记忆总览]]。
+> CoALA 分类描述认知作用，不决定物理包和表。Session 活跃视图参与 Working，历史可作为 Episodic 来源；落盘的检查点不自动属于 Episodic。详见 [[cognition/记忆总览]]。
 
 ### 观测概念（横切维度，与执行层级正交）
 
@@ -389,7 +648,7 @@ session（会话）→ run（运行）→ turn（轮次）→ step（步骤）�
       → run #2 结束
 ```
 
-这里 10 点是**恢复已有会话后继续对话**：9 点的 turn 已经完成，10 点开始新 turn。只有上次执行失败、仍有未完成 turn 时，才属于**断点续跑同一 turn**；此时一个 turn 可以跨两次 run，不能把包含关系理解为始终严格的套娃。
+这里 10 点是**恢复已有会话后继续对话**：9 点的 turn 已经完成，10 点开始新 turn。当前失败续跑可能通过另一次入口调用继续未完成 turn；目标中恢复同一持久 run 是新的执行尝试，不等于创建新的任务 run。新的任务才创建新 run，具体身份及恢复契约见 [[runtime/运行总览]]。包含关系不能理解为始终严格的套娃。
 
 #### 执行粒度：谁包含谁
 
@@ -451,7 +710,7 @@ trace（trace_id=T2，对应 run #2）
     └── span[step #2 / 模型生成回答]
 ```
 
-耗时与 span 层级均为解释用示意，省略存储、Hook 等开销；并行操作的耗时不能直接相加。trace_id 与 run 的标识通过关联建立，不要求取同一个值。当前 tracing 模块仍为占位，上图不代表已经生成这些记录。
+耗时与 span 层级均为解释用示意，省略存储、Hook 等开销；并行操作的耗时不能直接相加。trace_id 与 run 的标识通过关联建立，不要求取同一个值。上图是解释用的追踪形状，不是对当前 tracing 输出的保证。
 
 | 视角 | trajectory | trace | span |
 | --- | --- | --- | --- |
@@ -481,7 +740,7 @@ span       = 「trace 里某一步花了多久」（性能明细）
 
 ## 相关
 
-- [[运行总览]] [[模型总览]] [[消息总览]] [[会话总览]] [[存储总览]]
-- [[检索总览]] [[工具总览]] [[记忆总览]] [[护栏总览]] [[观测总览]] [[编排总览]] [[评估总览]]
+- [[agent/Agent总览]] [[runtime/运行总览]] [[模型总览]] [[消息总览]] [[会话总览]] [[存储总览]]
+- [[检索总览]] [[工具总览]] [[cognition/记忆总览]] [[护栏总览]] [[观测总览]] [[编排总览]] [[评估总览]]
 
 <!-- 注：sec_agent_harness / pi_agent_loop / rag 对应 docs/diagrams 下的 excalidraw 图表，可视需要建立文字笔记 -->

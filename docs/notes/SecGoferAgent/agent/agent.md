@@ -7,19 +7,43 @@ tags: [agent, design, core]
 
 > 对应源码：`src/sec/agent/agent.py`（✅ 已实现；`handoffs` 路由待 P4-3）
 
-## 职责
+## 目标拆分：运行对象与可序列化定义
+
+本文主体记录的是**当前实现**：`Agent` 同时承载声明字段、可执行 `Tool` 对象及 `run()` 门面，`Agent.run()` 直接组装工具注册表并委托当前 runner。它不是已实现的纯声明模型。
+
+目标架构将编程式运行对象与可持久化定义分开：
+
+- [[agent/definition]]：`AgentDefinition` 是可验证、可序列化的领域声明，不持有函数、provider、数据库连接或运行实例。
+- [[agent/bindings]]：typed bindings 将工具、技能、知识库与 handoff 声明为受约束的引用；解析后的具体版本和授权边界归 runtime。
+- [[runtime/运行总览]]：`RuntimeRunner` 对每次 run 解析依赖、装配运行时并执行；状态与恢复契约见 runtime 组件页。
+
+此拆分是**目标、尚未实现**。当前 `Agent` 的公开行为、默认内置工具及已有运行方式仍以本文后续记录和源码为准；不要把目标类型示例当作可导入 API。
+
+### 目标编程式 Agent 的边界
+
+代码 Agent 允许持有可执行 Tool 和本地资源来源，不要求先创建平台资源 ID。Agent.run 委托同一 Runtime，不能与声明式路径形成两个执行引擎。它不是每-run 状态对象，不保存当前用户、活动任务或可变注册表；并发执行独立装配。
+
+持久 AgentDefinition 的字段以 [[agent/definition]] 为准，typed bindings 以 [[agent/bindings]] 为准。不能把闭包、Tool executor 或客户端自动序列化为可发布定义；导出依赖必须显式映射到可重建的受信任资源引用，否则失败。
+
+目标 Memory 服务通过 Cognition 注入运行时，Agent 仅保存使用策略；当前 `run(memory=...)` 入口在迁移前保持现有行为，之后按明确兼容方案适配，不在文档中偷偷改变默认读取。记忆默认 inherit 的语义属于目标，不表示当前代码已经采用。
+
+### 当前 read_only 的真实范围
+
+当前 read_only 只收窄默认内置工具，不过滤调用方自定义 tools 或 extra_tools，因此不是“全部工具只读”的保证，也不控制长期记忆写入。护栏只有显式注册后才生效，声明本身不保证审批已接入。目标能力限制应覆盖所有来源且与记忆维护、规则维护分别建模；完整默认值仍待 [[agent/Agent总览]] 列出的决策确认。
+
+## 当前职责与历史判据
 
 **Agent 是这张名片：我是谁、我能做什么、我能转给谁。**
 
 ```
-   Agent（名片：name / instructions / description / tools / handoffs）
+   Agent（名片：name / instructions / description / tools / handoffs / read_only）
       ↓ 委托（run）
    Runner（一次运行：settings + memory + bus + user_id）
       ↓ 调用
    Loop（模型—工具闭环）
 ```
 
-**名片里不放任何「怎么跑」的东西**。判据只有一条：
+原设计用下面的简化判据组织字段；它作为历史背景保留，不再作为目标归属判断：
 
 > **能写进 YAML 的才是名片；写不进去的属于运行时。**
 
@@ -28,12 +52,12 @@ tags: [agent, design, core]
 name: code-reviewer
 instructions: 你是资深代码审查员。先定位，再读上下文，最后只列真实问题。
 description: 审查代码质量与安全问题的专家
-tools: [ls, grep, read, review_file, line_count]
+tools: [review_file, line_count]      # 自定义工具（内置的不用写）
 handoffs: [fixer]
+read_only: false                      # false=全部 7 个内置工具 / true=只读 4 个
 ```
 
-`model: ModelProvider`（客户端对象）、`memory: Memory`（DB 连接池）、`max_steps: int`（预算）
-都写不进去 → 它们属于 `run()`。
+客户端对象和 Memory 服务不能直接写入声明；但 `max_steps: int` 可以序列化，其归运行设置是配置职责和单一权威来源的选择，不是“写不进 YAML”。代码 Agent 的 Tool 字段同样不是纯声明。目标按职责、生命周期和可重建性区分字段。
 
 ## 核心抽象
 
@@ -50,8 +74,9 @@ class Agent:
     name: str                                  # 唯一标识（handoff 工具名 / 进度标识）
     instructions: str                          # system prompt
     description: str = ""                      # 一句话能力描述（handoff 时给别的 agent 看）
-    tools: tuple[Tool, ...] = ()               # 可执行工具（函数 / MCP / subagent 统一 Tool）
+    tools: tuple[Tool, ...] = ()               # 自定义工具（函数 / MCP / subagent 统一 Tool）
     handoffs: tuple[Agent, ...] = ()           # 可交接目标
+    read_only: bool = False                    # True → 内置工具收窄到只读的 4 个
 
     def __post_init__(self) -> None:
         _validate_name(self.name)              # 非空 + ^[a-zA-Z0-9_-]{1,64}$
@@ -105,9 +130,55 @@ class Agent:
 
 | 归属 | 判据 | 例子 |
 | --- | --- | --- |
-| **Agent 字段**（5 个） | 能写进 YAML 的纯声明 | `name` / `instructions` / `description` / `tools` / `handoffs` |
+| **Agent 字段**（6 个） | 能写进 YAML 的纯声明 | `name` / `instructions` / `description` / `tools` / `handoffs` / `read_only` |
 | **`settings`** | 部署决策（用哪个模型、多少预算） | `model` / `max_steps` / 压缩阈值 |
 | **`run()` 直接参数** | 本次运行的环境与身份 | `memory` / `bus` / `user_id` / `session_id` / `cancel` |
+
+### 内置工具默认全加载（`read_only`）
+
+`tools/builtins/` 的 7 个工具**不用每次声明**，默认全在：
+
+| `read_only=` | 得到 | 适用 |
+| --- | --- | --- |
+| `False`（默认） | `read` / `ls` / `grep` / `find` / `bash` / `write` / `edit` | 编码 Agent、能动手的助手 |
+| `True` | `read` / `ls` / `grep` / `find` | 只读场景（问答、审查、分析） |
+
+```python
+Agent(name="coder", instructions="...")                    # 7 个全给
+Agent(name="analyst", instructions="...", read_only=True)  # 只读 4 个
+```
+
+#### 默认给破坏性工具，安全吗？
+
+当前有能力可见性与审批两层约束，二者均重要；不给不需要的能力与实际授权/审批不能互相替代。
+
+```python
+bus = EventBus()
+Guardrails.from_preset("input_safety").register(bus)   # 自带 ReadOnlyApprovalPolicy
+```
+
+实测：默认全开的 Agent 试图 `write` 时——
+
+```
+调工具: write({'path': 'hello.txt', 'content': 'hi'})
+结果:   [blocked] 危险操作需人工审批
+approval_pending: True
+```
+
+**两道闸门**：
+
+| 闸门 | 作用 | 怎么开 |
+| --- | --- | --- |
+| `read_only`（能力层） | 干脆不给写工具 | `Agent(read_only=True)` |
+| `ToolCallApproval`（审批层） | 给了也拦住，等人工放行 | `Guardrails.from_preset(...).register(bus)` |
+
+前者是「这个 Agent 不需要动手」，后者是「需要动手但要人看着」。
+**两者不互相替代**：只读 Agent 仍然可能被注入攻击，审批仍然要开。
+
+#### 为什么 `read_only` 是 `Agent` 字段
+
+它是「我能做什么」的一部分——同一张名片，`read_only=True/False` 就是两个能力的 Agent。
+而且它**能写进 YAML**（`read_only: true`），符合名片判据。
 
 ### 为什么删掉 `model` / `memory` / `max_steps`
 
@@ -617,12 +688,12 @@ make_skill_tool(procedural.skills, allowed=("code-review",))
 
 **热更新与成本**：技能目录变了（新增/改内容/删除）下一次 `load` 立刻生效——
 靠 mtime 指纹缓存，无变化时 ≈1ms/turn（全量扫描 13ms）。
-正文剥掉 frontmatter（元数据已单独注入），省 ~50-100 token/技能。详见 [[procedural]]。
+正文剥掉 frontmatter（元数据已单独注入），省 ~50-100 token/技能。详见 [[cognition/procedural/程序记忆总览]]。
 
 ##### skills 不作为 `Agent` 字段
 
 技能载体是**文件**（`SKILL.md`），不是对象。放 `Agent` 会出现「文件 vs 字段」双份状态，
-且技能随 workspace / 用户变化——属于 [[procedural]]，不属于名片。
+且技能随 workspace / 用户变化——属于 [[cognition/procedural/程序记忆总览]]，不属于名片。
 
 #### 4. 观测与护栏通过 `bus` 装配，不进 `Agent` 字段
 

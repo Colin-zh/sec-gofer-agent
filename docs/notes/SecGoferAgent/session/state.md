@@ -1,26 +1,25 @@
 ---
 tags: [session, design, state]
 所属模块: src/sec/session/state.py
+status: current implementation; target Runtime migration pending
 ---
 
-# 状态机设计
+# Session 状态兼容设计
 
 > 对应源码：`src/sec/session/state.py`
 
 ## 职责（先看这个）
 
-**state = 一次 run 的「生命周期状态机」**（run 级），对齐 [[runner]] 层，不纠缠 [[loop]] 内部。
+**当前源码**：`SessionStatus` 和 `can_transition()` 保存在 session 包中，状态值覆盖一次入口执行生命周期。此表是历史实现行为，不定义目标 durable Run。目标 Run 跨 resume 保留 identity，每次执行生成独立 attempt；控制状态由 Runtime `RunState` 管理，迁移尚未实现，见 [[runtime/state]] 与 [[runtime/运行总览]]。
 
-```python
-session.status == SessionStatus.RUNNING        # run 执行中
-await session.transition(SessionStatus.DONE)   # run 完成（非法迁移报错）
-```
+当前 `Session` 持有 `status: SessionStatus`；源码提供 `can_transition(source, target)` 合法性判断。不要把这段状态表或 Runtime 目标 RunState API 当作持久 Run/attempt 存储。
 
 ## 核心抽象（重点代码 + 说明）
 
 ### 1. SessionStatus 枚举
 
 ```python
+# 当前实现摘录
 class SessionStatus(StrEnum):
     IDLE = "idle"                    # 初始，run 未开始
     RUNNING = "running"              # run 执行中
@@ -30,22 +29,32 @@ class SessionStatus(StrEnum):
     CANCELLED = "cancelled"          # 外部取消
 ```
 
-### 2. 迁移表（显式声明合法迁移）
+### 2. 迁移表与源码校验函数
 
 ```python
-_ALLOWED: dict[SessionStatus, set[SessionStatus]] = {
-    IDLE:          {RUNNING, CANCELLED},
-    RUNNING:       {DONE, FAILED, CANCELLED, WAITING_INPUT},
-    WAITING_INPUT: {RUNNING, CANCELLED},
-    DONE:          {RUNNING},            # 续跑（新一轮）
-    FAILED:        {RUNNING},            # 重试
-    CANCELLED:     {RUNNING},            # 重新开始
+# 当前实现摘录：源码的 helper 是 can_transition，不是 Session.transition()
+_ALLOWED: dict[SessionStatus, frozenset[SessionStatus]] = {
+    SessionStatus.IDLE: frozenset({SessionStatus.RUNNING, SessionStatus.CANCELLED}),
+    SessionStatus.RUNNING: frozenset({
+        SessionStatus.DONE,
+        SessionStatus.FAILED,
+        SessionStatus.CANCELLED,
+        SessionStatus.WAITING_INPUT,
+    }),
+    SessionStatus.WAITING_INPUT: frozenset({
+        SessionStatus.RUNNING,
+        SessionStatus.CANCELLED,
+    }),
+    SessionStatus.DONE: frozenset({SessionStatus.RUNNING}),
+    SessionStatus.FAILED: frozenset({SessionStatus.RUNNING}),
+    SessionStatus.CANCELLED: frozenset({SessionStatus.RUNNING}),
 }
 
-def transition(self, target: SessionStatus) -> None:
-    if target not in _ALLOWED[self.status]:
-        raise ValueError(f"非法迁移: {self.status} -> {target}")
+def can_transition(source: SessionStatus, target: SessionStatus) -> bool:
+    return target in _ALLOWED.get(source, frozenset())
 ```
+
+`can_transition()` 仅判断迁移合法性；状态更新由调用方完成。当前源码没有文档中曾写过的 `Session.transition()` 方法。
 
 ### 3. PendingApproval（待审批工具调用）
 
@@ -71,7 +80,7 @@ class PendingApproval:
 
 ## 关键决策
 
-### 决策 1：状态机是 run 级，不匹配 loop 的 turn/step
+### 当前实现决策：状态机覆盖 run 级，不匹配 loop 的 turn/step
 
 双层 [[loop]]（外层 turn + 内层 step）在 `RUNNING` 内部推进，turn/step 是**事件**（turn_start/turn_end），不是状态。状态只在 run 级变化：
 
@@ -106,6 +115,10 @@ class PendingApproval:
 
 本设计用枚举 + 迁移表，足够 run 生命周期（不引入状态机框架）。
 
+## 目标迁移边界
+
+目标 Runtime `RunState` 持有 durable Run 的控制阶段、活动 Agent、turn/step 与预算；同一 Run 恢复时保留 identity，并新建 attempt。RunStore 负责状态持久化与 fencing。Session 继续保存原始消息树和历史分支。当前 `SessionStatus` 只作为迁移前兼容字段，不是 durable action log，也不提供 lease/CAS 的 Run 恢复保证。非法旧状态仍应显式报错，不可静默映射为目标状态。
+
 ## 相关
 
 - [[session]]（Session.status 用本状态机）
@@ -114,4 +127,7 @@ class PendingApproval:
 - [[state]]（状态机，FAILED 标记崩溃，恢复 = 重新调模型）
 - [[policy]]（审批挂起 → WAITING_INPUT）
 - [[会话总览]]
+- [[storage/run_store]]
+- [[storage/checkpoint_store]]
+- [[runtime/运行总览]]
 - [[会话总览]]

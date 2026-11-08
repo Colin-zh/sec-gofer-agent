@@ -46,7 +46,7 @@ class VectorStore(Protocol):
     async def search(
         self, query: str, top_k: int = 5, *, type: str | None = None,
         scopes: tuple[str, ...] | None = None, source: str | None = None,
-        session_id: str | None = None, corpus: str | None = None,
+        session_id: str | None = None, corpora: tuple[str, ...] | None = None,
         document_id: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
     #   scopes=("alice",) → WHERE scope IN ('alice')；None=不过滤；()=ValueError
@@ -59,7 +59,7 @@ class VectorStore(Protocol):
     async def recent(
         self, top_k: int = 5, *, type: str | None = None,
         scopes: tuple[str, ...] | None = None, source: str | None = None,
-        session_id: str | None = None, corpus: str | None = None,
+        session_id: str | None = None, corpora: tuple[str, ...] | None = None,
         document_id: str | None = None, transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
         # 时间召回：ORDER BY updated_at DESC，score=0（纯排名，供 [[branch]] 的 TimeBranch）

@@ -88,6 +88,6 @@ def split_text(text: str, chunk_size: int) -> list[str]: ...
 
 ## 相关
 
-- [[knowledge]]（入库分块）
+- [[cognition/knowledge/知识总览]]（入库分块）
 - [[episodic]]（消息索引分块）
 - [[通用函数总览]]（包 MOC）

@@ -1,0 +1,202 @@
+---
+tags: [runtime, design, runner]
+所属模块: src/sec/runtime/runner.py
+status: implemented
+---
+
+# 运行入口（runner）
+
+> 对应源码：`src/sec/runtime/runner.py`（578 行）
+> 下游：[[runtime/loop]]、[[runtime/assembly]]
+
+## 职责
+
+**一次运行的生命周期**：准备环境 → 调 `run_loop` → 收尾 → 组装 `RunResult`。
+
+```
+run()/run_definition()（本文件）
+   ├── 校验参数（user_id / procedural_context / threshold）
+   ├── 构造 provider + store + context_manager
+   ├── 加载或创建 session（含归属校验）
+   ├── 注册维护监听（memory / procedural）
+   ├── run_loop（turn/step 循环）
+   └── 收尾：session 终态 + 关闭自建 provider + 组装 RunResult
+```
+
+**不负责**：模型—工具策略（[[runtime/loop]]）、资源解析（[[runtime/assembly]]）、
+技能正文加载（[[cognition/skills/技能总览]]）。
+
+## 两个入口
+
+### `run()` —— 底层门面（17 参数）
+
+```python
+async def run(
+    settings: Settings,
+    registry: ToolRegistry,        # 已装配好的工具
+    system_prompt: str,            # 已确定的 instructions
+    task: str,
+    max_steps: int | None = None,
+    bus: EventBus | None = None,
+    provider: ModelProvider | None = None,
+    session_id: str | None = None,
+    store: SessionStore | None = None,
+    context_manager: ContextManager | None = None,
+    memory: Memory | None = None,
+    procedural_context: ProceduralContext | None = None,
+    user_id: str = "local",
+    corpora: tuple[str, ...] | None = None,
+    memory_maintenance_threshold: int | None = None,
+    procedural_maintenance_threshold: int | None = None,
+    cancel: Any = None,
+) -> RunResult:
+```
+
+### `run_definition()` —— 从可序列化定义直接跑（19 参数）
+
+```python
+async def run_definition(
+    definition: AgentDefinition,   # 纯数据（可存 DB）
+    task: str,
+    *,
+    settings: Settings,
+    resolver: ToolResolver,        # 引用 → Tool
+    host: HostResources | None = None,   # skills source
+    builtins: tuple[Tool, ...] = (),
+    extra_tools: tuple[Tool, ...] = (),
+    ...  # 其余同 run()
+) -> RunResult:
+```
+
+**它做的事**：
+
+```python
+resolved = assemble(definition, resolver=resolver, host=host, ...)
+# 定义绑定的技能 → 预加载（仅当 memory.procedural 存在）
+if resolved.selected_skills and has_procedural:
+    procedural_context = replace(..., selected_skills=resolved.selected_skills)
+# 定义绑定的知识库 → 检索范围（优先于调用方传的）
+corpora = resolved.corpora or corpora
+return await run(settings, resolved.registry, resolved.instructions, task, ...)
+```
+
+**为什么要有它**：这是「服务重启后 Agent 不丢」的最后一环——从 DB 读出的
+`AgentDefinition` 一路跑到 `RunResult`，不需要调用方手工搬 4 个参数。
+
+### `RunResult` 的 9 个字段
+
+| 字段 | 用途 |
+| --- | --- |
+| `messages` | 本次完整消息列表 |
+| `final` | 最后一条 assistant 消息（**可能为 None**） |
+| `session_id` | 续跑时传回 `run(session_id=)` |
+| `memory_maintenance` | 自动维护报告 |
+| `procedural_maintenance` | 程序记忆维护报告 |
+| `approval_pending` | 是否停在 `WAITING_INPUT` 等人工审批 |
+| `model_calls` | 全部 LLM 调用记录（含主对话 + 辅助） |
+| `session_totals` | 跨 run 累计用量（DB 持久化） |
+| `cancelled` | 是否被外部中断 |
+
+`aux_usage` property：`model_calls` 里排除 `kind="chat"` 的部分（摘要/抽取/门控/护栏）。
+
+## 关键决策
+
+### 决策 1：`user_id` 是唯一身份入口
+
+```python
+if not user_id.strip():
+    raise ValueError("user_id must be nonempty")
+if procedural_context is not None:
+    if procedural_context.user_id not in (None, user_id):
+        raise ValueError("ProceduralContext.user_id is derived from run(user_id=...)")
+    procedural_context = replace(procedural_context, user_id=user_id)
+```
+
+**一个参数驱动四处隔离**：
+
+| 隔离 | 机制 |
+| --- | --- |
+| 会话归属 | `store.load(session_id, user_id=)` |
+| 记忆 scope | `memory.retrieve(scopes=(user_id,))` |
+| procedural 用户 | `replace(ctx, user_id=user_id)` |
+| 审计事件 | `retrieve_completed.scopes` |
+
+**为什么删掉了旧 `memory_scope` 参数**：它和 `user_id` 重复，还要 `raise` 校验两者相等
+——「需要断言两个参数相等」本身就说明它们不该分开。
+
+### 决策 2：会话加载的三态，绝不覆盖他人数据
+
+```python
+snapshot = await store.load(session_id, user_id=user_id)
+if snapshot is not None:
+    return Session.from_snapshot(snapshot)      # ① 有权 → 恢复
+if await store.load(session_id) is not None:
+    raise ValueError(f"session {session_id!r} is not available")   # ② 存在但无权
+session = Session(id=session_id)                # ③ 不存在 → 创建同 id
+```
+
+| 状态 | 行为 |
+| --- | --- |
+| 有权 | 恢复 |
+| 真的不存在 | 用传入 id 创建（支持预分配 uuid） |
+| 存在但属于别人 | **报错，绝不覆盖** |
+
+**②的文案不区分「不存在」和「无权」**——避免通过 `session_id` 探测他人数据。
+
+### 决策 3：自建 provider 由 runner 关闭（跨 loop 安全）
+
+```python
+owns_provider = provider is None
+provider = provider or _build_provider(settings, on_call=_on_call)
+...
+if owns_provider:
+    await provider.aclose()      # 主路径
+# 早退点走 _finish_early()，同样关闭
+```
+
+**为什么必须有**：`run_sync` 每次 `asyncio.run()` 新建事件循环。provider 的
+`AsyncClient` 连接池绑定创建它的循环——不关闭的话，第二次调用会报
+`Event loop is closed`（实测：连续 3 次 `run_sync` 必现）。
+
+**边界**：调用方传入的 provider **不关**（可能在同一 loop 内复用）；
+`run_sync` 通过 `_run_and_cleanup` 包装，在 loop 销毁前兜底关闭。
+
+### 决策 4：`corpora` 从哪来
+
+```
+运行时不带定义:  run(corpora=("handbook",))            ← 调用方直接给
+运行时带定义:    run_definition(definition)            ← 用 bindings.knowledge 推出的
+两者都有:        resolved.corpora or corpora           ← 定义优先
+```
+
+**为什么定义优先**：知识库绑定是 Agent 的能力边界，调用方不该临时扩大范围。
+
+### 决策 5：维护是监听器，不是循环内调用
+
+```python
+if memory_maintenance_threshold is not None:
+    # 监听 turn_end，按「未整理的完整 turn」计数
+    listeners.enter_context(bus.on(Event.TURN_END, maintain_on_end))
+```
+
+**为什么挂在事件上**：维护只在 `stop_reason == "stop"` 的 turn 之后做——
+被拦/失败的 turn 不该写进长期记忆。写进循环体就得在循环里判断 6 种结束原因。
+
+## 参考分析
+
+| 框架 | 运行入口 | 借鉴点 | 差异 |
+| --- | --- | --- | --- |
+| **OpenAI Agents SDK** | `Runner.run(agent, input)` / `run_sync` | 同步包装 + 一次性结果对象 | 它的 `RunResult` 无 `aux_usage` / `session_totals` |
+| **pydantic-ai** | `agent.run(...)` + `run_sync` | run 级参数覆盖模型 | 它把 model 放 agent，我们放 Settings |
+| **LangGraph** | `graph.invoke(state)` | 显式状态进出 | 它是图执行，无「身份」概念 |
+| **Claude Code** | CLI 入口 | 会话续跑（`--resume`） | 无多租户 |
+
+**共同点**：都有同步 + 异步两个入口（我们在 `Agent` 层做，`run()` 保持纯异步）。
+
+## 相关
+
+- [[runtime/loop]]（循环细节）
+- [[runtime/assembly]]（`run_definition` 用的装配）
+- [[agent/definition]]（可序列化定义）
+- [[session]]（三态加载与归属）
+- [[runtime/hooks]]（`turn_end` 上的维护监听）
