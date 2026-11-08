@@ -448,7 +448,7 @@ def span(
     """给业务代码打点（显式 bus 或当前 run 的 bus）。
 
         # 同步工具（**attrs 是任意 kwarg，惯例是「复现这一步所需的最小信息」）
-        with span("read_source", path=path):
+        with span("read_source", target=path):
             ...
 
         # 异步工具

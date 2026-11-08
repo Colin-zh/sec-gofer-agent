@@ -18,7 +18,7 @@ def main() -> None:
 
     # ② 第一轮
     first = agent.run_sync(
-        "我叫 Colin，我的项目叫 sec-gofer-agent。",
+        "我叫 Howl，我的项目叫 sec-gofer-agent。",
         settings=settings,
         store=store,  # ← 关键
     )

@@ -22,7 +22,7 @@ store = SessionStore("in_memory")        # ← 关键：自己持有
 agent = Agent(name="assistant", instructions="你是一个助手，记住用户告诉你的事。")
 
 # 第一轮
-first = agent.run_sync("我叫 Colin，我的项目叫 sec-gofer-agent。", settings=settings, store=store)
+first = agent.run_sync("我叫 Howl，我的项目叫 sec-gofer-agent。", settings=settings, store=store)
 print(first.session_id)
 
 # 第二轮：传回 session_id

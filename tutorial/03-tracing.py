@@ -17,7 +17,9 @@ async def scan(path: str) -> str:
 
     from sec.observability import span
 
-    async with span("read_source", path=path):
+    # target= 是我自己起的名字（**attrs 随便起），
+    # 故意和工具参数 path 不同 —— 让你看清「span 的 attrs 不是工具入参」。
+    async with span("read_source", target=path):
         # 异步工具里的同步 IO 要丢线程池（否则阻塞事件循环）
         text = await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
     async with span("rule_scan"):
