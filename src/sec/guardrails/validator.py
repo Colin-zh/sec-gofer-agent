@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sec.agent.hooks import Event
+from sec.runtime.hooks import Event
 
 OnFailAction = Literal["reject", "fix", "refrain", "noop", "ask"]
 

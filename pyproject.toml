@@ -64,6 +64,7 @@ select = ["E", "F", "I", "N", "UP", "B", "ASYNC"]
 # 运行时由 PEP 562 __getattr__ 提供，因此这些 import 在 ruff 视角是"未使用"。
 "src/sec/__init__.py" = ["F401"]
 "src/sec/agent/__init__.py" = ["F401"]
+"src/sec/runtime/__init__.py" = ["F401"]
 
 [tool.pyright]
 include = ["src"]

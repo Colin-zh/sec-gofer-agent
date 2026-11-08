@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from sec.agent.hooks import Event
 from sec.guardrails.validator import ValidationResult, Validator
+from sec.runtime.hooks import Event
 
 _DEFAULT_PROFANITY = {
     "fuck",

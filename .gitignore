@@ -53,6 +53,8 @@ htmlcov/
 
 # Dev-only / not-yet-settled content
 PLAN.md
+!docs/notes/SecGoferAgent/agent/plan.md
+!docs/notes/SecGoferAgent/runtime/plan.md
 TODO.md
 ARCHITECTURE.md
 .obsidian/

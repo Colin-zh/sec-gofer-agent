@@ -165,8 +165,28 @@ class SessionStoreProtocol(Protocol):
     ) -> int: ...
 
 
+def _database_from_env() -> Database:
+    """按 `SEC_DATABASE_URL` 建 Database（显式传入优先，见 SessionStore.__init__）。
+
+    延迟 import `Settings`：storage 是底层包，不在模块顶层依赖 config。
+    """
+    from sec.config.settings import Settings
+
+    url = Settings.from_env().database_url
+    if not url:
+        raise ValueError(
+            "database backend requires a Database: pass "
+            "SessionStore('database', Database(url)) or set SEC_DATABASE_URL"
+        )
+    return Database(url)
+
+
 class SessionStore:
-    """门面：统一入口，按 backend 委托给具体实现。"""
+    """门面：统一入口，按 backend 委托给具体实现。
+
+    `SessionStore("database")` 不传 `database` 时读 `SEC_DATABASE_URL`
+    （显式传入优先于环境配置）。
+    """
 
     def __init__(
         self,
@@ -176,8 +196,9 @@ class SessionStore:
         if backend == "in_memory":
             self._store: SessionStoreProtocol = InMemorySessionStore()
         elif backend == "database":
+            # 优先级：显式传入 > 环境配置（SEC_DATABASE_URL）> 报错
             if database is None:
-                raise ValueError("database backend requires a Database")
+                database = _database_from_env()
             self._store = DatabaseSessionStore(database)
         else:
             raise ValueError(f"unsupported backend: {backend!r}")
@@ -626,11 +647,22 @@ def _check_expected_metadata(
 
 
 def create_store(settings: Any, backend: str | None = None) -> SessionStore:
-    """从 Settings 创建会话存储（工厂）。"""
+    """从 Settings 创建会话存储（工厂）。
+
+    **每次调用都新建实例**（无进程级缓存）：`in_memory` 后端因此不跨 run 保留历史——
+    要续跑请自己持有一个 `SessionStore` 传进 `run(store=...)`。
+
+    `database` 后端的数据在库里，续跑靠 `database_url` 而非实例。
+    """
     kind = backend or getattr(settings, "storage_backend", "in_memory")
-    if kind == "database":
-        url = getattr(settings, "database_url", None) or "sqlite+aiosqlite:///:memory:"
-        return SessionStore("database", Database(url))
     if kind == "in_memory":
         return SessionStore("in_memory")
+    if kind == "database":
+        url = getattr(settings, "database_url", None)
+        if not url:
+            raise ValueError(
+                "storage_backend='database' requires SEC_DATABASE_URL "
+                "(or pass backend/database explicitly)"
+            )
+        return SessionStore("database", Database(url))
     raise ValueError(f"unsupported backend: {kind!r}")

@@ -17,9 +17,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sec.agent.hooks import EventBus
 from sec.observability.metrics import MetricsRegistry, _attach_metrics
 from sec.observability.tracing import TraceRecorder, _attach_tracing
+from sec.runtime.hooks import EventBus
 
 _UNSET: Any = object()
 

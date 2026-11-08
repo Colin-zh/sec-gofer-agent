@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sec.cognition.semantic import MemoryEntry
+from sec.cognition.memory.semantic import MemoryEntry
 
 
 @dataclass(frozen=True, slots=True)

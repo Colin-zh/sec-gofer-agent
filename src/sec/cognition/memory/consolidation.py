@@ -9,9 +9,9 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sec.cognition.conflict import ConflictResolver
-from sec.cognition.gate import MemoryGate
-from sec.cognition.semantic import MemoryEntry, SemanticStore, SemanticType
+from sec.cognition.memory.conflict import ConflictResolver
+from sec.cognition.memory.gate import MemoryGate
+from sec.cognition.memory.semantic import MemoryEntry, SemanticStore, SemanticType
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import AnyMessage, Message

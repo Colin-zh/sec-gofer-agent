@@ -1,20 +1,29 @@
-"""记忆门面：统一入口（事实记忆 + 程序记忆）。"""
+"""Memory 门面：事实记忆（检索 / 整理 / 维护）+ 可选程序记忆。
+
+同一对象可以服务多个用户；用户 scope 随操作传入，不在共享对象中保存可变状态。
+"""
 
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, replace
-from typing import Any, Literal, cast
+from dataclasses import replace
+from typing import Any, cast
 
-from sec.cognition.conflict import ConflictResolver
-from sec.cognition.consolidation import ConsolidationResult, MemoryConsolidator
-from sec.cognition.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
 from sec.cognition.evidence import EvidenceBundle, EvidenceRef
-from sec.cognition.gate import MemoryGate
+from sec.cognition.memory.conflict import ConflictResolver
+from sec.cognition.memory.consolidation import ConsolidationResult, MemoryConsolidator
+from sec.cognition.memory.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
+from sec.cognition.memory.gate import MemoryGate
+from sec.cognition.memory.maintenance import (
+    _MAX_EPISODE_CHARS,
+    MaintenanceResult,
+    MaintenanceTurnResult,
+    MemoryMaintenanceError,
+)
+from sec.cognition.memory.semantic import MemoryEntry, MemoryHit, SemanticStore
 from sec.cognition.procedural import ProceduralStore
-from sec.cognition.semantic import MemoryEntry, MemoryHit, SemanticStore
-from sec.exceptions.errors import KeywordSyncError, SecError
+from sec.exceptions.errors import KeywordSyncError
 from sec.llm.base import ModelProvider
 from sec.llm.embedding import Embedder
 from sec.messages.message import AnyMessage
@@ -26,39 +35,6 @@ from sec.storage.models import EpisodicRow, SemanticRow
 from sec.storage.session_store import SessionEntry, SessionStore
 from sec.storage.vector_store import Vector, create_vector_store
 from sec.utils.text import split_text
-
-_MAX_EPISODE_CHARS = 8000  # 超长消息分段阈值（字符，约 4000 token，对齐 embedding 输入上限）
-
-
-@dataclass(frozen=True, slots=True)
-class MaintenanceTurnResult:
-    """单个完整 turn 已提交的索引和整理明细。"""
-
-    start_entry_id: str
-    end_entry_id: str
-    indexed: int
-    consolidation: ConsolidationResult
-
-
-@dataclass(frozen=True, slots=True)
-class MaintenanceResult:
-    """本次维护的来源范围、已提交结果与显式失败信息。"""
-
-    session_id: str
-    scope: str
-    turns: tuple[MaintenanceTurnResult, ...] = ()
-    status: Literal["ok", "failed"] = "ok"
-    failed_entry_id: str | None = None
-    stage: str | None = None
-    error: str | None = None
-
-
-class MemoryMaintenanceError(SecError):
-    """维护中止；result 保留此前成功提交的 turn，cause 保留原异常。"""
-
-    def __init__(self, result: MaintenanceResult) -> None:
-        self.result = result
-        super().__init__(result.error)
 
 
 class Memory:
@@ -117,7 +93,7 @@ class Memory:
         top_k: int = 5,
         *,
         scopes: tuple[str, ...],
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
     ) -> EvidenceBundle:
         """读方向：gate 门控 → 检索策略 → 跨源融合 → 按来源加权 → 聚合为证据。
 
@@ -128,6 +104,11 @@ class Memory:
             raise ValueError("memory scopes must not be empty")
         if any(not s.strip() for s in scopes):
             raise ValueError("memory scopes must be nonempty strings")
+        if corpora is not None:
+            if not corpora:
+                raise ValueError("memory corpora must not be empty")
+            if any(not c.strip() for c in corpora):
+                raise ValueError("memory corpora must be nonempty strings")
         decision = await self._gate.decide(query)
         if not decision.retrieve:
             return EvidenceBundle(status="empty")
@@ -135,7 +116,7 @@ class Memory:
         hits = await self._retriever.retrieve(
             decision.query,
             top_k=top_k * 2,
-            filters=SearchFilters(scopes=scopes, corpus=corpus),
+            filters=SearchFilters(scopes=scopes, corpora=corpora),
         )
         if not hits:
             return EvidenceBundle(status="empty")
@@ -283,9 +264,6 @@ class Memory:
         session.version = version
         session.entries[end.id] = replace(end, message=replace(end.message, metadata=metadata))
         return MaintenanceTurnResult(start_entry_id, end.id, len(records), result)
-
-
-_SOURCE_WEIGHTS_DEFAULT: dict[str, float] = {}
 
 
 def _rerank_by_source(hits: list[SearchHit], weights: dict[str, float]) -> list[SearchHit]:

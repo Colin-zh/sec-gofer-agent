@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from sec.agent.hooks import Event
 from sec.guardrails.policy import ApprovalPolicy, ReadOnlyApprovalPolicy
 from sec.guardrails.validator import ValidationResult, Validator
+from sec.runtime.hooks import Event
 from sec.tools.tool import ToolAnnotations
 
 

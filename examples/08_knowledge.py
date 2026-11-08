@@ -50,7 +50,7 @@ async def main() -> None:
     print("\n=== 检索知识 ===")
     retriever = Retriever(sources=[kb], strategy=RRFFusion(VectorBranch(kb)))
     hits = await retriever.retrieve(
-        "发布前要检查什么？", top_k=3, filters=SearchFilters(corpus="project-handbook")
+        "发布前要检查什么？", top_k=3, filters=SearchFilters(corpora=("project-handbook",))
     )
     for h in hits:
         print(
@@ -62,7 +62,7 @@ async def main() -> None:
     print("\n=== 版本归档 v1 → v2 ===")
     await kb.version("handbook", "v2", scopes=("public",))
     after = await retriever.retrieve(
-        "发布前要检查什么？", top_k=5, filters=SearchFilters(corpus="project-handbook")
+        "发布前要检查什么？", top_k=5, filters=SearchFilters(corpora=("project-handbook",))
     )
     print(f"归档后检索：{len(after)} 条（旧版本已失效）")
 

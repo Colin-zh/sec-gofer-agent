@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from sec.agent import (
         Agent,
+        AgentBindings,
+        AgentDefinition,
         Block,
         Event,
         EventBus,
@@ -38,13 +40,6 @@ if TYPE_CHECKING:
         deny,
         run,
     )
-    from sec.agent.context import (
-        CharCountEstimator,
-        ContextBudget,
-        ContextManager,
-        LlmSummarizer,
-        TruncatingSummarizer,
-    )
     from sec.config import Settings
     from sec.llm import ModelProvider, OpenAIProvider
     from sec.messages import Message, SessionTotals, SummaryMessage, Usage
@@ -53,6 +48,13 @@ if TYPE_CHECKING:
         TraceRecorder,
         attach,
         span,
+    )
+    from sec.runtime.context import (
+        CharCountEstimator,
+        ContextBudget,
+        ContextManager,
+        LlmSummarizer,
+        TruncatingSummarizer,
     )
     from sec.session import Session, SessionStatus
     from sec.storage import (
@@ -67,21 +69,25 @@ if TYPE_CHECKING:
 _LAZY: dict[str, str] = {
     # agent 运行时（重：llm / sqlalchemy）
     "Agent": "sec.agent.agent",
-    "run": "sec.agent.runner",
-    "approve": "sec.agent.runner",
-    "deny": "sec.agent.runner",
-    "RunResult": "sec.agent.runner",
-    "Block": "sec.agent.hooks",
-    "Event": "sec.agent.hooks",
-    "EventBus": "sec.agent.hooks",
-    "Plan": "sec.agent.plan",
-    "PlanStep": "sec.agent.plan",
+    "AgentDefinition": "sec.agent.definition",
+    "AgentBindings": "sec.agent.bindings",
+    "run": "sec.runtime.runner",
+    "run_definition": "sec.runtime.runner",
+    "DefaultToolResolver": "sec.runtime.resolver",
+    "approve": "sec.runtime.runner",
+    "deny": "sec.runtime.runner",
+    "RunResult": "sec.runtime.runner",
+    "Block": "sec.runtime.hooks",
+    "Event": "sec.runtime.hooks",
+    "EventBus": "sec.runtime.hooks",
+    "Plan": "sec.runtime.plan",
+    "PlanStep": "sec.runtime.plan",
     # 上下文管理
-    "ContextManager": "sec.agent.context",
-    "ContextBudget": "sec.agent.context",
-    "CharCountEstimator": "sec.agent.context",
-    "LlmSummarizer": "sec.agent.context",
-    "TruncatingSummarizer": "sec.agent.context",
+    "ContextManager": "sec.runtime.context",
+    "ContextBudget": "sec.runtime.context",
+    "CharCountEstimator": "sec.runtime.context",
+    "LlmSummarizer": "sec.runtime.context",
+    "TruncatingSummarizer": "sec.runtime.context",
     # 配置
     "Settings": "sec.config",
     # 模型

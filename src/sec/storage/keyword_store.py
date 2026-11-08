@@ -186,11 +186,18 @@ class SqliteKeywordIndex:
             where += f" AND scope IN ({names})"
             for i, value in enumerate(filters.scopes):
                 params[f"sc{i}"] = value
+        # corpora 多值（IN）：一个 Agent 绑定多个知识库时必需
+        if filters.corpora is not None:
+            if not filters.corpora:
+                raise ValueError("corpora must not be empty")
+            names = ", ".join(f":cp{i}" for i in range(len(filters.corpora)))
+            where += f" AND corpus IN ({names})"
+            for i, value in enumerate(filters.corpora):
+                params[f"cp{i}"] = value
         for col, val in (
             ("type", filters.type),
             ("source", filters.source),
             ("session_id", filters.session_id),
-            ("corpus", filters.corpus),
             ("document_id", filters.document_id),
         ):
             if val is not None:
@@ -296,11 +303,18 @@ class PostgresKeywordIndex:
             where += f" AND scope IN ({names})"
             for i, value in enumerate(filters.scopes):
                 params[f"sc{i}"] = value
+        # corpora 多值（IN）：一个 Agent 绑定多个知识库时必需
+        if filters.corpora is not None:
+            if not filters.corpora:
+                raise ValueError("corpora must not be empty")
+            names = ", ".join(f":cp{i}" for i in range(len(filters.corpora)))
+            where += f" AND corpus IN ({names})"
+            for i, value in enumerate(filters.corpora):
+                params[f"cp{i}"] = value
         for col, val in (
             ("type", filters.type),
             ("source", filters.source),
             ("session_id", filters.session_id),
-            ("corpus", filters.corpus),
             ("document_id", filters.document_id),
         ):
             if val is not None:

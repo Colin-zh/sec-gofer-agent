@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from sec.cognition.episodic import EpisodicHit
-from sec.cognition.semantic import MemoryHit
+if TYPE_CHECKING:  # 解循环：memory 包在初始化时会反向导入本模块（见 memory/api.py）
+    from sec.cognition.memory.episodic import EpisodicHit
+    from sec.cognition.memory.semantic import MemoryHit
 
 EvidenceStatus = Literal["ok", "empty", "failed"]
 

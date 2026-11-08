@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from sec.agent.hooks import Event
 from sec.guardrails.builtins.llm_validator import LLMValidator
 from sec.guardrails.validator import ValidationResult
+from sec.runtime.hooks import Event
 
 
 class UnusualPrompt(LLMValidator):

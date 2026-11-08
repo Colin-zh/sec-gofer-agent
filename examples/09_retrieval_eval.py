@@ -12,9 +12,9 @@ import asyncio
 import hashlib
 import math
 
-from sec.cognition.api import Memory
-from sec.cognition.episodic import EpisodicRecord
-from sec.cognition.semantic import MemoryEntry
+from sec.cognition.memory.api import Memory
+from sec.cognition.memory.episodic import EpisodicRecord
+from sec.cognition.memory.semantic import MemoryEntry
 from sec.messages.message import Message
 from sec.retrieval import Retriever, SearchFilters
 from sec.storage.engine import Database

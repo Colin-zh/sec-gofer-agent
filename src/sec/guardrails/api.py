@@ -12,7 +12,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from sec.agent.hooks import Block, Event, EventBus
 from sec.guardrails.builtins import LLMValidator
 from sec.guardrails.builtins.tool_call_approval import ToolCallApproval
 from sec.guardrails.policy import ApprovalPolicy, ReadOnlyApprovalPolicy
@@ -21,6 +20,7 @@ from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.content import TextContent
 from sec.messages.message import AssistantMessage, Message
+from sec.runtime.hooks import Block, Event, EventBus
 
 
 @dataclass(frozen=True, slots=True)

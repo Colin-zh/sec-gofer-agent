@@ -3,22 +3,30 @@
 事实检索/写入门面 + 行为资源发现/加载门面。
 """
 
-from sec.cognition.api import (
+from sec.cognition.evidence import EvidenceBundle, EvidenceRef
+from sec.cognition.knowledge import Document, Knowledge, KnowledgeChunk, KnowledgeHit
+from sec.cognition.memory.api import (
     MaintenanceResult,
     MaintenanceTurnResult,
     Memory,
     MemoryMaintenanceError,
 )
-from sec.cognition.conflict import ConflictResolution, ConflictResolver
-from sec.cognition.consolidation import (
+from sec.cognition.memory.conflict import ConflictResolution, ConflictResolver
+from sec.cognition.memory.consolidation import (
     ConsolidationEntry,
     ConsolidationResult,
     MemoryConsolidator,
 )
-from sec.cognition.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
-from sec.cognition.evidence import EvidenceBundle, EvidenceRef
-from sec.cognition.gate import MemoryGate, MemoryGateDecision, WriteGateDecision
-from sec.cognition.knowledge import Document, Knowledge, KnowledgeChunk, KnowledgeHit
+from sec.cognition.memory.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
+from sec.cognition.memory.gate import MemoryGate, MemoryGateDecision, WriteGateDecision
+from sec.cognition.memory.semantic import (
+    Confidence,
+    MemoryEntry,
+    MemoryHit,
+    MemorySource,
+    SemanticStore,
+    SemanticType,
+)
 from sec.cognition.procedural import (
     PLATFORM_SCOPE,
     ExecutionRules,
@@ -38,14 +46,6 @@ from sec.cognition.procedural import (
     Skill,
     SkillSource,
     UserProfile,
-)
-from sec.cognition.semantic import (
-    Confidence,
-    MemoryEntry,
-    MemoryHit,
-    MemorySource,
-    SemanticStore,
-    SemanticType,
 )
 from sec.storage.repo_store import RepoStore
 

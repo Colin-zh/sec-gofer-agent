@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from sec.agent.hooks import Event, EventBus, current_tool
+from sec.runtime.hooks import Event, EventBus, current_tool
 from sec.utils.id import new_span_id
 from sec.utils.redact import redact_mapping
 

@@ -18,17 +18,24 @@ from sec.tools.tool import Tool, tool
 
 @runtime_checkable
 class SkillMeta(Protocol):
-    """技能元数据的最小契约（`Skill` 满足）。"""
+    """技能元数据的最小契约（`Skill` 满足）。
 
-    name: str
-    description: str
+    用 `@property` 而非裸字段：`Skill` 是 `frozen=True` 的 dataclass（字段只读），
+    裸字段声明的是可读写属性，pyright 会判定不兼容。
+    """
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def description(self) -> str: ...
 
 
 @runtime_checkable
 class SkillBlock(Protocol):
     """技能正文的最小契约（`ProceduralBlock` 满足）。"""
 
-    content: str
+    @property
+    def content(self) -> str: ...
 
 
 @runtime_checkable

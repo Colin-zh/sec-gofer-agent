@@ -68,12 +68,25 @@ class OpenAIProvider:
         self._max_output_tokens = max_output_tokens
         self._max_retries = max_retries
         self._on_call = on_call
-        self._client = AsyncOpenAI(
+        self._client_options: dict[str, Any] = dict(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
             max_retries=0,  # 关闭 SDK 内置重试，由 sec.llm.retry 统一控制并计数
         )
+
+    @property
+    def _client(self) -> Any:
+        """懒创建 `AsyncOpenAI`：绑定**当次**事件循环。
+
+        `run_sync` 每次新建 loop，若 client 在 `__init__` 就建好，会绑定到
+        第一个 loop——第二次调用时连接池跨 loop 复用 → `Event loop is closed`。
+        """
+        client = self.__dict__.get("_client_instance")
+        if client is None:
+            client = AsyncOpenAI(**self._client_options)
+            self.__dict__["_client_instance"] = client
+        return client
 
     async def complete(
         self,
@@ -200,7 +213,9 @@ class OpenAIProvider:
 
     async def aclose(self) -> None:
         """关闭客户端，释放连接池。"""
-        await self._client.close()
+        client = self.__dict__.pop("_client_instance", None)
+        if client is not None:
+            await client.close()
 
 
 def _to_openai_messages(messages: Sequence[AnyMessage]) -> list[dict[str, Any]]:

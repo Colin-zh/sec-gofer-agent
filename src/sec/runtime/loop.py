@@ -17,9 +17,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 
-from sec.agent.context import ContextManager
-from sec.agent.hooks import Block, Event, EventBus, bind_current_tool
-from sec.cognition.api import Memory
+from sec.cognition.memory.api import Memory
 from sec.cognition.procedural import Procedural, ProceduralContext
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
 from sec.messages.content import ToolUseContent
@@ -30,6 +28,8 @@ from sec.messages.message import (
     Message,
     ToolResultMessage,
 )
+from sec.runtime.context import ContextManager
+from sec.runtime.hooks import Block, Event, EventBus, bind_current_tool
 from sec.session.session import Session
 from sec.storage.session_store import SessionStore
 from sec.tools.registry import ToolRegistry
@@ -52,6 +52,7 @@ async def run_loop(
     procedural: Procedural | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
+    corpora: tuple[str, ...] | None = None,
     cancel: Any = None,
 ) -> list[AnyMessage]:
     """双层循环（实时建树）。
@@ -109,7 +110,7 @@ async def run_loop(
             snapshot = await procedural.load(procedural_context or ProceduralContext())
 
         # 检索证据（每 turn 前一次，临时上下文，不落盘）
-        evidence = await _retrieve_evidence(bus, memory, turn_prompt, (user_id,))
+        evidence = await _retrieve_evidence(bus, memory, turn_prompt, (user_id,), corpora)
 
         steps = 0
         end_reason = "max_steps"
@@ -336,6 +337,7 @@ async def _retrieve_evidence(
     memory: Memory | None,
     query: str,
     scopes: tuple[str, ...],
+    corpora: tuple[str, ...] | None = None,
 ) -> list[EvidenceMessage]:
     """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。
 
@@ -348,7 +350,7 @@ async def _retrieve_evidence(
     await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
     start = time.monotonic()
     try:
-        result = await memory.retrieve(query, scopes=scopes)
+        result = await memory.retrieve(query, scopes=scopes, corpora=corpora)
         status = result.status
         all_refs = [*result.knowledge, *result.refs]
         ids = (

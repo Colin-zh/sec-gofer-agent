@@ -43,7 +43,7 @@ class VectorStoreBacked:
             type=filters.type,
             source=filters.source,
             session_id=filters.session_id,
-            corpus=filters.corpus,
+            corpora=filters.corpora,
             document_id=filters.document_id,
         )
         return [
@@ -74,7 +74,7 @@ class VectorStoreBacked:
             type=filters.type,
             source=filters.source,
             session_id=filters.session_id,
-            corpus=filters.corpus,
+            corpora=filters.corpora,
             document_id=filters.document_id,
         )
         return [

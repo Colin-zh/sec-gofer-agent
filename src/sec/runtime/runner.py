@@ -13,15 +13,8 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from typing import Any
 
-from sec.agent.context import (
-    CharCountEstimator,
-    ContextBudget,
-    ContextManager,
-    LlmSummarizer,
-)
-from sec.agent.hooks import Block, Event, EventBus, HookContext, TurnEndEvent
-from sec.agent.loop import run_loop
-from sec.cognition.api import MaintenanceResult, Memory, MemoryMaintenanceError
+from sec.agent.definition import AgentDefinition
+from sec.cognition.memory.api import MaintenanceResult, Memory, MemoryMaintenanceError
 from sec.cognition.procedural import (
     Procedural,
     ProceduralContext,
@@ -37,11 +30,21 @@ from sec.llm.openai_provider import OpenAIProvider
 from sec.messages.message import AnyMessage, AssistantMessage, Message, ToolResultMessage
 from sec.observability.metering import UsageLedger
 from sec.observability.tracing import bind_bus
+from sec.runtime.assembly import HostResources, assemble
+from sec.runtime.context import (
+    CharCountEstimator,
+    ContextBudget,
+    ContextManager,
+    LlmSummarizer,
+)
+from sec.runtime.hooks import Block, Event, EventBus, HookContext, TurnEndEvent
+from sec.runtime.loop import run_loop
+from sec.runtime.resolver import ToolResolver
 from sec.session.session import Session
 from sec.session.state import PendingApproval, SessionStatus
 from sec.storage.session_store import SessionStore, SessionTotals, create_store
 from sec.tools.registry import ToolRegistry
-from sec.tools.tool import ToolContext
+from sec.tools.tool import Tool, ToolContext
 from sec.utils.id import new_id
 from sec.utils.logging import bind, configure
 
@@ -80,6 +83,7 @@ async def run(
     memory: Memory | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
+    corpora: tuple[str, ...] | None = None,
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
     cancel: Any = None,
@@ -90,6 +94,7 @@ async def run(
     session_id 有则恢复会话历史，无则新建；返回 result.session_id 供续跑。
     context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
     user_id 是唯一身份入口：会话归属 + 记忆 scope + procedural 用户全部由它派生。
+    corpora 限定知识库范围（`AgentBindings.knowledge` 装配后由这里传入）。
     memory 显式传入时，每 turn 前检索记忆证据注入 context（不落盘）。
     memory.procedural（可选）传入时，每 turn 加载规则/技能到 system 上下文。
     行为维护仅在显式提供 maintainer、context 与正整数 threshold 时自动执行。
@@ -132,6 +137,9 @@ async def run(
         ledger.record(record)
         await bus.dispatch(Event.model_call(record))
 
+    # 自建的 provider 由本函数负责关闭（否则 run_sync 反复调用时
+    # 首个 loop 关闭后，AsyncClient.__del__ 会抛 Event loop is closed）
+    owns_provider = provider is None
     provider = provider or _build_provider(settings, on_call=_on_call)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
     store = store or create_store(settings)
@@ -159,7 +167,9 @@ async def run(
     # Input（可替换输入）
     decision = await bus.dispatch(Event.input(text=task))
     if isinstance(decision, Block):
-        return RunResult(messages=[], session_id=session.id)
+        return await _finish_early(
+            RunResult(messages=[], session_id=session.id), provider, owns_provider
+        )
     if decision is not None:
         task = decision.text
 
@@ -171,7 +181,9 @@ async def run(
         )
     )
     if isinstance(decision, Block):
-        return RunResult(messages=[], session_id=session.id)
+        return await _finish_early(
+            RunResult(messages=[], session_id=session.id), provider, owns_provider
+        )
     if decision is not None:
         system_prompt = decision.system_prompt
 
@@ -285,6 +297,7 @@ async def run(
                 procedural=procedural,
                 procedural_context=procedural_context,
                 user_id=user_id,
+                corpora=corpora,
                 cancel=cancel,
             )
     except asyncio.CancelledError:
@@ -315,7 +328,7 @@ async def run(
             final = m
             break
 
-    return RunResult(
+    result = RunResult(
         messages=messages,
         final=final,
         session_id=session.id,
@@ -326,6 +339,18 @@ async def run(
         session_totals=await store.load_totals(session.id, user_id=user_id),
         cancelled=was_cancelled,
     )
+    if owns_provider:
+        await provider.aclose()
+    return result
+
+
+async def _finish_early(
+    result: RunResult, provider: ModelProvider, owns_provider: bool
+) -> RunResult:
+    """早退路径也要关掉自建 provider（否则异步客户端泄漏到下一次 loop）。"""
+    if owns_provider:
+        await provider.aclose()
+    return result
 
 
 async def _load_or_create_session(
@@ -462,3 +487,92 @@ def _build_provider(settings: Settings, on_call: Any = None) -> ModelProvider:
             on_call=on_call,
         )
     raise ValueError(f"unsupported provider: {settings.provider!r}")
+
+
+async def run_definition(
+    definition: AgentDefinition,
+    task: str,
+    *,
+    settings: Settings,
+    resolver: ToolResolver,
+    host: HostResources | None = None,
+    builtins: tuple[Tool, ...] = (),
+    extra_tools: tuple[Tool, ...] = (),
+    memory: Memory | None = None,
+    procedural_context: ProceduralContext | None = None,
+    user_id: str = "local",
+    corpora: tuple[str, ...] | None = None,
+    bus: EventBus | None = None,
+    provider: ModelProvider | None = None,
+    session_id: str | None = None,
+    store: SessionStore | None = None,
+    context_manager: ContextManager | None = None,
+    memory_maintenance_threshold: int | None = None,
+    procedural_maintenance_threshold: int | None = None,
+    cancel: Any = None,
+) -> RunResult:
+    """从**可序列化的 `AgentDefinition`** 直接跑一次（装配 + 执行）。
+
+    这是「服务重启后 Agent 不丢」的完整闭环：
+
+    ```python
+    payload = json.loads(row.payload)            # 从 DB 读
+    definition = _decode(payload)                # 你的反序列化
+    result = await run_definition(
+        definition, "审查退款逻辑",
+        settings=settings, resolver=DefaultToolResolver(),
+        host=HostResources(skills=procedural.skills),
+        memory=memory, user_id="alice",
+    )
+    ```
+
+    装配结果自动接线：
+
+    - `bindings.tools` → registry
+    - `bindings.skills` → 自动生成 `load_skill` + `selected_skills`
+      （`load_mode="preload"` 的进预加载）
+    - `bindings.knowledge` → `corpora`
+    - `bindings.handoffs` → 待 P4-3（当前忽略，装配层不消费）
+
+    显式 `corpora=` / `procedural_context=` 优先于装配结果吗？**不**：
+    定义里绑定的知识库/技能是 Agent 的能力边界，调用方不该覆盖——
+    想调整请改定义。
+    """
+    resolved = assemble(
+        definition,
+        resolver=resolver,
+        host=host,
+        builtins=builtins,
+        extra_tools=extra_tools,
+    )
+
+    # 定义绑定的技能 → 预加载正文（load_mode="preload"）
+    # 只有宿主注入了 `memory.procedural` 才能预加载（正文由 Procedural 加载）；
+    # 仅提供 `HostResources.skills` 时降级为「按需加载」（load_skill 可用）。
+    has_procedural = isinstance(memory, Memory) and memory.procedural is not None
+    if resolved.selected_skills and has_procedural:
+        procedural_context = replace(
+            procedural_context or ProceduralContext(),
+            selected_skills=resolved.selected_skills,
+        )
+    # 定义绑定的知识库 → 检索范围（未绑定则沿用调用方传的）
+    effective_corpora = resolved.corpora or corpora
+
+    return await run(
+        settings,
+        resolved.registry,
+        resolved.instructions,
+        task,
+        bus=bus,
+        provider=provider,
+        session_id=session_id,
+        store=store,
+        context_manager=context_manager,
+        memory=memory,
+        procedural_context=procedural_context,
+        user_id=user_id,
+        corpora=effective_corpora,
+        memory_maintenance_threshold=memory_maintenance_threshold,
+        procedural_maintenance_threshold=procedural_maintenance_threshold,
+        cancel=cancel,
+    )

@@ -1,10 +1,8 @@
-"""agent 包 —— Agent 及其运行时。
+"""agent 包 —— Agent 编程对象、纯声明与资源绑定。
 
-对外导出：运行编排（run / RunResult）、主循环（run_loop）、hook（Event / EventBus / Block）、
-上下文管理（ContextManager / ContextBudget / TokenEstimator / Summarizer）。
-
-**懒加载**：`Event` / `EventBus` / `Block` / `Plan` / progress 这类轻量导出立即加载；
-`run` / `run_loop` / `ContextManager` 走 `__getattr__` 延迟加载（依赖 llm / sqlalchemy）。
+运行时（循环 / 事件 / 上下文 / 状态 / 恢复）已迁至 `sec.runtime`；
+本包保留对 `Event` / `EventBus` / `Block` 等常用类型的再导出，
+使 `from sec.agent import Event` 与 `from sec import Event` 继续可用。
 """
 
 from __future__ import annotations
@@ -12,7 +10,8 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-from sec.agent.hooks import (
+# 再导出（保持向后兼容）：这些类型的语义归属 runtime
+from sec.runtime.hooks import (
     AfterCompactEvent,
     BeforeCompactEvent,
     Block,
@@ -21,12 +20,14 @@ from sec.agent.hooks import (
     EventBus,
     HookContext,
 )
-from sec.agent.plan import Plan, PlanStep
-from sec.agent.progress import AgentProgress, ProgressSink, attach_progress
+from sec.runtime.plan import Plan, PlanStep
+from sec.runtime.progress import AgentProgress, ProgressSink, attach_progress
 
 if TYPE_CHECKING:
     from sec.agent.agent import Agent
-    from sec.agent.context import (
+    from sec.agent.bindings import AgentBindings
+    from sec.agent.definition import AgentDefinition
+    from sec.runtime.context import (
         CharCountEstimator,
         CompactResult,
         ContextBudget,
@@ -38,45 +39,34 @@ if TYPE_CHECKING:
         TokenEstimator,
         TruncatingSummarizer,
     )
-    from sec.agent.hooks import (
-        AfterCompactEvent,
-        BeforeCompactEvent,
-        Block,
-        CompactFailedEvent,
-        Event,
-        EventBus,
-        HookContext,
-    )
-    from sec.agent.loop import run_loop
-    from sec.agent.plan import Plan, PlanStep
-    from sec.agent.progress import AgentProgress, ProgressSink, attach_progress
-    from sec.agent.runner import RunResult, approve, deny, run
+    from sec.runtime.loop import run_loop
+    from sec.runtime.runner import RunResult, approve, deny, run
 
 _LAZY: dict[str, str] = {
-    # 名片（依赖 runner → llm）
+    # 声明（轻：无 llm 依赖）
     "Agent": "sec.agent.agent",
-    # 运行时（重：llm / sqlalchemy）
-    "run": "sec.agent.runner",
-    "approve": "sec.agent.runner",
-    "deny": "sec.agent.runner",
-    "RunResult": "sec.agent.runner",
-    "run_loop": "sec.agent.loop",
-    # 上下文管理（重：llm + token 估算）
-    "ContextManager": "sec.agent.context",
-    "ContextBudget": "sec.agent.context",
-    "PressureDecision": "sec.agent.context",
-    "TokenEstimator": "sec.agent.context",
-    "CharCountEstimator": "sec.agent.context",
-    "Summarizer": "sec.agent.context",
-    "TruncatingSummarizer": "sec.agent.context",
-    "LlmSummarizer": "sec.agent.context",
-    "SummaryResult": "sec.agent.context",
-    "CompactResult": "sec.agent.context",
+    "AgentDefinition": "sec.agent.definition",
+    "AgentBindings": "sec.agent.bindings",
+    # 运行时（重：llm / sqlalchemy）—— 路径已迁至 runtime
+    "run": "sec.runtime.runner",
+    "approve": "sec.runtime.runner",
+    "deny": "sec.runtime.runner",
+    "RunResult": "sec.runtime.runner",
+    "run_loop": "sec.runtime.loop",
+    "ContextManager": "sec.runtime.context",
+    "ContextBudget": "sec.runtime.context",
+    "PressureDecision": "sec.runtime.context",
+    "TokenEstimator": "sec.runtime.context",
+    "CharCountEstimator": "sec.runtime.context",
+    "Summarizer": "sec.runtime.context",
+    "TruncatingSummarizer": "sec.runtime.context",
+    "LlmSummarizer": "sec.runtime.context",
+    "SummaryResult": "sec.runtime.context",
+    "CompactResult": "sec.runtime.context",
 }
 
-
 __all__ = [
-    # 立即加载
+    # 立即加载（再导出）
     "Block",
     "Event",
     "EventBus",

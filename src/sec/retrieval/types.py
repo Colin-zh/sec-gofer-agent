@@ -23,8 +23,20 @@ class SearchFilters:
     type: str | None = None
     source: str | None = None
     session_id: str | None = None
-    corpus: str | None = None
+    # 语料库多值（对齐 scopes）：None=不过滤；("a","b") → WHERE corpus IN (...)
+    # 一个 Agent 绑定多个知识库时必需；() → ValueError。
+    corpora: tuple[str, ...] | None = None
     document_id: str | None = None
+
+    def __post_init__(self) -> None:
+        """空元组是编程错误 —— 在构造点就报，不让它被融合层当「分支失败」吞掉。"""
+        for name, value in (("scopes", self.scopes), ("corpora", self.corpora)):
+            if value is None:
+                continue
+            if not value:
+                raise ValueError(f"{name} must not be empty; pass None to skip filtering")
+            if any(not item.strip() for item in value):
+                raise ValueError(f"{name} must contain nonempty strings")
 
 
 @dataclass(frozen=True, slots=True)

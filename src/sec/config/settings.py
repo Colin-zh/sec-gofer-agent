@@ -71,12 +71,7 @@ class Settings:
     # 存储（P2）
     storage_backend: str = "in_memory"
     database_url: str | None = None
-    # 护栏（P4）
-    guardrails_enabled: bool = True
-    yolo_mode: bool = False
-    # 观测（P4）
-    tracing_enabled: bool = True
-    log_level: str = "INFO"
+    log_level: str = "INFO"  # sec 命名空间日志级别（DEBUG/INFO/WARNING/ERROR）
 
     @classmethod
     def from_env(cls, **overrides: Any) -> Settings:
@@ -151,21 +146,5 @@ class Settings:
                 overrides, "storage_backend", "SEC_STORAGE_BACKEND", "in_memory"
             ),
             database_url=_first(overrides, "database_url", "SEC_DATABASE_URL", None),
-            guardrails_enabled=_as_bool(
-                _first(
-                    overrides,
-                    "guardrails_enabled",
-                    "SEC_GUARDRAILS_ENABLED",
-                    True,
-                )
-            ),
-            yolo_mode=_as_bool(_first(overrides, "yolo_mode", "SEC_YOLO_MODE", False)),
-            tracing_enabled=_as_bool(
-                _first(
-                    overrides,
-                    "tracing_enabled",
-                    "SEC_TRACING_ENABLED",
-                    True,
-                )
-            ),
+            log_level=_first(overrides, "log_level", "SEC_LOG_LEVEL", "INFO"),
         )

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from sec.agent.hooks import Event
 from sec.guardrails.validator import ValidationResult, Validator
+from sec.runtime.hooks import Event
 from sec.utils.redact import SECRET_RE, redact_secrets
 
 

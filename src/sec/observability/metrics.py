@@ -20,7 +20,7 @@ import bisect
 from dataclasses import dataclass, field
 from typing import Any
 
-from sec.agent.hooks import Event, EventBus
+from sec.runtime.hooks import Event, EventBus
 
 # 延迟桶（毫秒）：10ms ~ 30s，覆盖首 token、单次调用、检索耗时
 DEFAULT_BUCKETS_MS: tuple[float, ...] = (

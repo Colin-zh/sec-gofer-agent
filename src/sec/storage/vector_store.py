@@ -74,7 +74,7 @@ class VectorStore(Protocol):
         scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
@@ -97,7 +97,7 @@ class VectorStore(Protocol):
         scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]: ...
@@ -241,7 +241,7 @@ class SqliteVectorStore:
         scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
@@ -253,7 +253,7 @@ class SqliteVectorStore:
             scopes,
             source,
             session_id,
-            corpus,
+            corpora,
             document_id,
             transaction,
         )
@@ -289,7 +289,7 @@ class SqliteVectorStore:
         scopes: tuple[str, ...] | None = None,
         source: str | None = None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
@@ -299,7 +299,7 @@ class SqliteVectorStore:
             scopes=scopes,
             source=source,
             session_id=session_id,
-            corpus=corpus,
+            corpora=corpora,
             document_id=document_id,
             transaction=transaction,
             order_by="updated_at DESC",
@@ -336,7 +336,7 @@ class SqliteVectorStore:
         scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
@@ -345,7 +345,7 @@ class SqliteVectorStore:
             scopes=scopes,
             source=source,
             session_id=session_id,
-            corpus=corpus,
+            corpora=corpora,
             document_id=document_id,
             transaction=transaction,
         )
@@ -366,7 +366,7 @@ class SqliteVectorStore:
         scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
         order_by: str | None = None,
@@ -385,10 +385,12 @@ class SqliteVectorStore:
             if "session_id" not in self._table.c:
                 raise ValueError("session_id filtering requires a session_id column")
             stmt = stmt.where(self._table.c["session_id"] == session_id)
-        if corpus is not None:
+        if corpora is not None:
+            if not corpora:
+                raise ValueError("corpora must not be empty")
             if "corpus" not in self._table.c:
                 raise ValueError("corpus filtering requires a corpus column")
-            stmt = stmt.where(self._table.c["corpus"] == corpus)
+            stmt = stmt.where(self._table.c["corpus"].in_(corpora))
         if document_id is not None:
             if "document_id" not in self._table.c:
                 raise ValueError("document_id filtering requires a document_id column")
@@ -435,7 +437,7 @@ class NativeVectorStore(SqliteVectorStore):
         scopes: tuple[str, ...] | None,
         source: str | None,
         session_id: str | None = None,
-        corpus: str | None = None,
+        corpora: tuple[str, ...] | None = None,
         document_id: str | None = None,
         transaction: AsyncSession | None = None,
     ) -> list[VectorHit]:
@@ -460,10 +462,12 @@ class NativeVectorStore(SqliteVectorStore):
             if "session_id" not in self._table.c:
                 raise ValueError("session_id filtering requires a session_id column")
             stmt = stmt.where(self._table.c["session_id"] == session_id)
-        if corpus is not None:
+        if corpora is not None:
+            if not corpora:
+                raise ValueError("corpora must not be empty")
             if "corpus" not in self._table.c:
                 raise ValueError("corpus filtering requires a corpus column")
-            stmt = stmt.where(self._table.c["corpus"] == corpus)
+            stmt = stmt.where(self._table.c["corpus"].in_(corpora))
         if document_id is not None:
             if "document_id" not in self._table.c:
                 raise ValueError("document_id filtering requires a document_id column")

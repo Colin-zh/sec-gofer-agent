@@ -11,19 +11,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Any
 
-from sec.agent.context import ContextManager
-from sec.agent.hooks import EventBus
-from sec.agent.runner import RunResult
-from sec.agent.runner import run as runner_run
-from sec.cognition.api import Memory
+from sec.cognition.memory.api import Memory
 from sec.cognition.procedural import ProceduralContext
 from sec.config.settings import Settings
 from sec.llm.base import ModelProvider
+from sec.runtime.context import ContextManager
+from sec.runtime.hooks import EventBus
+from sec.runtime.runner import RunResult
+from sec.runtime.runner import run as runner_run
 from sec.storage.session_store import SessionStore
+from sec.tools.builtins import ALL_BUILTINS, READ_ONLY_BUILTINS, resolve_builtins
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import Tool
 
@@ -62,8 +64,11 @@ class Agent:
     name: str  # 唯一标识（handoff 工具名 / 进度标识）
     instructions: str  # system prompt
     description: str = ""  # 一句话能力描述（handoff 时给别的 agent 看）
-    tools: tuple[Tool, ...] = ()  # 可执行工具（函数 / MCP / subagent 统一 Tool）
+    tools: tuple[Tool, ...] = ()  # 自定义工具（函数 / MCP / subagent 统一 Tool）
     handoffs: tuple[Agent, ...] = ()  # 可交接目标
+    # 内置工具默认全加载（read/ls/grep/find/bash/write/edit）。
+    # read_only=True → 只加载只读的（read/ls/grep/find），适合只读场景。
+    read_only: bool = False
 
     def __post_init__(self) -> None:
         _validate_name(self.name)
@@ -72,9 +77,18 @@ class Agent:
             raise NotImplementedError("handoffs 待 P4-3 实现（loop 路由）")
 
     def registry(self, extra_tools: tuple[Tool, ...] = ()) -> ToolRegistry:
-        """把 `tools` + `extra_tools` 组装成 registry（重名报错）。"""
+        """组装 registry：内置工具 + `tools` + `extra_tools`（重名报错）。
+
+        内置工具**默认全部加载**，不需要每次声明：
+            Agent(name="coder", instructions="x")               # 7 个全给
+            Agent(name="qa", instructions="x", read_only=True)  # 只给 read/ls/grep/find
+
+        破坏性的 `bash` / `write` / `edit` 默认可用，但**护栏的审批闸门**会拦住
+        （见 [[agent]] 决策 8）：默认能调 ≠ 默认能乱写。
+        """
+        names = READ_ONLY_BUILTINS if self.read_only else ALL_BUILTINS
         built = ToolRegistry()
-        for tool in (*self.tools, *extra_tools):
+        for tool in (*resolve_builtins(names), *self.tools, *extra_tools):
             built.register(tool)
         return built
 
@@ -87,6 +101,7 @@ class Agent:
         memory: Memory | None = None,
         bus: EventBus | None = None,
         user_id: str = "local",
+        corpora: tuple[str, ...] | None = None,
         session_id: str | None = None,
         store: SessionStore | None = None,
         context_manager: ContextManager | None = None,
@@ -100,7 +115,11 @@ class Agent:
         """组装 registry → 委托 runner.run（不实现执行循环）。
 
         `settings` 承载模型与 `max_steps`；`memory` 是共享基础设施；
-        `user_id` 是唯一身份入口（会话归属 + 记忆 scope 派生）。
+        `user_id` 是唯一身份入口（会话归属 + 记忆 scope 派生）；
+        `corpora` 限定知识库范围（`AgentBindings.knowledge` 装配后传入）。
+
+        **续跑要点**：`session_id=` 只在**复用同一个 `store`** 时才有历史。
+        不传 `store` 时每次 run 都会新建一个 `in_memory` 存储，上次的会话读不到。
         """
         return await runner_run(
             settings,
@@ -115,7 +134,94 @@ class Agent:
             memory=memory,
             procedural_context=procedural_context,
             user_id=user_id,
+            corpora=corpora,
             memory_maintenance_threshold=memory_maintenance_threshold,
             procedural_maintenance_threshold=procedural_maintenance_threshold,
             cancel=cancel,
         )
+
+    def run_sync(
+        self,
+        task: str,
+        *,
+        settings: Settings,
+        memory: Memory | None = None,
+        bus: EventBus | None = None,
+        user_id: str = "local",
+        corpora: tuple[str, ...] | None = None,
+        session_id: str | None = None,
+        store: SessionStore | None = None,
+        context_manager: ContextManager | None = None,
+        provider: ModelProvider | None = None,
+        extra_tools: tuple[Tool, ...] = (),
+        procedural_context: ProceduralContext | None = None,
+        memory_maintenance_threshold: int | None = None,
+        procedural_maintenance_threshold: int | None = None,
+        cancel: Any = None,
+    ) -> RunResult:
+        """`run()` 的同步版（内部 `asyncio.run`），供脚本 / 同步框架调用。
+
+        等价于：
+
+            asyncio.run(agent.run(task, settings=settings, ...))
+
+        **只能在没有事件循环的地方调用**。已经处在异步上下文（Jupyter、FastAPI
+        的 async 端点、`async def` 函数体）时请用 `await agent.run(...)`——
+        这里会抛出明确错误，而不是让 `asyncio.run` 抛它自己的隐晦报错。
+
+        续跑同样要**复用同一个 `store`**：
+
+            store = SessionStore("in_memory")
+            r1 = agent.run_sync("第一问", settings=s, store=store)
+            r2 = agent.run_sync("第二问", settings=s, store=store, session_id=r1.session_id)
+
+        注意：`bus` / `store` / `memory` 是跨事件循环复用的对象。若它们在别的
+        事件循环里创建过（例如 `Database` 连接池），`asyncio.run` 新建的循环可能
+        不兼容——同步场景建议每次新建，或复用 `in_memory` 后端。
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # 没有运行中的循环：可以安全新建一个
+            return asyncio.run(
+                self._run_and_cleanup(
+                    task,
+                    settings=settings,
+                    memory=memory,
+                    bus=bus,
+                    user_id=user_id,
+                    corpora=corpora,
+                    session_id=session_id,
+                    store=store,
+                    context_manager=context_manager,
+                    provider=provider,
+                    extra_tools=extra_tools,
+                    procedural_context=procedural_context,
+                    memory_maintenance_threshold=memory_maintenance_threshold,
+                    procedural_maintenance_threshold=procedural_maintenance_threshold,
+                    cancel=cancel,
+                )
+            )
+        raise RuntimeError(
+            "run_sync() cannot be called from a running event loop; "
+            "use `await agent.run(...)` instead"
+        )
+
+    async def _run_and_cleanup(
+        self,
+        task: str,
+        *,
+        provider: ModelProvider | None = None,
+        **kwargs: Any,
+    ) -> RunResult:
+        """`run_sync` 的内部包装：**loop 关闭前**清掉 provider 的 HTTP 客户端。
+
+        `run_sync` 每次 `asyncio.run()` 新建事件循环；provider 的连接池绑定在
+        创建它的循环上。不清理的话，第二次调用会拿到绑定到已关闭循环的客户端，
+        报 `Event loop is closed`。
+        """
+        try:
+            return await self.run(task, provider=provider, **kwargs)
+        finally:
+            if provider is not None:
+                await provider.aclose()

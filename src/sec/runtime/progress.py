@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from sec.agent.hooks import Event, EventBus
+from sec.runtime.hooks import Event, EventBus
 
 
 @dataclass(frozen=True, slots=True)

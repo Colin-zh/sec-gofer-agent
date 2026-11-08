@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from sec.cognition.semantic import MemoryEntry
+from sec.cognition.memory.semantic import MemoryEntry
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
