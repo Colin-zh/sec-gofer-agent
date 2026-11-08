@@ -251,6 +251,22 @@ def _usage_field(usage: Any, name: str) -> Any:
     return None if usage is None else getattr(usage, name, None)
 
 
+def _fmt_attrs(attrs: dict[str, Any], limit: int = 60) -> str:
+    """把 custom span 的 attrs 压成一行 `k=v k2=v2`。
+
+    只渲染标量：dict / list / 自定义对象压不成一行，强行 `str()` 会产生
+    跨行噪音并挤爆树状对齐；想看它们用 `recorder.span` 读原始 attrs。
+    """
+    parts: list[str] = []
+    for key, value in attrs.items():
+        if isinstance(value, bool) or value is None:
+            parts.append(f"{key}={value}")
+        elif isinstance(value, (str, int, float)):
+            parts.append(f"{key}={str(value).replace(chr(10), ' ')}")
+    text = " ".join(parts)
+    return text[:limit] + "..." if len(text) > limit else text
+
+
 def _render(span: Span, lines: list[str], prefix: str, is_last: bool) -> None:
     connector = "└── " if is_last else "├── "
     label = span.name
@@ -280,6 +296,11 @@ def _render(span: Span, lines: list[str], prefix: str, is_last: bool) -> None:
         detail = f"{span.attrs.get('tokens_before')} → {span.attrs.get('tokens_after')} tokens"
     elif span.kind == "turn":
         detail += f"  stop={span.attrs.get('stop_reason', '-')}"
+    elif span.kind == "custom":
+        # 用户自己打的 span：attrs 是**任意 kwarg**，只渲染标量（对象无法压缩成一行）
+        rendered = _fmt_attrs(span.attrs)
+        if rendered:
+            detail += f"  {rendered}"
     lines.append(f"{prefix}{connector}{label}  {detail}")
     child_prefix = prefix + ("    " if is_last else "│   ")
     for index, child in enumerate(span.children):

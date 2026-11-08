@@ -22,6 +22,8 @@ from sec.tools import tool
 @tool(read_only=True)
 async def scan(path: str) -> str:
     """异步工具：可以自己打 span（框架看不见的耗时）。"""
+    import asyncio
+    
     async with span("read_source", target=path):
         text = await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
     async with span("rule_scan"):
@@ -41,24 +43,30 @@ print(bus.metrics.render_text())
 
 实测输出：
 
-```
+```text
 --- trace 树 ---
-trace (3658ms)
-└── run  3658ms
-    └── turn #1  3657ms  stop=stop
-        ├── chat (deepseek-v4-pro)  1535ms  in=983 out=79
-        ├── scan({"path": "src/sec/retrieval/types.py"})  2ms  ok: 0 处裸 except
-        │   ├── read_source  1ms
+trace (5051ms)
+└── run  5051ms
+    └── turn #1  5051ms  stop=stop
+        ├── chat (deepseek-v4-pro)  3151ms  in=983 out=176
+        ├── scan({"path": "src/sec/retrieval/types.py"})  3ms  ok: 0 处裸 except
+        │   ├── read_source  2ms  target=src/sec/retrieval/types.py
         │   └── rule_scan  0ms
-        └── chat (deepseek-v4-pro)  2119ms  in=1079 out=127
-
+        └── chat (deepseek-v4-pro)  1896ms  in=1176 out=114
 --- 指标 ---
 sec.llm.calls{kind="chat",model="deepseek-v4-pro",provider="openai"} 2
-sec.llm.latency_ms{kind="chat"} count=2 avg=1712.5 p50=1500 p90=1900
-sec.llm.tokens{kind="chat",type="input"} 2062
-sec.message.ttft_ms count=1 avg=2742.1 p50=3500 p90=4700
+sec.llm.latency_ms{kind="chat"} count=2 avg=2523.1 p50=2000 p90=4700
+sec.llm.tokens{kind="chat",type="cache_read"} 2048
+sec.llm.tokens{kind="chat",type="input"} 2159
+sec.llm.tokens{kind="chat",type="output"} 290
+sec.loop.turns{stop_reason="stop"} 1
+sec.message.ttfr_ms count=2 avg=851.5 p50=1000 p90=1900
+sec.message.ttft_ms count=1 avg=1666.4 p50=1500 p90=1900
 sec.tool.calls{is_error="false",tool="scan"} 1
 ```
+
+**注意 `read_source` 那一行的 `target=src/sec/retrieval/types.py`**——就是你传的 kwarg，
+见下面「代码 3」。
 
 ---
 
@@ -92,19 +100,69 @@ async with span("read_source", target=path):
     text = await asyncio.to_thread(...)
 ```
 
-**为什么需要**：框架只知道「`scan` 这个工具花了 2ms」，不知道里面「读文件花了 1ms，规则扫描花了 0ms」。
+**为什么需要**：框架只知道「`scan` 这个工具花了 2ms」，不知道里面「读文件花了 2ms，规则扫描花了 0ms」。
 
 `span` 之后：
 
-```
-├── scan({"path": "..."})  2ms
-│   ├── read_source  1ms     ← 你自己的打点
+```text
+├── scan({"path": "..."})  3ms
+│   ├── read_source  2ms  target=src/sec/retrieval/types.py   ← 你自己的打点
 │   └── rule_scan  0ms
 ```
 
 **同步工具用 `with`，异步工具用 `async with`**——同一个 API，两种语法。
 
-### 代码 3：trace 树怎么读
+### 代码 3：`span()` 的参数
+
+```python
+def span(name: str, *, bus: EventBus | None = None, **attrs: Any) -> _Span: ...
+```
+
+只有 **2 个**真参数：
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `name` | ✅ | 树里显示的标签（**别写太长**，它占一行） |
+| `bus` | ❌ | **一般不用传**——工具里调用时会自动拿到当前 run 的 bus |
+| `**attrs` | ❌ | 任意键值对，渲染成 `k=v` |
+
+**`target=` 不是预定义的参数**，它只是 `**attrs` 里的一个普通键。
+写 `span("read_source", target=path)` 等价于 `span("read_source", **{"target": path})`。
+惯例是「记录让你能复现这一步的最小信息」：
+
+| span | 该带的 attrs |
+| --- | --- |
+| 读文件 | `target=path`（哪个文件慢？） |
+| HTTP 调用 | `url=url, status=200` |
+| 数据库查询 | `table=name, rows=len(rs)` |
+| 重试 | `attempt=3` |
+
+**`bus=` 什么时候才要传**：在 `run()` 之外（比如脚本里单独试打点）。
+工具 / hook 里跑的时候，`bind_bus` 已经把 bus 放进 contextvar 了。
+
+**渲染规则**（三条，都会影响你写什么）：
+
+| 规则 | 行为 |
+| --- | --- |
+| **只渲染标量** | `str` / `int` / `float` / `bool` / `None`。`dict` / `list` / 对象会跳过（压不成一行） |
+| **超 60 字符截断** | 结尾加 `...`（防挤爆树状对齐） |
+| **敏感键名自动脱敏** | `api_key` / `token` / `password` / `secret` 等 → `[REDACTED]` |
+
+实测后两条：
+
+```text
+├── call_api  0ms  api_key=[REDACTED] retries=2 ok=False
+├── weird  0ms  flag=True nothing=None                   ← payload={"a": 1} 被跳过
+```
+
+**想看被跳过的 dict**：从 `recorder.span` 读原始 attrs（树里只是摘要）：
+
+```python
+span_node = bus.tracing.span.children[0].children[0].children[0]
+print(span_node.attrs["payload"])      # {"a": 1}
+```
+
+### 代码 4：trace 树怎么读
 
 ```
 trace (3658ms)                              ← 整个 run
@@ -126,7 +184,7 @@ trace (3658ms)                              ← 整个 run
 | `in= / out=` | token 消耗，第二次 `in` 变大是因为带了工具结果 |
 | `stop=stop` | 结束原因（`max_steps` / `cancelled` / `blocked` 都会显示） |
 
-### 代码 4：metrics 是「跨 run 聚合」
+### 代码 5：metrics 是「跨 run 聚合」
 
 ```text
 sec.llm.latency_ms{kind="chat"} count=2 avg=1712.5 p50=1500 p90=1900
@@ -150,17 +208,24 @@ sec.llm.latency_ms{kind="chat"} count=2 avg=1712.5 p50=1500 p90=1900
 
 答案：`chat` 占 99%（1535+2119ms），工具只占 2ms。**模型慢，不是工具慢**。
 
-### 练习 2：加一个自己的 span（3 分钟）
+### 练习 2：给 span 带 attrs（3 分钟）
 
-在工具里加：
+给 `rule_scan` 加上文件行数和命中数：
 
 ```python
-with span("validate_input"):
-    if not path.endswith(".py"):
-        return "只支持 .py 文件"
+async with span("rule_scan", lines=len(text.splitlines()), hits=len(hits)):
+    hits = [line for line in text.splitlines() if "except:" in line]
 ```
 
-**观察**：trace 树里多一层。**这就是「让框架看不见的工作变可见」的方式。**
+**观察**：trace 树变成
+
+```text
+│   └── rule_scan  0ms  lines=102 hits=0
+```
+
+**这就是 attrs 的用途：不是让树好看，而是让「下次排查」不用再改代码重跑。**
+
+再试一次传 dict（`span("x", data={"a": 1})`）——**它不会出现**，因为压不成一行。
 
 ### 练习 3：故意让工具报错（2 分钟）
 
@@ -190,12 +255,22 @@ result = agent.run_sync(..., bus=bus)
 
 ### 坑 2：`span()` 没出现在树里
 
-**原因**：工具在**子进程**里跑（`isolated=True`），但事件桥没接上——这种情况我们支持（`_QueueBus`），
-但如果你自己在新线程里跑，`current_bus()` 会拿不到。
+| 原因 | 修法 |
+| --- | --- |
+| 不在 `run()` 内（脚本里裸调用） | 传 `bus=bus`，或包在 `run()` 里 |
+| 在**自己新起的线程**里跑 | `bind_bus` 的 contextvar 不会跨线程继承 → 显式传 `bus=` |
 
-**解决**：用 `with span(...)` 的地方必须在工具执行上下文内。
+**注意**：`isolated=True` 的工具（子进程）里打点，事件会通过队列桥回主进程——这是支持的。
 
-### 坑 3：trace 太长刷屏
+### 坑 3：`span("x", data={...})` 的 attrs 不显示
+
+**不是 bug**：树只渲染标量（`str` / `int` / `float` / `bool` / `None`）。
+`dict` / `list` / 自定义对象压不成一行，会跳过。
+
+**解决**：把关心的字段拆成标量（`rows=len(rs)` 而不是 `rs=rs`）；
+真要整块数据就 `logger.debug(...)`，trace 只留摘要。
+
+### 坑 4：trace 太长刷屏
 
 **原因**：`attach(bus)` 会记录**每个 span**，包括已有 46 个事件。
 

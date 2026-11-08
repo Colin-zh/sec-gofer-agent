@@ -17,6 +17,8 @@ from pathlib import Path
 from sec import Agent, Settings
 from sec.tools import tool
 
+settings = Settings.from_env(log_level="WARNING")
+
 
 @tool(read_only=True)
 def count_lines(path: str) -> str:
@@ -29,7 +31,7 @@ agent = Agent(
     instructions="你是代码检查助手。需要看文件时调用工具，最后用一句话汇报。",
     tools=(count_lines,),
 )
-result = agent.run_sync("pyproject.toml 有多少行？用 count_lines 工具查。", settings=Settings.from_env())
+result = agent.run_sync("pyproject.toml 有多少行？用 count_lines 工具查。", settings=settings)
 print(result.final.text)
 ```
 

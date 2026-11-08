@@ -72,13 +72,15 @@ uv run python -c "from sec import Settings; print(Settings.from_env().openai_mod
 
 from sec import Agent, Settings
 
-agent = Agent(
+settings = Settings.from_env(log_level="WARNING")
+
+helper = Agent(
     name="helper",
     instructions="你是一个友好的助手。回答简洁，不超过两句话。",
     read_only=True,  # 纯对话：只给只读工具（第 2 课再讲）
 )
 
-result = agent.run_sync("用一句话介绍你自己", settings=Settings.from_env(log_level="WARNING"))
+result = helper.run_sync("用一句话介绍你自己", settings=settings)
 print(result.final.text if result.final else "（模型没返回内容）")
 ```
 

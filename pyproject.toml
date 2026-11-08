@@ -54,7 +54,10 @@ source-exclude = [
 target-version = "py312"
 line-length = 100
 src = ["src"]
-extend-exclude = ["docs"]
+# tutorial/*.md 里是**讲解用的代码片段**：注释按列对齐做并排对照，片段里还有
+# `scopes=("alice",)` 这种关键字参数写法（被格式化会变成赋值，语义就错了）。
+# 所以文档代码块不参与自动格式化；tutorial/*.py 仍然正常检查。
+extend-exclude = ["docs", "tutorial/*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "ASYNC"]
