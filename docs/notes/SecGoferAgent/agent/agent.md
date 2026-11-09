@@ -17,7 +17,7 @@ tags: [agent, design, core]
 - [[agent/bindings]]：typed bindings 将工具、技能、知识库与 handoff 声明为受约束的引用；解析后的具体版本和授权边界归 runtime。
 - [[runtime/运行总览]]：`RuntimeRunner` 对每次 run 解析依赖、装配运行时并执行；状态与恢复契约见 runtime 组件页。
 
-此拆分是**目标、尚未实现**。当前 `Agent` 的公开行为、默认内置工具及已有运行方式仍以本文后续记录和源码为准；不要把目标类型示例当作可导入 API。
+此拆分**已实现**：编程式 `Agent`（本文）与可串行化 `AgentDefinition`（[[agent/definition]]）并行，`run_definition()` 负责装配后执行。
 
 ### 目标编程式 Agent 的边界
 
@@ -25,7 +25,7 @@ tags: [agent, design, core]
 
 持久 AgentDefinition 的字段以 [[agent/definition]] 为准，typed bindings 以 [[agent/bindings]] 为准。不能把闭包、Tool executor 或客户端自动序列化为可发布定义；导出依赖必须显式映射到可重建的受信任资源引用，否则失败。
 
-目标 Memory 服务通过 Cognition 注入运行时，Agent 仅保存使用策略；当前 `run(memory=...)` 入口在迁移前保持现有行为，之后按明确兼容方案适配，不在文档中偷偷改变默认读取。记忆默认 inherit 的语义属于目标，不表示当前代码已经采用。
+**认知层组件只有一个入口 `run(cognition=...)`**（`memory=` / `procedural=` 已删除）。`Agent.skills` 派生出的 `Procedural` 由 `Agent._compose()` 合并进 `Cognition`，所以纯技能场景（没有数据库）也能跑。见 [[cognition/api]]。
 
 ### 当前 read_only 的真实范围
 
@@ -36,9 +36,9 @@ tags: [agent, design, core]
 **Agent 是这张名片：我是谁、我能做什么、我能转给谁。**
 
 ```
-   Agent（名片：name / instructions / description / tools / handoffs / read_only）
+   Agent（名片：name / instructions / description / tools / handoffs / read_only / skills）
       ↓ 委托（run）
-   Runner（一次运行：settings + memory + bus + user_id）
+   Runner（一次运行：settings + cognition + bus + user_id）
       ↓ 调用
    Loop（模型—工具闭环）
 ```
@@ -117,7 +117,7 @@ class Agent:
             session_id=session_id,
             store=store,
             context_manager=context_manager,
-            memory=memory,
+            cognition=self._compose(cognition),   # 合并 skills 派生的 procedural
             procedural_context=procedural_context,
             user_id=user_id,
             memory_maintenance_threshold=memory_maintenance_threshold,
@@ -130,9 +130,33 @@ class Agent:
 
 | 归属 | 判据 | 例子 |
 | --- | --- | --- |
-| **Agent 字段**（6 个） | 能写进 YAML 的纯声明 | `name` / `instructions` / `description` / `tools` / `handoffs` / `read_only` |
+| **Agent 字段**（7 个） | 能写进 YAML 的纯声明 | `name` / `instructions` / `description` / `tools` / `handoffs` / `read_only` / `skills` |
 | **`settings`** | 部署决策（用哪个模型、多少预算） | `model` / `max_steps` / 压缩阈值 |
-| **`run()` 直接参数** | 本次运行的环境与身份 | `memory` / `bus` / `user_id` / `session_id` / `cancel` |
+| **`run()` 直接参数** | 本次运行的环境与身份 | `cognition` / `bus` / `user_id` / `session_id` / `cancel` |
+
+### `skills` —— 渐进式披露的一行入口
+
+```python
+agent = Agent(name="reviewer", instructions="...", skills="./skills")
+```
+
+内部自动完成三件事（不用手写 `make_skill_tool`）：
+
+| 层 | 机制 |
+| --- | --- |
+| ① 目录 | `agent.procedural` 由 `skills` 派生 → 每 turn 注入 `## Available skills` |
+| ② 正文 | `registry()` 自动注册 `load_skill`（`skill_name` 带 `enum`） |
+| ③ 资源 | 自动注册 `read_skill_file`（限制在技能包内） |
+
+**为什么不放进 `AgentDefinition` 那条路**：两个入口对称——`Agent.tools` ↔ `bindings.tools`，
+`Agent.skills` ↔ `bindings.skills`。详见 [[agent/bindings]]、`tutorial/07-skills.md`。
+
+**预加载（强制用某个技能）不进 `Agent`**，它属于「本次任务」：
+
+```python
+await agent.run(task, settings=s,
+                procedural_context=ProceduralContext(selected_skills=("code-review",)))
+```
 
 ### 内置工具默认全加载（`read_only`）
 
@@ -199,20 +223,20 @@ approval_pending: True
 strong = Settings.from_env(openai_model="gpt-5", max_steps=30)
 cheap = Settings.from_env(openai_model="gpt-4o-mini", max_steps=5)
 
-await reviewer.run(task, settings=strong, memory=memory)
-await summarizer.run(task, settings=cheap, memory=memory)
+await reviewer.run(task, settings=strong, cognition=cognition)
+await summarizer.run(task, settings=cheap, cognition=cognition)
 ```
 
 **`memory` 为什么不能是字段**：它不是「配置」，是基础设施。
 
 ```python
-memory = Memory(embedder, db, provider, knowledge=kb)   # 一个 DB 连接池
+cognition = Cognition(memory=Memory(embedder, db, provider), knowledge=kb)   # 一个 DB 连接池
 
 reviewer = Agent(name="reviewer", instructions="审查代码")   # 不持有 memory
 fixer = Agent(name="fixer", instructions="修复问题")          # 同一份 memory
 
-await reviewer.run(task, settings=settings, memory=memory)
-await fixer.run(task, settings=settings, memory=memory)       # ← 共享，不是各自构造
+await reviewer.run(task, settings=settings, cognition=cognition)
+await fixer.run(task, settings=settings, cognition=cognition)       # ← 共享，不是各自构造
 ```
 
 若放 Agent：要么每个 agent 构造一份（重复连接池），要么传引用（那 `Agent` 就不是纯数据了——
@@ -257,7 +281,7 @@ description: 审查代码：安全 → 正确性 → 风格
 | `@tool` + `async with span(...)`         | `sec.tool` / `sec.span`             | ✅ 已实现   |
 | `Memory(...)`                            | `sec.cognition.Memory`              | ✅ 已实现   |
 | `Knowledge(...)` / `ingest`              | `sec.cognition.knowledge.Knowledge` | ✅ 已实现   |
-| `Memory(..., knowledge=kb)`              | `sec.cognition.Memory`              | ✅ 已实现   |
+| `Cognition(memory=..., knowledge=kb)`    | `sec.cognition.Cognition`           | ✅ 已实现   |
 | `Retriever(...)` / `RRFFusion`           | `sec.retrieval`                     | ✅ 已实现   |
 | `ProceduralStore` / `ProceduralContext`  | `sec.cognition.procedural`          | ✅ 已实现   |
 | `EventBus` + `attach(bus)` | `sec.observability`                 | ✅ 已实现   |
@@ -365,7 +389,7 @@ async def main() -> None:
     result = await reviewer.run(
         "审查 src/sec/agent/loop.py 的异常处理，并对照编码规范",
         settings=settings,                    # ← 模型 / max_steps 在这里（名片里没有）
-        memory=memory,                        # ← 记忆是基础设施，运行时注入
+        cognition=cognition,                  # ← 认知层是基础设施，运行时注入
         provider=provider,                    # 复用上面给 Memory 的那个实例
         bus=bus,
         user_id="alice",
@@ -570,8 +594,8 @@ trace 里能看到：
 #### 2. knowledge 是 `Memory` 的检索源，不是 `Agent` 字段
 
 ```python
-memory = Memory(..., knowledge=kb)     # 统一检索：semantic + episodic + knowledge
-result = await agent.run(task, settings=settings, memory=memory)   # Agent 只看到 Memory
+cognition = Cognition(memory=Memory(...), knowledge=kb)   # 统一检索：三源融合
+result = await agent.run(task, settings=settings, cognition=cognition)   # Agent 只看到 Cognition
 ```
 
 **契约**：`Agent` 不持有 `knowledge` 字段——知识库属于「记忆系统」的一个来源。
@@ -589,7 +613,7 @@ result = await agent.run(task, settings=settings, memory=memory)   # Agent 只�
 **来源加权**：默认 `knowledge × 1.5`（制度优先于偏好），可覆盖：
 
 ```python
-Memory(..., knowledge=kb, source_weights={"knowledge": 2.0})
+Cognition(memory=Memory(...), knowledge=kb, source_weights={"knowledge": 2.0})
 ```
 
 **按需深查**（可选）：如果模型需要主动多次查同一知识库，再用 [[executor]] 之外的
@@ -867,7 +891,7 @@ await summarizer.run(task, settings=cheap)
 **② `memory`：是基础设施，不是配置**
 
 ```python
-memory = Memory(embedder, db, provider, knowledge=kb)   # 一个 DB 连接池 + 一个 embedder
+cognition = Cognition(memory=Memory(embedder, db, provider), knowledge=kb)   # 一个 DB 连接池 + 一个 embedder
 ```
 
 | 放 Agent 的后果 | 说明 |

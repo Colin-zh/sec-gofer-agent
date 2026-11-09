@@ -11,12 +11,15 @@ status: implemented
 
 ## 职责
 
-`Memory` 是**事实记忆的唯一入口**：检索、整理、维护。
+`Memory` 是**事实记忆的唯一入口**（semantic + episodic）：检索、整理、维护。
+
+**它不认识 `Knowledge` / `Procedural`**——那两个是同级组件，由 [[cognition/api]] 的
+`Cognition` 门面组合。跨源融合检索也在门面层，不在这里。
 
 ```python
-memory = Memory(embedder, db, provider, knowledge=kb, procedural=store)
+memory = Memory(embedder, db, provider)      # 只有事实记忆
 
-# 读
+# 读（单源：semantic + episodic）
 bundle = await memory.retrieve("客户偏好", scopes=("alice",), corpora=("handbook",))
 # 写（从对话提取）
 result = await memory.remember(messages, scope="alice")
@@ -26,14 +29,25 @@ result = await memory.maintain(session, store, scope="alice")
 
 **一个对象服务多用户**：用户 scope 随操作传入，不在共享对象中保存可变状态。
 
+**要知识库 / 技能**：用门面包一层，不要在 `Memory` 上加参数。
+
+```python
+cognition = Cognition(memory=memory, knowledge=kb, procedural=store)
+bundle = await cognition.retrieve(...)       # 三源融合
+```
+
 ## 四个公开方法
 
 | 方法 | 方向 | 说明 |
 | --- | --- | --- |
-| `retrieve(query, *, scopes, corpora=)` | 读 | gate 门控 → 检索 → 加权 → 证据 |
+| `retrieve(query, *, scopes, corpora=, use_gate=, context=)` | 读 | gate 门控 → 检索 → 加权 → 证据 |
 | `remember(messages, *, scope=)` | 写 | 提取 → 门控 → 冲突 → 写入（一次事务） |
+| `clear(*, scopes=)` | 删 | 按 scope 清事实记忆（含 BM25 独立表） |
 | `maintain(session, store, *, scope=)` | 写 | 处理未整理的 turn，逐 turn 原子提交 |
 | `validate_maintenance(store, scope)` | — | 前置校验（DB 一致 / scope 非空） |
+
+**供门面组合用的只读属性**：`sources`（`Retriever` 可消费的两个 store）、
+`keyword_index`（BM25 实例）、`gate`（门控）、`provider`、`database`。
 
 ## `retrieve` —— 检索的完整链路
 
@@ -155,21 +169,28 @@ if snapshot.version != session.version or snapshot.active_leaf_id != session.act
 **读方向省检索成本**（不是每句都要查记忆）；
 **写方向防污染**（问候/闲聊不该进长期记忆）。
 
-### 决策 3：`procedural` 是可选组件
+### 决策 3：`Memory` 不持有 knowledge / procedural（已迁移）
+
+**历史**：`Memory.__init__` 曾有 `knowledge=` 和 `procedural=` 两个参数，把三种组件拧在一起。
+症状是依赖方向反了：
 
 ```python
-@property
-def procedural(self) -> ProceduralStore | None:
-    """程序记忆（可选，未传入时 None）。"""
+# 曾经的 cognition/memory/api.py
+from sec.cognition.procedural import ProceduralStore    # 同级组件反向依赖
+knowledge: Any | None = None                            # 不敢再引入第二个环，类型退化成 Any
 ```
 
-| 组合 | 场景 |
-| --- | --- |
-| `Memory(embedder, db, provider)` | 只有事实记忆 |
-| `Memory(..., knowledge=kb)` | + 知识库 |
-| `Memory(..., procedural=store)` | + 规则/技能 |
+**现在**：两个参数删除，组合职责上移到 [[cognition/api]]。
 
-**为什么可选**：CoALA 的四类记忆可以独立启用——Skill-only 的场景不需要 embedding。
+| 组合 | 构造 |
+| --- | --- |
+| 只有事实记忆 | `Memory(embedder, db, provider)` |
+| + 知识库 | `Cognition(memory=..., knowledge=kb)` |
+| + 规则/技能 | `Cognition(memory=..., procedural=store)` |
+| 纯技能（无 db） | `Cognition(procedural=Procedural(skills=...))` |
+
+**为什么这是对的**：`Memory` 只依赖 `semantic` / `episodic` 两个 store 和 `db`，
+不依赖文件系统、不依赖知识库授权模型。组合是门面的事。
 
 ### 决策 4：`maintain` 要求 `store.database is self._db`
 

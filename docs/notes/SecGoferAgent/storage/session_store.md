@@ -13,7 +13,7 @@ tags: [storage, design]
 **session_store = 会话树的持久化**：加载/追加树节点、维护 active_leaf、乐观锁防并发冲突。
 
 ```python
-store = create_store(settings)                    # 工厂：按配置创建（SQL 或内存）
+store = SessionStore()                            # 按配置创建（SQL 或内存）
 snapshot = await store.load(session_id, user_id=user_id)   # 加载（校验归属，不匹配返回 None）
 version = await store.append(session_id, expected_version=0, entries=[...], active_leaf_id="e3")
 # 每轮：加载 → 处理 → 追加节点批次（带版本号，防并发冲突）
@@ -86,17 +86,43 @@ async def append(self, session_id, expected_version, entries, active_leaf_id) ->
 
 **关键**：每次写都带 `expected_version`——多实例并发操作同一会话时，后写方因版本不匹配被拒。
 
-### 5. 工厂 `create_store`（从 Settings 创建）
+### 5. 入口解析 `_resolve_backend` + `from_settings`
 
 ```python
-def create_store(settings: Settings, backend: str | None = None) -> SessionStore:
-    kind = backend or settings.storage_backend
-    if kind == "database":
-        return SessionStore(backend="database", database=Database(settings.database_url))
-    return SessionStore(backend="in_memory")
+def _resolve_backend() -> str:
+    settings = Settings.from_env()
+    if settings.storage_backend is not None:       # ① 显式配置
+        return settings.storage_backend
+    return "database" if settings.database_url else "in_memory"   # ②③
+
+SessionStore()                        # 走 _resolve_backend()
+SessionStore.from_settings(settings)  # 用给定 settings（测试/多环境）
+create_store(settings)                # 旧别名，等价于 from_settings
 ```
 
-借鉴 sleuth：从配置读 backend，工厂创建对应实现。
+**为什么不直接 `backend: str = "in_memory"`**：只配了 `SEC_DATABASE_URL` 却没配
+`SEC_STORAGE_BACKEND` 时，默认值会静默退化成内存 → 生产上「重启后历史全没」且不报错。
+
+### 6. 惰性建表 `_ready` + 缺表语义
+
+```python
+async def _ready(self) -> None:              # create_session / append 等写路径入口
+    if self._schema_ready: return
+    async with self._lock():                 # 按 loop 重建（run_sync 每次新 loop）
+        if self._schema_ready: return
+        if self._ensure_schema:
+            await self._db.create_tables()   # create_all(checkfirst=True)
+        self._schema_ready = True
+```
+
+| 场景 | `load()` | 写方法 |
+| --- | --- | --- |
+| `ensure_schema=True`，缺表 | 建表 → `None` | 建表 → 写 |
+| `ensure_schema=False`，缺表 | **`None`**（无历史，不报错） | **`StorageError`**（带修法） |
+
+**为什么不在 `__init__` 建表**：那是同步方法，建表是 async。只能在第一次 IO 时做。
+
+**为什么 `load` 缺表返回 None**：`run()` 第一件事就是 `load`，「没有历史」是合法状态。
 
 ## 关键决策
 

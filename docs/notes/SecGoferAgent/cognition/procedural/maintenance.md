@@ -240,7 +240,7 @@ prompt 把所有约束写死：
 ## 相关
 
 - [[cognition/procedural/api]]（`ProceduralStore.maintain` 入口）
-- [[cognition/procedural/sources]]（目标路径语义）
-- [[cognition/skills/source]]（技能维护用）
+- [[cognition/procedural/程序记忆总览]]（目标路径语义）
+- [[cognition/procedural/skills/source]]（技能维护用）
 - [[storage/repo_store]]（Git 发布/读取）
 - [[llm/calls]]（`CallKind.PROCEDURAL_EXTRACT`）

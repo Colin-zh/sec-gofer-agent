@@ -33,6 +33,34 @@ decision = await gate.decide("我刚才说我喜欢什么？")
 
 **成本**：每 turn 一次 LLM 调用（约 200 token）。**这是一次「用钱换准确」的取舍**。
 
+## 判断依据：只看对话上下文，不看库里有什么
+
+门控**不查库**——它不知道 `semantic_memories` 里有没有相关内容。它判断的只有一件事：
+
+> **仅凭给定的对话上下文，能不能回答用户最新这一句？**
+
+所以「库里明明有 2 条却返回 `empty`」不是 bug，而是它判「不用查」：
+
+```python
+decision = await self._gate.decide(query, context=context)
+if not decision.retrieve:
+    return EvidenceBundle(status="empty")     # 根本没碰存储
+```
+
+**为什么必须传 context**：只给孤零零一句时，「数据库用什么」无法区分「接着上文问自己的事」
+和「问一个通用技术问题」，判断会**在 true/false 之间波动**。实测对比：
+
+| 场景 | 无 context | 有 context |
+| --- | --- | --- |
+| 上文刚说过「我的项目用 PostgreSQL」 | 波动 | **false**（上下文已够答） |
+| 上文只是寒暄，然后问「数据库用什么」 | 波动 | **true**（需要长期记忆） |
+| 「谢谢」 | false | false |
+
+**context 的预算**：最近 6 条、每条截断 400 字符（`_MAX_CONTEXT_MESSAGES` /
+`_MAX_CONTEXT_CHARS`）。门控每个 turn 都跑，不能让它吃掉上下文预算。
+
+`run_loop` 在检索前把 `session.history()[-6:]` 传进来；调用方也可以直接传。
+
 ## 两个决策类型
 
 ```python
@@ -135,13 +163,20 @@ with call_kind(CallKind.MEMORY_GATE):
 
 ```python
 # Memory.retrieve
-decision = await self._gate.decide(query)
+decision = await self._gate.decide(query, context=context)
 if not decision.retrieve:
-    return EvidenceBundle(status="empty")     # 跳过检索
+    return EvidenceBundle(status="empty")     # 跳过检索（没碰存储）
 hits = await self._retriever.retrieve(decision.query, ...)
 ```
 
 **门控在检索之前**——它是「要不要查」的第一道闸。
+
+`use_gate=False` 可以完全跳过它，两种场景用：
+
+| 场景 | 理由 |
+| --- | --- |
+| 测试 / 教程 | 门控是 LLM 调用，结果不确定，断言会 flaky |
+| 调用方已经确定要查 | 用户点了「搜索历史」；省一次调用 |
 
 ## 未实现
 
@@ -150,6 +185,7 @@ hits = await self._retriever.retrieve(decision.query, ...)
 | `ReadDecision` / `WriteDecision`（目标名） | ❌ 当前是 `MemoryGateDecision` / `WriteGateDecision` |
 | 写方向门控独立成 `WriteGate` 类 | ❌ 当前由 `ConflictResolver` 承担 |
 | 门控结果缓存 | ❌ 每 turn 都调 |
+| 上下文压缩后再喂门控 | ❌ 只按条数+字符截断，不做摘要 |
 
 ## 相关
 

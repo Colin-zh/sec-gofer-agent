@@ -63,7 +63,7 @@ flowchart TB
 | 认知    | `cognition/`            | [[cognition/记忆总览]]              | CoALA 分类与可组合 Cognition 门面  |
 | 动态记忆  | `cognition/memory/`     | [[cognition/memory/记忆总览]]       | Semantic、Episodic、提取、冲突与维护 |
 | 知识    | `cognition/knowledge/`  | [[cognition/knowledge/知识总览]]    | 文档、版本、录入、索引与知识检索           |
-| 技能    | `cognition/skills/`     | [[cognition/skills/技能总览]]       | 方法包、依赖、目录、版本与加载            |
+| 技能    | `cognition/procedural/skills/`     | [[cognition/procedural/skills/技能总览]]       | 方法包、依赖、目录、版本与加载            |
 | 程序记忆  | `cognition/procedural/` | [[cognition/procedural/程序记忆总览]] | 已采纳规则、适用范围、技能激活与行为快照       |
 | 护栏    | `guardrails/`           | [[护栏总览]]                        | 输入输出过滤 + 审批                |
 | 观测    | `observability/`        | [[观测总览]]                        | 日志、指标、追踪、计量                |
@@ -122,9 +122,11 @@ src/sec/
 │   │   └── loader.py
 │   └── procedural/
 │       ├── api.py
-│       ├── sources.py                  # 用户偏好与执行规则
-│       ├── selection.py                # 适用范围与技能激活
-│       ├── snapshot.py                 # 行为上下文与预算
+│       ├── user_profile.py             # 用户偏好（USER.md）
+│       ├── execution_rules.py          # 执行规则（rules/*.md）
+│       ├── repository.py               # 仓库解析 / 用户仓库 LRU
+│       ├── contract.py                 # 输入 + 输出 + Source 协议
+│       ├── skills/                     # 技能包（发现 + 加载 + 打包）
 │       └── maintenance.py              # 明确采纳后的行为资源更新
 ├── tools/
 │   ├── tool.py
@@ -178,31 +180,42 @@ src/sec/
 src/sec/
 ├── __init__.py              顶层 API（Agent / run / Tool / Message …）
 │
-├── agent/                   Agent 及其运行时
-│   ├── agent.py             🔨 Agent 配置对象 + run() 门面
-│   ├── runner.py            ✅ run / approve / deny / RunResult（生命周期）
+├── agent/                   Agent 名片（纯声明）
+│   ├── agent.py             ✅ Agent + run()/run_sync()（skills= 渐进式披露）
+│   ├── definition.py        ✅ AgentDefinition（可序列化）
+│   └── bindings.py          ✅ AgentBindings / ResourceRef / 4 种 Binding
+│
+├── runtime/                 运行时
+│   ├── runner.py            ✅ run / run_definition / approve / deny / RunResult
 │   ├── loop.py              ✅ run_loop（模型—工具闭环）
 │   ├── context.py           ✅ ContextManager / Summarizer / TokenEstimator
 │   ├── hooks.py             ✅ Event / EventBus / HookContext（横切事件）
 │   ├── plan.py              ✅ Plan / PlanStep（纯数据，无策略）
-│   └── progress.py          ✅ AgentProgress / ProgressSink / attach_progress
+│   ├── progress.py          ✅ AgentProgress / ProgressSink / attach_progress
+│   ├── resolver.py          ✅ ToolResolver（引用 → Tool）
+│   └── assembly.py          ✅ assemble()（定义 → 可执行）
 │
 ├── orchestration/           多 Agent 编排
 │   ├── subagent.py          🔨 as_tool（agent as tool，控制权不转移）
 │   ├── handoff.py           🔨 控制权转移（transfer_to_<name>）
 │   └── workflow.py          ⏸ 显式流程（DAG / 状态图）
 │
-├── cognition/               记忆（L2–L4 + 知识）
-│   ├── api.py               ✅ Memory 门面
-│   ├── semantic.py          ✅ L3 语义记忆
-│   ├── episodic.py          ✅ L2 情景记忆
-│   ├── procedural.py        ✅ L4 程序记忆
-│   ├── knowledge.py         ✅ 静态知识库
-│   ├── gate.py              ✅ 读/写方向门控
-│   ├── conflict.py          ✅ 冲突检测
-│   ├── consolidation.py     ✅ 整合（抽取 → 写入）
-│   ├── evidence.py          ✅ 证据引用
-│   └── store.py             ✅ 向量支援的 store 基类
+├── cognition/               认知层（三组件平级 + 门面）
+│   ├── api.py               ✅ Cognition 门面（跨源融合 + can_retrieve）
+│   ├── evidence.py          ✅ EvidenceBundle / to_bundle / rerank_by_source
+│   ├── store.py             ✅ 向量支援的 store 基类
+│   ├── block.py             ✅ 共享原语（ProceduralBlock / PLATFORM_SCOPE）
+│   ├── memory/              ✅ 事实记忆（api/semantic/episodic/gate/conflict/
+│   │                           consolidation/maintenance — 7 文件）
+│   ├── knowledge/           ✅ 外部语料（models/ingestion/publication/api — 4 文件）
+│   └── procedural/          ✅ 程序记忆
+│       ├── api.py           ✅ Procedural / ProceduralStore
+│       ├── contract.py      ✅ ProceduralContext / ProceduralSnapshot / ProceduralSource
+│       ├── maintenance.py   ✅ ProceduralMaintainer
+│       ├── repository.py    ✅ RepositoryResolver / ScopedRepoStore（共享底座）
+│       ├── user_profile.py  ✅ UserProfile（USER.md）
+│       ├── execution_rules.py ✅ ExecutionRules（rules/*.md）
+│       └── skills/          ✅ 技能包（models/package/source — 3 文件）
 │
 ├── guardrails/              护栏
 │   ├── api.py               ✅ Guardrails 门面
@@ -372,7 +385,7 @@ apps/web → apps/server → SDK 公共 API
 | SDK 独立安装 | 未安装平台/Web 依赖也能构造并运行代码 Agent | [[agent/Agent总览]] |
 | 声明可恢复 | JSON 往返后以已部署实现引用重建，不序列化 executor/连接 | [[runtime/运行总览]] |
 | 认知组件独立 | Skill-only 不创建 embedding/事实数据库；Knowledge-only 不启用个人学习 | [[cognition/记忆总览]] |
-| 自动技能接入 | 目录、正文、附件同一允许范围和版本；预加载/按需加载预算一致 | [[cognition/skills/技能总览]] |
+| 自动技能接入 | 目录、正文、附件同一允许范围和版本；预加载/按需加载预算一致 | [[cognition/procedural/skills/技能总览]] |
 | 事实维护原子性 | 事实更新与来源成功进度同一事务，失败可重放且不误标成功 | [[cognition/memory/记忆总览]] |
 | 知识发布可见性 | 新版索引完整后切换；半成品不可检索；权限撤销即时生效 | [[cognition/knowledge/知识总览]] |
 | 行为资源维护 | 明确采纳、限定写目标；Git 与来源进度有可恢复发布身份 | [[cognition/procedural/程序记忆总览]] |
@@ -410,13 +423,14 @@ apps/web → apps/server → SDK 公共 API
 
 | 当前路径 | 目标路径 | 状态 |
 | --- | --- | --- |
-| `cognition/procedural.py`（`SkillSource` 440 行） | `cognition/skills/{models,package,source}.py` | ✅ 已拆 |
+| `cognition/procedural.py`（`SkillSource` 440 行） | `cognition/procedural/skills/{models,package,source}.py` | ✅ 已拆 |
 | （共享原语） | `cognition/block.py`（`ProceduralBlock` / `PLATFORM_SCOPE` / 正文加载） | ✅ 新增（解 skills ↔ procedural 循环） |
 | `cognition/knowledge.py` | `cognition/knowledge/{models,ingestion,publication,api}.py` | ✅ 已拆 |
 | `cognition/procedural.py`（其余 1135 行） | `cognition/procedural/{api,sources,selection,snapshot,maintenance}.py` | ✅ 已拆（5 文件） |
 | `cognition/{api,semantic,episodic,gate,conflict,consolidation}.py` | `cognition/memory/{api,semantic,episodic,gate,conflict,consolidation,maintenance}.py` | ✅ 已拆（7 文件） |
+| （旧 `Memory` 兼作门面） | `cognition/api.py`（`Cognition` 门面） | ✅ 新增：`Memory` 删掉 `knowledge=` / `procedural=`，组合职责上移 |
 | `cognition/store.py` | 迁入存储/检索适配 | ⏸ 过渡实现（`VectorStoreBacked` 基类） |
-| — | `cognition/skills/{catalog,loader}.py` | ⏸ **不拆**：`SkillSource` 的发现与读取共享 catalog 缓存 + pinned revision，拆两个类会引入状态同步成本；保留在 `source.py` 内以方法分组 |
+| — | `cognition/procedural/skills/{catalog,loader}.py` | ⏸ **不拆**：`SkillSource` 的发现与读取共享 catalog 缓存 + pinned revision，拆两个类会引入状态同步成本；保留在 `source.py` 内以方法分组 |
 
 #### Tools
 
@@ -448,7 +462,7 @@ apps/web → apps/server → SDK 公共 API
 | `storage/checkpoint_store.py` | ❌ 不做 | 同上；且与 `session_store` 职责重叠 |
 | `storage/models/` 拆包 | ❌ 不拆 | 129 行 / 5 个 Row，拆 3 个文件 ≈ 40 行/个，IDE 跳转成本增加、边界问题为零 |
 | `session/turns.py` | ❌ 不做 | 描述的是现有 `SessionEntry.metadata` 语义，已写进 `session/session.md` |
-| `cognition/skills/{catalog,loader}.py` | ❌ 不拆 | 发现与读取共享 catalog 缓存 + pinned revision（见 Cognition 表） |
+| `cognition/procedural/skills/{catalog,loader}.py` | ❌ 不拆 | 发现与读取共享 catalog 缓存 + pinned revision（见 Cognition 表） |
 
 **统一判据**：这些项解决的是「多副本调度 + 工具副作用精确恢复」，而 SDK 的边界是
 「单机内服务重启不丢」。后者靠三件事已满足：
@@ -498,7 +512,7 @@ if TYPE_CHECKING:                       # 只给 pyright / IDE 看
     from sec.config import Settings
     ...
 
-_LAZY: dict[str, str] = {"run": "sec.agent.runner", ...}
+_LAZY: dict[str, str] = {"run": "sec.agent.runner", "Agent": "sec.agent"}
 __all__ = sorted(_LAZY)
 
 def __getattr__(name: str) -> Any:      # 首次访问才 import

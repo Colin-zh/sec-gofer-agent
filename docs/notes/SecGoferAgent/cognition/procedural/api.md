@@ -18,7 +18,7 @@ class Procedural:
     async def load(self, context: ProceduralContext) -> ProceduralSnapshot: ...
 
 class ProceduralStore:
-    """装配门面：把 sources + skills + maintainer 组合起来，供 Memory 持有。"""
+    """装配门面：把 sources + skills + maintainer 组合起来，供 Cognition 持有。"""
 
     def __init__(self, sources=(), *, skills=None, maintainer=None): ...
     async def load(self, context) -> ProceduralSnapshot: ...
@@ -115,7 +115,7 @@ if estimated > self._budget:
 `Memory` 需要同时拿到「加载器」和「维护器」：
 
 ```python
-memory = Memory(..., procedural=ProceduralStore(
+cognition = Cognition(memory=Memory(...), procedural=ProceduralStore(
     sources=[UserProfile("profiles/USER.md", repo_factory=user_repos)],
     skills=SkillSource(repository=platform_repo),
     maintainer=ProceduralMaintainer(repo, provider, targets, skills=...),
@@ -146,7 +146,7 @@ async def load(self, context) -> ProceduralSnapshot:
 
 | 层 | 有缓存 |
 | --- | --- |
-| `SkillSource._catalog` | ✅ mtime 指纹（见 [[cognition/skills/source]]） |
+| `SkillSource._catalog` | ✅ mtime 指纹（见 [[cognition/procedural/skills/source]]） |
 | `Procedural.load` | ❌ 每 turn 重新组装 |
 
 **为什么不在这一层缓存**：`context` 每次都不同（`selected_skills` / `related_paths`），
@@ -202,9 +202,9 @@ async def load(self, context):
 
 ## 相关
 
-- [[cognition/procedural/selection]]（`ProceduralContext`）
-- [[cognition/procedural/sources]]（产出 blocks）
-- [[cognition/procedural/snapshot]]（产出快照）
+- [[cognition/procedural/contract]]（`ProceduralContext`）
+- [[cognition/procedural/程序记忆总览]]（产出 blocks）
+- [[cognition/procedural/contract]]（产出快照）
 - [[cognition/procedural/maintenance]]（写方向）
-- [[cognition/skills/source]]（技能来源）
+- [[cognition/procedural/skills/source]]（技能来源）
 - [[runtime/loop]]（谁调 `load()`）

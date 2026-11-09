@@ -1,13 +1,13 @@
 ---
 tags: [cognition, skills, design, source]
-所属模块: src/sec/cognition/skills/source.py
+所属模块: src/sec/cognition/procedural/skills/source.py
 status: implemented
 ---
 
 # 技能来源（source）
 
-> 对应源码：`src/sec/cognition/skills/source.py`（327 行）
-> 依赖：[[cognition/skills/models]]、[[cognition/skills/package]]、[[block]]
+> 对应源码：`src/sec/cognition/procedural/skills/source.py`（327 行）
+> 依赖：[[cognition/procedural/skills/models]]、[[cognition/procedural/skills/package]]、[[block]]
 
 ## 职责
 
@@ -205,8 +205,8 @@ block.py（共享）              source.py（本文件）
 
 ## 相关
 
-- [[cognition/skills/models]]（`Skill`）
-- [[cognition/skills/package]]（frontmatter 与路径校验）
+- [[cognition/procedural/skills/models]]（`Skill`）
+- [[cognition/procedural/skills/package]]（frontmatter 与路径校验）
 - [[block]]（`ProceduralBlock` / `validate_repository_scope`）
-- [[cognition/procedural/snapshot]]（谁把这批 `Skill` 注入 prompt）
+- [[cognition/procedural/contract]]（谁把这批 `Skill` 注入 prompt）
 - [[tools/builtins/skill]]（`make_skill_tool` 消费本模块）

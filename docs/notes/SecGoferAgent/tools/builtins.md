@@ -6,7 +6,7 @@ tags: [tools, design, builtins]
 # 内置工具集设计
 
 > 对应源码：`src/sec/tools/builtins/`（7 个内置工具，对齐 pi 的 read/bash/edit/write/grep/find/ls，去 powershell）。
-> 当前七个基础内置工具的集合说明保留。`skill.py` 是单独注入的运行时适配器，不计入 `BUILTIN_TOOLS` 七件集合；目标快照/预算契约见 [[tools/builtins/skill]]。
+> 七个基础内置工具的集合说明保留。`skill.py` 是**单独注入**的运行时适配器（`Agent(skills=)` 自动装配），不计入 `BUILTIN_TOOLS` 七件集合；详见 [[tools/builtins/skill]]。
 
 ## 职责（先看这个）
 
@@ -53,7 +53,16 @@ def read(path: str, offset: int = 1, limit: int = 2000) -> str:
 
 ### 3. Skill 工具是按运行装配的独立适配器
 
-当前 `make_skill_tool(source, allowed=...)` 由调用方传入技能来源，不在 `BUILTIN_TOOLS` 或 `register_all()` 内自动生成。目标 Runtime assembly 将已授权的目录与 loader 绑定到同一个 pinned snapshot，再注入 `load_skill`：模型仅可从允许清单按需取正文，受运行级加载预算约束。激活技能不扩张工具、文件或凭据权限。目标契约及当前差异见 [[tools/builtins/skill]]、[[runtime/assembly]] 与 [[cognition/skills/source]]。
+`make_skill_tool(source, allowed=...)` / `make_skill_resource_tool(...)` 由**技能来源**构造，不在 `BUILTIN_TOOLS` 或 `register_all()` 内自动生成。
+
+两条自动装配路径：
+
+| 入口 | 生成的工具 |
+| --- | --- |
+| `Agent(skills="./skills")` | `load_skill` + `read_skill_file`（enum 为本次 run 快照） |
+| `AgentDefinition.bindings.skills` | `load_skill`（`allowed` = 绑定的技能名） |
+
+模型只能从允许清单按需取正文；激活技能不扩张工具、文件或凭据权限。详见 [[tools/builtins/skill]]、[[runtime/assembly]]、[[cognition/procedural/skills/source]]。
 
 ## 关键决策（含方案对比）
 
@@ -94,4 +103,4 @@ def read(path: str, offset: int = 1, limit: int = 2000) -> str:
 - [[registry]]（register_all 注册）
 - [[api]]（ToolCallApproval 按 read_only 审批）
 - [[工具总览]]（导航）
-- [[tools/builtins/skill]]（目标：运行时技能加载适配）
+- [[tools/builtins/skill]]（运行时技能加载适配）

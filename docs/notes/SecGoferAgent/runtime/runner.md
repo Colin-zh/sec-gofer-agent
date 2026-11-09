@@ -24,11 +24,11 @@ run()/run_definition()（本文件）
 ```
 
 **不负责**：模型—工具策略（[[runtime/loop]]）、资源解析（[[runtime/assembly]]）、
-技能正文加载（[[cognition/skills/技能总览]]）。
+技能正文加载（[[cognition/procedural/skills/技能总览]]）。
 
 ## 两个入口
 
-### `run()` —— 底层门面（17 参数）
+### `run()` —— 底层门面（16 参数）
 
 ```python
 async def run(
@@ -42,17 +42,34 @@ async def run(
     session_id: str | None = None,
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
-    memory: Memory | None = None,
+    cognition: Cognition | None = None,          # 认知层唯一组件入口
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
     cancel: Any = None,
-) -> RunResult:
+) -> RunResult: ...
 ```
 
-### `run_definition()` —— 从可序列化定义直接跑（19 参数）
+### 参数分层（为什么没有 `memory=` / `procedural=`）
+
+| 层 | 参数 | 说明 |
+| --- | --- | --- |
+| **组件** | `cognition` | 唯一入口。`Cognition` 内部组合 memory / knowledge / procedural |
+| **本次调用** | `procedural_context` / `corpora` / `user_id` / `session_id` | 每次 run 不同 |
+| **基础设施** | `settings` / `store` / `bus` / `provider` / `context_manager` | 部署级 |
+| **策略** | `max_steps` / `*_maintenance_threshold` / `cancel` | 本次运行的开关 |
+
+**曾经的三个组件入口**（`cognition` / `memory` / `procedural`）已收敛：
+`memory=` 是 P3 时代 `Memory` 作唯一门面时的遗留，`procedural=` 是因为
+`Procedural` 不碰数据库、纯技能场景组不进 `Cognition`。
+
+**现在**：`Cognition.memory` 变可选（`can_retrieve` 表达「会不会检索」），
+`Agent._compose()` 把 `skills` 派生的 procedural 合进去，所以 `run()` 只需要 `cognition=`。
+代价是「只有 procedural」的实例是个**不会检索的 Cognition**——见 [[cognition/api]] 决策 2。
+
+### `run_definition()` —— 从可序列化定义直接跑（18 参数）
 
 ```python
 async def run_definition(
@@ -64,14 +81,14 @@ async def run_definition(
     host: HostResources | None = None,   # skills source
     builtins: tuple[Tool, ...] = (),
     extra_tools: tuple[Tool, ...] = (),
-    ...  # 其余同 run()
-) -> RunResult:
+    # ... 其余同 run()
+) -> RunResult: ...
 ```
 
 **它做的事**：
 
 ```python
-resolved = assemble(definition, resolver=resolver, host=host, ...)
+resolved = assemble(definition, resolver=resolver, host=host, builtins=builtins)
 # 定义绑定的技能 → 预加载（仅当 memory.procedural 存在）
 if resolved.selected_skills and has_procedural:
     procedural_context = replace(..., selected_skills=resolved.selected_skills)

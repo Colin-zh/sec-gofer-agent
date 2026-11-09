@@ -1,12 +1,12 @@
 ---
 tags: [cognition, skills, design, package]
-所属模块: src/sec/cognition/skills/package.py
+所属模块: src/sec/cognition/procedural/skills/package.py
 status: implemented
 ---
 
 # 技能包解析（package）
 
-> 对应源码：`src/sec/cognition/skills/package.py`（155 行）
+> 对应源码：`src/sec/cognition/procedural/skills/package.py`（155 行）
 > 全是**无状态函数**，不依赖任何实例
 
 ## 职责
@@ -167,7 +167,7 @@ package_skill(skill_dir, catalog_dir)   # skill_dir 必须在 catalog_dir 内
 
 ## 相关
 
-- [[cognition/skills/models]]（`Skill`）
-- [[cognition/skills/source]]（调用方）
+- [[cognition/procedural/skills/models]]（`Skill`）
+- [[cognition/procedural/skills/source]]（调用方）
 - [[block]]（`_strip_frontmatter` 也在这里用到）
 - [[errors]]（`ProceduralError`）

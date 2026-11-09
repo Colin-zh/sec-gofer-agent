@@ -26,13 +26,13 @@ tags: [cognition, design, shared]
 
 ```
 cognition/procedural/   → UserProfile / ExecutionRules 产出 execution_rule / user_preference 块
-cognition/skills/       → SkillSource 产出 skill 块
+cognition/procedural/skills/       → SkillSource 产出 skill 块
 ```
 
 放在任一边都会形成循环：`procedural → skills → procedural`。
 
 `HasUserId` 同理：`SkillSource.validate_context` 需要校验仓库归属，但又不能导入
-`ProceduralContext`（在 `procedural/selection.py`）。
+`ProceduralContext`（在 `procedural/contract.py`）。
 
 ## 与其他模块的关系
 
@@ -45,6 +45,6 @@ skills/            procedural/
 
 ## 相关
 
-- [[cognition/skills/技能总览]]
+- [[cognition/procedural/skills/技能总览]]
 - [[cognition/procedural/程序记忆总览]]
 - [[cognition/记忆总览]]

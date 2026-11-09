@@ -1,12 +1,12 @@
 ---
 tags: [cognition, skills, design, models]
-所属模块: src/sec/cognition/skills/models.py
+所属模块: src/sec/cognition/procedural/skills/models.py
 status: implemented
 ---
 
 # 技能数据模型（models）
 
-> 对应源码：`src/sec/cognition/skills/models.py`（31 行）
+> 对应源码：`src/sec/cognition/procedural/skills/models.py`（31 行）
 
 ## 职责
 
@@ -93,6 +93,6 @@ ProceduralBlock（正文） → 由 SkillSource.load() 产出，归 procedural s
 
 ## 相关
 
-- [[cognition/skills/source]]（谁产出 `Skill`）
-- [[cognition/skills/package]]（谁解析 frontmatter）
+- [[cognition/procedural/skills/source]]（谁产出 `Skill`）
+- [[cognition/procedural/skills/package]]（谁解析 frontmatter）
 - [[block]]（正文类型）

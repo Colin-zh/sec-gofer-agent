@@ -65,9 +65,41 @@ def create_keyword_index(db, backend="sqlite") -> KeywordIndex:
 - Store.add 成功后调 `keyword_index.add(doc_id, content, source_kind, ...)`；delete 同步 `delete`。
 - **向量 + BM25 放同一事务**：`add`/`delete` 支持 `transaction` 参数，`ensure_table()` 在事务外建表；任一失败整体回滚（方案 A，见 [[vector_store]]）。
 
-### 决策 3：bm25 分数类型 = "bm25"（评估区分）
+### 决策 3：分数方向统一为「越大越相关」，`score_type="bm25"`
 
-- `SearchHit.score_type="bm25"`，与 cosine/rrf/reranker 区分；RRF 融合只看排名，bm25 分数只在单路评估时用。
+**问题**：两种后端的原始评分数值方向相反。
+
+| 后端 | 原始函数 | 值域 | 「更相关」 |
+| --- | --- | --- | --- |
+| SQLite FTS5 | `bm25()` | **≤ 0** | 更**负** |
+| Postgres | `ts_rank_cd()` | **≥ 0** | 更**正** |
+
+同一个 `SearchHit.score` 字段两种方向，调用方（评估脚本、自建加权融合）在 SQLite 上
+按 score 排序会得到**相反结论**。
+
+**修法**：SQLite 侧取反。
+
+```sql
+-- 之前（方向与 Postgres 相反）
+SELECT ..., bm25(keyword_fts) AS score FROM keyword_fts
+WHERE ... ORDER BY score LIMIT :k
+
+-- 现在（统一「越大越相关」）
+SELECT ..., -bm25(keyword_fts) AS score FROM keyword_fts
+WHERE ... ORDER BY score DESC LIMIT :k
+```
+
+`-x DESC` 与 `x ASC` **完全等价**——顺序一点没变，只改了符号。
+
+**为什么排序不受影响**：RRF 融合只用**名次**（`enumerate(ranking, start=1)`），
+从不读 `score`。所以这个修复只改善「单路返回时 score 的可解释性」。
+
+**FTS5 的一个坑**：`bm25()` 的 IDF 在词出现于超过一半文档时**为负**，
+FTS5 会 clamp 到 0 → 小数据集上所有分数都是 0。这不是 bug，是 BM25 的数学性质；
+测试要构造足够多背景文档才能看到分数区分度（见 `tests/test_keyword_score.py`）。
+
+**`score_type`**：`SearchHit.score_type="bm25"`，与 `cosine` / `rrf` / `reranker` 区分，
+调用方据此判断「这些分数能不能横向比较」。
 
 ## 参考分析（只引开源框架）
 

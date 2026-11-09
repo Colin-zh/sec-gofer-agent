@@ -43,7 +43,7 @@ result = await run(settings, registry, "助手", "北京几度？")  # runner �
 | | `compression_threshold` | 0.8 | 压缩阈值（窗口占比，构建时换算绝对 token） | `SEC_COMPRESSION_THRESHOLD` | P2 |
 | | `keep_recent_tokens` | 20000 | 压缩时保留的最近 token | `SEC_KEEP_RECENT_TOKENS` | P2 |
 | | `context_compression` | False | 压缩开关（默认关，显式开启） | `SEC_CONTEXT_COMPRESSION` | P2 |
-| 存储 | `storage_backend` | `"in_memory"` | 会话存储后端（in_memory / database） | `SEC_STORAGE_BACKEND` | P2 |
+| 存储 | `storage_backend` | `None` | 会话存储后端；`None` = 按「有 database_url 就用 database」推断 | `SEC_STORAGE_BACKEND` | P2 |
 | | `database_url` | None | 会话存储 URL（SQLite 等） | `SEC_DATABASE_URL` | P2 |
 | 护栏 | `guardrails_enabled` | True | 护栏开关 | `SEC_GUARDRAILS_ENABLED` | P4 |
 | | `yolo_mode` | False | 跳过审批（危险工具也放行） | `SEC_YOLO_MODE` | P4 |
