@@ -476,6 +476,12 @@ apps/web → apps/server → SDK 公共 API
 
 若将来要支持多 worker 抢占，再按 `runtime/state` 等目标契约实现，不预先建空文件。
 
+**规划中（未决定实现）**：
+
+| 项 | 说明 |
+| --- | --- |
+| 图检索 `GraphBranch` | 与 vector/BM25/time 平级的第四路召回；接入成本低但「图从哪来」需单独设计，见 [[retrieval/graph]] |
+
 #### 迁移对公共 API 的影响
 
 - `from sec import ...`：**零变化** ✅
