@@ -1,8 +1,10 @@
-"""memory 包 —— 事实记忆、静态知识与文件型行为资源。
+"""cognition 包 —— 认知层：事实记忆、知识、程序记忆。
 
-事实检索/写入门面 + 行为资源发现/加载门面。
+三个组件平级、互不依赖；`Cognition` 是唯一知道如何组合它们的门面
+（跨源融合检索 + 转发写入）。
 """
 
+from sec.cognition.api import Cognition, as_skill_source
 from sec.cognition.evidence import EvidenceBundle, EvidenceRef
 from sec.cognition.knowledge import Document, Knowledge, KnowledgeChunk, KnowledgeHit
 from sec.cognition.memory.api import (
@@ -50,6 +52,8 @@ from sec.cognition.procedural import (
 from sec.storage.repo_store import RepoStore
 
 __all__ = [
+    "Cognition",
+    "as_skill_source",
     "Memory",
     "MaintenanceResult",
     "MaintenanceTurnResult",

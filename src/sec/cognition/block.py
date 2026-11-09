@@ -18,6 +18,11 @@ from sec.storage.repo_store import RepoStore
 ProceduralCategory = Literal["user_preference", "execution_rule", "skill"]
 
 PLATFORM_SCOPE = "platform"
+
+# 知识库的「所有人可见」scope。`Cognition.retrieve` 会把它并入每次检索的
+# scopes（BM25 是跨源共享分支，不走 Knowledge 的包装）。
+# **保留字**：`Memory` 拒绝把它当作用户身份用，否则该用户的事实记忆会变成公共。
+PUBLIC_SCOPE = "public"
 """平台级仓库 scope：技能市场 / 公司制度规则，所有用户共享只读。"""
 
 

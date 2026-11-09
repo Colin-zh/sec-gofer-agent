@@ -14,7 +14,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from sec.agent.definition import AgentDefinition
-from sec.cognition.memory.api import MaintenanceResult, Memory, MemoryMaintenanceError
+from sec.cognition.api import Cognition
+from sec.cognition.memory.api import MaintenanceResult, MemoryMaintenanceError
 from sec.cognition.procedural import (
     Procedural,
     ProceduralContext,
@@ -42,7 +43,7 @@ from sec.runtime.loop import run_loop
 from sec.runtime.resolver import ToolResolver
 from sec.session.session import Session
 from sec.session.state import PendingApproval, SessionStatus
-from sec.storage.session_store import SessionStore, SessionTotals, create_store
+from sec.storage.session_store import SessionStore, SessionTotals
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import Tool, ToolContext
 from sec.utils.id import new_id
@@ -80,7 +81,7 @@ async def run(
     session_id: str | None = None,
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
-    memory: Memory | None = None,
+    cognition: Cognition | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
@@ -95,12 +96,12 @@ async def run(
     context_manager 显式传入优先，否则从 settings 构建（若开启压缩）。
     user_id 是唯一身份入口：会话归属 + 记忆 scope + procedural 用户全部由它派生。
     corpora 限定知识库范围（`AgentBindings.knowledge` 装配后由这里传入）。
-    memory 显式传入时，每 turn 前检索记忆证据注入 context（不落盘）。
-    memory.procedural（可选）传入时，每 turn 加载规则/技能到 system 上下文。
+    cognition 显式传入时，每 turn 前检索证据（事实记忆 + 情景 + 知识）注入 context
+    （不落盘）；`cognition.procedural` 存在时加载规则/技能到 system 上下文。
     行为维护仅在显式提供 maintainer、context 与正整数 threshold 时自动执行。
     """
-    # 从 memory 拆出程序记忆门面（procedural 可选）
-    procedural: Procedural | None = None
+    # 组件只有一个入口 `cognition=`；`procedural` 从中取（`Agent(skills=...)` 已合成）
+    procedural = cognition.procedural if cognition is not None else None
     procedural_maintainer: ProceduralMaintainer | None = None
     # user_id 是唯一身份入口：会话归属 / 记忆 scope / procedural 用户全部派生自它
     if not user_id.strip():
@@ -113,11 +114,10 @@ async def run(
             )
         # 注入运行身份：之后所有 source 解析与 scope 校验都用它
         procedural_context = replace(procedural_context, user_id=user_id)
-    if isinstance(memory, Memory) and memory.procedural is not None:
-        procedural = memory.procedural.procedural
-        procedural_maintainer = memory.procedural.maintainer
+    if procedural is not None:
+        procedural_maintainer = getattr(procedural, "maintainer", None)
     if procedural_context is not None and procedural is None:
-        raise ValueError("procedural_context requires memory.procedural")
+        raise ValueError("procedural_context requires cognition.procedural (or skills=)")
     if procedural_maintenance_threshold is not None:
         if (
             type(procedural_maintenance_threshold) is not int
@@ -142,13 +142,13 @@ async def run(
     owns_provider = provider is None
     provider = provider or _build_provider(settings, on_call=_on_call)
     actual_max_steps = max_steps if max_steps is not None else settings.max_steps
-    store = store or create_store(settings)
+    store = store or SessionStore.from_settings(settings)
     if memory_maintenance_threshold is not None:
         if type(memory_maintenance_threshold) is not int or memory_maintenance_threshold <= 0:
             raise ValueError("memory maintenance threshold must be a positive integer")
-        if not isinstance(memory, Memory):
-            raise ValueError("automatic maintenance requires Memory")
-        memory.validate_maintenance(store, user_id)
+        if cognition is None:
+            raise ValueError("automatic maintenance requires cognition= with a Memory")
+        cognition.validate_maintenance(store, user_id)
     if context_manager is None and settings.context_compression:
         context_manager = _build_context_manager(settings, provider)
 
@@ -158,7 +158,7 @@ async def run(
     # 观测：日志级别 + run 级上下文（session_id/trace_id 缝合到日志）
     configure(getattr(logging, settings.log_level.upper(), logging.INFO))
     bind(session_id=session.id, trace_id=bus.context.trace_id)
-    if memory is not None:
+    if cognition is not None and cognition.memory is not None:
         session.unconsolidated_turns(user_id)
     if procedural_maintenance_threshold is not None:
         assert procedural_maintainer is not None and procedural_context is not None
@@ -205,8 +205,8 @@ async def run(
     procedural_reports: list[ProceduralMaintenanceResult] = []
     listeners = ExitStack()
     if memory_maintenance_threshold is not None:
-        assert isinstance(memory, Memory)
-        maintenance_memory = memory
+        assert cognition is not None
+        maintenance_memory = cognition
         scope = user_id
         threshold = memory_maintenance_threshold
         failed = False
@@ -293,7 +293,7 @@ async def run(
                 store=store,
                 context_manager=context_manager,
                 resume_turn=resume_turn,
-                memory=memory,
+                cognition=cognition,
                 procedural=procedural,
                 procedural_context=procedural_context,
                 user_id=user_id,
@@ -498,7 +498,7 @@ async def run_definition(
     host: HostResources | None = None,
     builtins: tuple[Tool, ...] = (),
     extra_tools: tuple[Tool, ...] = (),
-    memory: Memory | None = None,
+    cognition: Cognition | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
@@ -522,7 +522,7 @@ async def run_definition(
         definition, "审查退款逻辑",
         settings=settings, resolver=DefaultToolResolver(),
         host=HostResources(skills=procedural.skills),
-        memory=memory, user_id="alice",
+        cognition=cognition, user_id="alice",
     )
     ```
 
@@ -546,10 +546,11 @@ async def run_definition(
         extra_tools=extra_tools,
     )
 
-    # 定义绑定的技能 → 预加载正文（load_mode="preload"）
-    # 只有宿主注入了 `memory.procedural` 才能预加载（正文由 Procedural 加载）；
-    # 仅提供 `HostResources.skills` 时降级为「按需加载」（load_skill 可用）。
-    has_procedural = isinstance(memory, Memory) and memory.procedural is not None
+    # 技能来源：cognition.procedural > HostResources.skills
+    # 有了它才能注入技能目录（第一层）与预加载正文（load_mode="preload"）。
+    if host is not None and host.skills is not None:
+        cognition = Cognition.attach_procedural(cognition, Procedural(skills=host.skills))
+    has_procedural = cognition is not None and cognition.procedural is not None
     if resolved.selected_skills and has_procedural:
         procedural_context = replace(
             procedural_context or ProceduralContext(),
@@ -568,7 +569,7 @@ async def run_definition(
         session_id=session_id,
         store=store,
         context_manager=context_manager,
-        memory=memory,
+        cognition=cognition,
         procedural_context=procedural_context,
         user_id=user_id,
         corpora=effective_corpora,

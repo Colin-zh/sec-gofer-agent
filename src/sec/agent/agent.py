@@ -14,10 +14,11 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from sec.cognition.memory.api import Memory
-from sec.cognition.procedural import ProceduralContext
+from sec.cognition.api import Cognition
+from sec.cognition.procedural import Procedural, ProceduralContext, SkillSource
 from sec.config.settings import Settings
 from sec.llm.base import ModelProvider
 from sec.runtime.context import ContextManager
@@ -26,6 +27,7 @@ from sec.runtime.runner import RunResult
 from sec.runtime.runner import run as runner_run
 from sec.storage.session_store import SessionStore
 from sec.tools.builtins import ALL_BUILTINS, READ_ONLY_BUILTINS, resolve_builtins
+from sec.tools.builtins.skill import make_skill_resource_tool, make_skill_tool
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import Tool
 
@@ -58,7 +60,7 @@ class Agent:
             description="审查代码质量与安全问题的专家",
             tools=(ls, grep, read),
         )
-        result = await agent.run("审查 loop.py", settings=settings, memory=memory)
+        result = await agent.run("审查 loop.py", settings=settings, cognition=cognition)
     """
 
     name: str  # 唯一标识（handoff 工具名 / 进度标识）
@@ -69,9 +71,14 @@ class Agent:
     # 内置工具默认全加载（read/ls/grep/find/bash/write/edit）。
     # read_only=True → 只加载只读的（read/ls/grep/find），适合只读场景。
     read_only: bool = False
+    # 技能目录（渐进式披露）：传路径就自动注册 load_skill / read_skill_file，
+    # 并把技能目录注入 system prompt。不用再手写 make_skill_tool。
+    skills: str | Path | SkillSource | None = None
 
     def __post_init__(self) -> None:
         _validate_name(self.name)
+        if self.skills is not None and not isinstance(self.skills, SkillSource):
+            object.__setattr__(self, "skills", SkillSource(directories=[Path(self.skills)]))
         _validate_unique_handoff_names(self)
         if self.handoffs:
             raise NotImplementedError("handoffs 待 P4-3 实现（loop 路由）")
@@ -87,10 +94,34 @@ class Agent:
         （见 [[agent]] 决策 8）：默认能调 ≠ 默认能乱写。
         """
         names = READ_ONLY_BUILTINS if self.read_only else ALL_BUILTINS
+        skill_tools: tuple[Tool, ...] = ()
+        if self.skills is not None:
+            assert isinstance(self.skills, SkillSource)  # __post_init__ 已归一化
+            # 渐进式披露：元数据常驻，正文与资源按需加载
+            skill_tools = (
+                make_skill_tool(self.skills),
+                make_skill_resource_tool(self.skills),
+            )
         built = ToolRegistry()
-        for tool in (*resolve_builtins(names), *self.tools, *extra_tools):
+        for tool in (*resolve_builtins(names), *self.tools, *skill_tools, *extra_tools):
             built.register(tool)
         return built
+
+    def _compose(self, cognition: Cognition | None) -> Cognition | None:
+        """把 `skills=` 派生的 procedural 挂到 cognition 上（组件只有一个入口）。
+
+        纯技能场景（没有记忆/知识）时 `cognition` 可以是 None——
+        `attach_procedural` 会新建一个只含 procedural 的实例。
+        """
+        return Cognition.attach_procedural(cognition, self.procedural)
+
+    @property
+    def procedural(self) -> Procedural | None:
+        """由 `skills` 派生的程序记忆门面（每 turn 注入技能目录）。"""
+        if self.skills is None:
+            return None
+        assert isinstance(self.skills, SkillSource)
+        return Procedural(skills=self.skills)
 
     async def run(
         self,
@@ -98,7 +129,7 @@ class Agent:
         *,
         # ---- 运行时：怎么跑（不属于名片）----
         settings: Settings,
-        memory: Memory | None = None,
+        cognition: Cognition | None = None,
         bus: EventBus | None = None,
         user_id: str = "local",
         corpora: tuple[str, ...] | None = None,
@@ -131,7 +162,7 @@ class Agent:
             session_id=session_id,
             store=store,
             context_manager=context_manager,
-            memory=memory,
+            cognition=self._compose(cognition),
             procedural_context=procedural_context,
             user_id=user_id,
             corpora=corpora,
@@ -145,7 +176,7 @@ class Agent:
         task: str,
         *,
         settings: Settings,
-        memory: Memory | None = None,
+        cognition: Cognition | None = None,
         bus: EventBus | None = None,
         user_id: str = "local",
         corpora: tuple[str, ...] | None = None,
@@ -187,7 +218,7 @@ class Agent:
                 self._run_and_cleanup(
                     task,
                     settings=settings,
-                    memory=memory,
+                    cognition=self._compose(cognition),
                     bus=bus,
                     user_id=user_id,
                     corpora=corpora,
@@ -212,16 +243,25 @@ class Agent:
         task: str,
         *,
         provider: ModelProvider | None = None,
+        store: SessionStore | None = None,
         **kwargs: Any,
     ) -> RunResult:
-        """`run_sync` 的内部包装：**loop 关闭前**清掉 provider 的 HTTP 客户端。
+        """`run_sync` 的内部包装：**loop 关闭前**清掉绑定在该 loop 上的资源。
 
-        `run_sync` 每次 `asyncio.run()` 新建事件循环；provider 的连接池绑定在
-        创建它的循环上。不清理的话，第二次调用会拿到绑定到已关闭循环的客户端，
-        报 `Event loop is closed`。
+        两类资源：
+        - provider 的 HTTP 客户端（AsyncOpenAI 的连接池）
+        - `store` 的数据库引擎（asyncpg / aiosqlite 的连接）
+
+        `run_sync` 每次 `asyncio.run()` 新建事件循环；不清理的话，第二次调用
+        会拿到绑定到已关闭循环的连接，报 `Event loop is closed` /
+        `got Future attached to a different loop`。
         """
         try:
-            return await self.run(task, provider=provider, **kwargs)
+            return await self.run(task, provider=provider, store=store, **kwargs)
         finally:
             if provider is not None:
                 await provider.aclose()
+            # 数据库连接必须在本 loop 关闭前释放（下一个 run_sync 会重建连接池）
+            database = getattr(store, "database", None) if store is not None else None
+            if database is not None:
+                await database.close()

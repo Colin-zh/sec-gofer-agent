@@ -4,19 +4,29 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from sec.cognition.memory.semantic import MemoryEntry
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
-from sec.messages.message import Message
+from sec.messages.message import AnyMessage, Message
 
 _GATE_SYSTEM = (
-    "你是记忆检索门控。判断用户输入是否需要检索长期记忆。"
-    '需要则返回 JSON {"retrieve": true, "query": "提炼的检索词"}；'
-    '不需要则返回 {"retrieve": false, "query": ""}。只返回 JSON。'
+    "你是记忆检索门控。判断：**只凭下面给出的对话上下文**，能否回答用户最新的一句？\n"
+    "  ① 上下文里已经有答案（用户刚说过 / 助手刚查过）→ "
+    '{"retrieve": false, "query": ""}\n'
+    "  ② 需要用户的长期信息（偏好、项目、以前说过的事）而上下文里没有 → "
+    '{"retrieve": true, "query": "提炼的检索词"}\n'
+    "  ③ 与个人记忆无关（问候、常识、纯代码问题）→ "
+    '{"retrieve": false, "query": ""}\n'
+    "只返回 JSON。"
 )
+
+# 上下文进 prompt 的预算：太多会推高每次门控的成本（每个 turn 都跑一次）
+_MAX_CONTEXT_MESSAGES = 6
+_MAX_CONTEXT_CHARS = 400
 
 _JSON_RE = re.compile(r"\{[^{}]*\}")
 
@@ -41,19 +51,36 @@ class WriteGateDecision:
 class MemoryGate:
     """门控：判断要不要检索 + 提炼 query（失败降级为检索，不漏）。"""
 
-    def __init__(self, provider: ModelProvider, *, enabled: bool = True) -> None:
+    def __init__(self, provider: ModelProvider, *, enabled: bool = True) -> None:  # noqa: D107
         self._provider = provider
         self._enabled = enabled
 
-    async def decide(self, user_text: str) -> MemoryGateDecision:
+    async def decide(
+        self,
+        user_text: str,
+        *,
+        context: Sequence[AnyMessage] = (),
+    ) -> MemoryGateDecision:
+        """判断要不要检索。
+
+        `context` = 最近的对话消息（**含当前用户输入**）。为什么需要它：
+        只给一句话时，「数据库用什么」这种无主语的短语无法区分「接着上文问自己的事」
+        和「问一个通用技术问题」，门控只能保守地判「不查」。给出上下文后，它可以按
+        「上下文里是否已经够答」来判断——这也是把召回决策交还给模型的本意。
+        """
         text = user_text.strip()
         if not self._enabled:
             return MemoryGateDecision(retrieve=True, query=text)
+        prompt: list[AnyMessage] = [Message.system(_GATE_SYSTEM)]
+        rendered = _render_context(context)
+        if rendered:
+            prompt.append(
+                Message.user(f"对话上下文（最近若干条，最后一条是最新输入）：\n{rendered}")
+            )
+        prompt.append(Message.user(f"用户最新输入：{text}"))
         try:
             with call_kind(CallKind.MEMORY_GATE):
-                response = await self._provider.complete(
-                    [Message.system(_GATE_SYSTEM), Message.user(text)]
-                )
+                response = await self._provider.complete(prompt)
         except Exception:
             # 门控失败降级为检索（不漏）
             return MemoryGateDecision(retrieve=True, query=text)
@@ -86,6 +113,19 @@ class MemoryGate:
                 )
             return WriteGateDecision(action="skip", reason="内容重复")
         return WriteGateDecision(action="update", reason="内容变化", related_id=best_id)
+
+
+def _render_context(context: Sequence[AnyMessage]) -> str:
+    """把最近若干条消息压成一行一条（截断，控制门控成本）。"""
+    lines: list[str] = []
+    for message in list(context)[-_MAX_CONTEXT_MESSAGES:]:
+        text = (message.text or "").strip().replace("\n", " ")
+        if not text:
+            continue
+        if len(text) > _MAX_CONTEXT_CHARS:
+            text = text[:_MAX_CONTEXT_CHARS] + "…"
+        lines.append(f"{message.role}: {text}")
+    return "\n".join(lines)
 
 
 def _parse(text: str) -> tuple[bool, str] | None:

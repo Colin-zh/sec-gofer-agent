@@ -14,8 +14,8 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict, cast
 
 from sec.cognition.block import ProceduralCategory
-from sec.cognition.procedural.selection import ProceduralContext
-from sec.cognition.skills import SkillSource
+from sec.cognition.procedural.contract import ProceduralContext
+from sec.cognition.procedural.skills import SkillSource
 from sec.exceptions.errors import ProceduralError
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind

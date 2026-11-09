@@ -50,7 +50,7 @@ class HostResources:
 
     skills: Any = None  # SkillSource（Procedural 的技能来源）
     memory: Any = None
-    """预留：Cognition 门面。当前装配不消费它，记忆由 `run(memory=)` 注入。"""
+    """预留：Cognition 门面。当前装配不消费它，记忆由 `run(cognition=)` 注入。"""
 
 
 @dataclass(slots=True)

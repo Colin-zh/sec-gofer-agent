@@ -17,8 +17,8 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 
-from sec.cognition.memory.api import Memory
-from sec.cognition.procedural import Procedural, ProceduralContext
+from sec.cognition.api import Cognition
+from sec.cognition.procedural import Procedural, ProceduralContext, ProceduralStore
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
 from sec.messages.content import ToolUseContent
 from sec.messages.message import (
@@ -48,8 +48,8 @@ async def run_loop(
     user_messages: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     resume_turn: bool = False,
-    memory: Memory | None = None,
-    procedural: Procedural | None = None,
+    cognition: Cognition | None = None,
+    procedural: Procedural | ProceduralStore | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
@@ -106,11 +106,21 @@ async def run_loop(
         await bus.dispatch(Event.turn_start(turn=turn))
 
         snapshot = None
-        if procedural is not None:
-            snapshot = await procedural.load(procedural_context or ProceduralContext())
+        resolved_procedural = procedural or (
+            cognition.procedural if cognition is not None else None
+        )
+        if resolved_procedural is not None:
+            snapshot = await resolved_procedural.load(procedural_context or ProceduralContext())
 
         # 检索证据（每 turn 前一次，临时上下文，不落盘）
-        evidence = await _retrieve_evidence(bus, memory, turn_prompt, (user_id,), corpora)
+        evidence = await _retrieve_evidence(
+            bus,
+            cognition,
+            turn_prompt,
+            (user_id,),
+            corpora,
+            context=tuple(session.history()[-_GATE_CONTEXT_MESSAGES:]),
+        )
 
         steps = 0
         end_reason = "max_steps"
@@ -325,6 +335,10 @@ async def run_loop(
     return session.history()
 
 
+# 传给记忆门控的对话条数（含当前输入）。够判断「上文是否已够答」，又不至于推高
+# 每个 turn 的门控成本（门控是一次额外的 LLM 调用）。
+_GATE_CONTEXT_MESSAGES = 6
+
 _SOURCE_LABEL = {
     "user": "用户说的",
     "assistant": "推断",
@@ -334,23 +348,28 @@ _SOURCE_LABEL = {
 
 async def _retrieve_evidence(
     bus: EventBus,
-    memory: Memory | None,
+    cognition: Cognition | None,
     query: str,
     scopes: tuple[str, ...],
     corpora: tuple[str, ...] | None = None,
+    context: tuple[AnyMessage, ...] = (),
 ) -> list[EvidenceMessage]:
     """检索记忆证据：发检索轨迹事件（可观测）+ 组装 EvidenceMessage（临时，不落盘）。
 
     `scopes` 必填——多租户下「不传」等价查所有用户，`Memory.retrieve` 已强制非空。
+
+    `context` 交给门控判断「现有对话是否已经够答」——只看孤零零一句时，
+    「数据库用什么」这种无主语短语很容易被误判成「不需要查」。
     """
-    if memory is None:
+    # `can_retrieve=False`（纯技能 Cognition）时直接跳过：不发空事件、不查库
+    if cognition is None or not cognition.can_retrieve:
         return []
 
     query_hash = hashlib.md5(query.encode()).hexdigest()[:16]
     await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
     start = time.monotonic()
     try:
-        result = await memory.retrieve(query, scopes=scopes, corpora=corpora)
+        result = await cognition.retrieve(query, scopes=scopes, corpora=corpora, context=context)
         status = result.status
         all_refs = [*result.knowledge, *result.refs]
         ids = (

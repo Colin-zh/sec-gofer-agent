@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from sec.tools.tool import Tool, tool
+from sec.utils.paths import PathEscapeError, checked_path
 
 
 @runtime_checkable
@@ -39,6 +41,13 @@ class SkillBlock(Protocol):
 
 
 @runtime_checkable
+class SkillPackage(Protocol):
+    """最小附带能力：技能包根目录（第三层资源读取用）。"""
+
+    def package_root(self, name: str) -> Path | None: ...
+
+
+@runtime_checkable
 class SkillProvider(Protocol):
     """技能来源的最小契约（`SkillSource` 满足）。"""
 
@@ -56,6 +65,7 @@ def make_skill_tool(
     *,
     allowed: Sequence[str] | None = None,
     name: str = "load_skill",
+    with_enum: bool = True,
 ) -> Tool:
     """构造「按需加载技能正文」的工具，让模型自己决定用哪个技能。
 
@@ -70,6 +80,8 @@ def make_skill_tool(
         allowed: 白名单。`None` = 全部已发现技能可加载；给定则只允许其中的名字
             （多租户下按用户权限限定，且不向模型回显名单外的技能）。
         name: 工具名，默认 `load_skill`。
+        with_enum: 在 schema 里列出合法技能名（`enum`）。默认为真——模型编不出
+            名字。代价是**本次 run 内**新增的技能要等下次 run 才看得到（快照）。
 
     Returns:
         `Tool`，可直接放进 `Agent(tools=...)`。
@@ -105,4 +117,58 @@ def make_skill_tool(
         block = await source.load(skill_name)
         return block.content
 
+    if with_enum and source is not None:
+        names = sorted({skill.name for skill in source.discover()})
+        if allowed is not None:
+            names = [n for n in names if n in set(allowed)]
+        if names:
+            load_skill.spec.parameters["properties"]["skill_name"]["enum"] = names
     return load_skill
+
+
+def make_skill_resource_tool(
+    source: SkillProvider | None,
+    *,
+    allowed: Sequence[str] | None = None,
+    name: str = "read_skill_file",
+) -> Tool:
+    """构造「读取技能包内资源」的工具（渐进式披露的第三层）。
+
+    第二层（`load_skill`）返回 `SKILL.md` 正文，正文里可能引用同包内的
+    `scripts/check.py`、`templates/report.md`。模型需要原文时调这个工具。
+
+    安全边界：路径必须落在该技能包的 `package_root` 内（`checked_path`），
+    越界直接报错。**只读文本，不执行**——要跑脚本请走 `bash`，那里有护栏审批。
+    """
+
+    @tool(
+        name=name,
+        read_only=True,
+        description=(
+            "读取某个技能包内的资源文件（脚本源码、模板、示例）。"
+            "path 相对于该技能目录，例如 scripts/check.py。只读文本，不执行。"
+        ),
+    )
+    async def read_skill_file(skill_name: str, path: str) -> str:
+        """按相对路径读取技能包内文件。"""
+        if source is None:
+            return "当前未配置技能来源（Procedural 未传 skills）。"
+        names = {skill.name for skill in await asyncio.to_thread(source.discover)}
+        if allowed is not None:
+            names &= set(allowed)
+        if skill_name not in names:
+            listing = "、".join(sorted(names)) or "（可加载技能为空）"
+            return f"未知或未授权的技能 {skill_name!r}。可加载：{listing}"
+        package_of = getattr(source, "package_root", None)
+        root = await asyncio.to_thread(package_of, skill_name) if package_of else None
+        if root is None:
+            return f"技能 {skill_name!r} 没有包目录（只注册了单个 SKILL.md）。"
+        try:
+            target = checked_path(Path(root) / path, Path(root), label="skill resource")
+        except PathEscapeError as exc:  # 越界/不存在都返回文本，让模型自纠
+            return f"无法读取 {path!r}：{exc}"
+        if not target.is_file():
+            return f"{path!r} 不是文件。"
+        return await asyncio.to_thread(target.read_text, encoding="utf-8")
+
+    return read_skill_file

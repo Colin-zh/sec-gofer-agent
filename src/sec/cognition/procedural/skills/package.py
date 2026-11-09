@@ -10,8 +10,10 @@ import json
 import re
 from pathlib import Path
 
-from sec.cognition.skills.models import Skill
+from sec.cognition.procedural.skills.models import Skill
 from sec.exceptions.errors import ProceduralError
+from sec.utils.paths import PathEscapeError
+from sec.utils.paths import checked_path as _checked_path
 
 
 def read_metadata(skill_file: Path) -> tuple[str, str, str]:
@@ -123,14 +125,11 @@ def parse_metadata(content: str, skill_file: Path) -> tuple[str, str, str]:
 
 
 def checked_path(path: Path, root: Path, *, label: str) -> Path:
+    """`utils.paths.checked_path` 的领域包装：把路径错误转成 `ProceduralError`。"""
     try:
-        resolved_root = root.resolve(strict=True)
-        resolved = path.resolve(strict=True)
-    except OSError as exc:
-        raise ProceduralError(f"could not resolve {label} {path}: {exc}") from exc
-    if not resolved.is_relative_to(resolved_root):
-        raise ProceduralError(f"{label} escapes registered skill package root: {path}")
-    return resolved
+        return _checked_path(path, root, label=label)
+    except PathEscapeError as exc:
+        raise ProceduralError(str(exc)) from exc
 
 
 def package_skill(package_root: Path, catalog_root: Path | None = None) -> Skill:

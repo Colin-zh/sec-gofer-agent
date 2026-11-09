@@ -24,8 +24,8 @@ from sec.cognition.block import (
     _repository_path,
     validate_repository_scope,
 )
-from sec.cognition.skills.models import Skill, _CatalogEntry
-from sec.cognition.skills.package import (
+from sec.cognition.procedural.skills.models import Skill, _CatalogEntry
+from sec.cognition.procedural.skills.package import (
     checked_path,
     package_skill,
     parse_metadata,
@@ -229,6 +229,13 @@ class SkillSource:
     def validate_context(self, context: HasUserId) -> None:
         """Reject a run user that does not own the repository-backed catalog."""
         validate_repository_scope(self._repository, context)
+
+    def package_root(self, name: str) -> Path | None:
+        """技能的包根目录（第三层资源读取用）；单个 SKILL.md 注册时退回其父目录。"""
+        entry = self._catalog()[0].get(name)
+        if entry is None:
+            return None
+        return entry.skill.package_root or entry.skill.path.parent
 
     def discover(self) -> tuple[Skill, ...]:
         return self._skills_of(self._catalog()[0])

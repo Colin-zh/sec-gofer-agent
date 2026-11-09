@@ -1,16 +1,48 @@
-"""Snapshot：一轮加载出的行为上下文（规则 + 偏好 + 选中技能正文 + 技能目录）。
+"""Procedural 的契约：一次 load 的输入 → 输出。
 
-每 turn 重新加载；内层模型/工具循环复用同一份，不写入会话历史。
+三个东西放在一起，因为它们是**同一次调用**的两端：
+
+```
+ProceduralContext  ——输入：谁、哪个 workspace、选哪些技能
+        ↓  Procedural.load(context)
+ProceduralSnapshot ——输出：blocks（规则/偏好/技能正文）+ skills（目录）
+        ↓  .render()
+system prompt 片段
+```
+
+`ProceduralSource` 是 source 的实现协议（`UserProfile` / `ExecutionRules` 等）。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
 
 from sec.cognition.block import (
     ProceduralBlock,
 )
-from sec.cognition.skills import Skill
+from sec.cognition.procedural.skills import Skill
+
+
+@dataclass(frozen=True, slots=True)
+class ProceduralContext:
+    """调用方指定的适用范围；相对相关路径以 workspace 为基准。"""
+
+    user_id: str | None = None
+    workspace: Path | None = None
+    related_paths: tuple[Path, ...] = ()
+    selected_skills: tuple[str, ...] = ()
+    _repository_revisions: tuple[tuple[str, str], ...] = field(
+        default=(), repr=False, compare=False
+    )
+
+
+class ProceduralSource(Protocol):
+    """加载当前范围适用的行为规则，不依赖事实记忆检索 gate。"""
+
+    async def load(self, context: ProceduralContext) -> tuple[ProceduralBlock, ...]: ...
+
 
 _CONTEXT_POLICY = (
     "Procedural context (caller-configured resources):\n"
@@ -45,11 +77,13 @@ class ProceduralSnapshot:
                         f"Source: {block.source}\nVersion: {block.content_hash}\n\n{block.content}"
                     )
         if self.skills:
-            # 只给元数据：正文仅由调用方通过 selected_skills 预加载。
-            # 不要写成「select by name to load」——当前没有对应工具，模型无法自行加载。
+            # 只给元数据（第一层）：正文由模型调 load_skill 按需取（第二层），
+            # 资源文件由 read_skill_file 取（第三层）。没有工具时（纯 Procedural）
+            # 模型确实无法自取——那时只有调用方通过 selected_skills 预加载。
             lines = [
-                "## Available skills (discovery metadata; "
-                "the full method is loaded only when the caller selects it)"
+                "## Available skills (name + description only; "
+                "call load_skill(skill_name) to read the full method "
+                "before using one)"
             ]
             for skill in self.skills:
                 lines.append(f"- {skill.name}: {skill.description}")

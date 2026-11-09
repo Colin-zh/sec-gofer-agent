@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
-import json
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, cast
 
-from sec.cognition.evidence import EvidenceBundle, EvidenceRef
+from sqlalchemy import CursorResult, delete
+
+from sec.cognition.block import PUBLIC_SCOPE
+from sec.cognition.evidence import EvidenceBundle, rerank_by_source, to_bundle
 from sec.cognition.memory.conflict import ConflictResolver
 from sec.cognition.memory.consolidation import ConsolidationResult, MemoryConsolidator
-from sec.cognition.memory.episodic import EpisodicHit, EpisodicRecord, EpisodicStore
+from sec.cognition.memory.episodic import EpisodicRecord, EpisodicStore
 from sec.cognition.memory.gate import MemoryGate
 from sec.cognition.memory.maintenance import (
     _MAX_EPISODE_CHARS,
@@ -21,13 +24,12 @@ from sec.cognition.memory.maintenance import (
     MaintenanceTurnResult,
     MemoryMaintenanceError,
 )
-from sec.cognition.memory.semantic import MemoryEntry, MemoryHit, SemanticStore
-from sec.cognition.procedural import ProceduralStore
+from sec.cognition.memory.semantic import MemoryEntry, SemanticStore
 from sec.exceptions.errors import KeywordSyncError
 from sec.llm.base import ModelProvider
 from sec.llm.embedding import Embedder
 from sec.messages.message import AnyMessage
-from sec.retrieval import Retriever, SearchFilters, SearchHit
+from sec.retrieval import Retriever, SearchFilters
 from sec.session.session import Session
 from sec.storage.engine import Database
 from sec.storage.keyword_store import create_keyword_index
@@ -54,38 +56,68 @@ class Memory:
         db: Database,
         provider: ModelProvider,
         *,
-        backend: str = "sqlite",
-        procedural: ProceduralStore | None = None,
-        knowledge: Any | None = None,
-        source_weights: dict[str, float] | None = None,
+        backend: str | None = None,
     ) -> None:
-        keyword_index = create_keyword_index(db, backend)
+        resolved: str = backend or getattr(db, "backend", "sqlite")
+        keyword_index = create_keyword_index(db, resolved)
         self._keyword_index = keyword_index
-        semantic = SemanticStore(
-            create_vector_store(embedder, db, SemanticRow, backend), keyword_index
+        self._semantic = SemanticStore(
+            create_vector_store(embedder, db, SemanticRow, resolved), keyword_index
         )
-        episodic = EpisodicStore(
-            create_vector_store(embedder, db, EpisodicRow, backend), keyword_index
+        self._episodic = EpisodicStore(
+            create_vector_store(embedder, db, EpisodicRow, resolved), keyword_index
         )
         self._gate = MemoryGate(provider)
-        sources: list[Any] = [semantic, episodic]
-        if knowledge is not None:
-            sources.append(knowledge)
-        self._retriever = Retriever.hybrid(sources, keyword_index=keyword_index)
-        self._semantic = semantic
+        # 只融合「事实记忆」的两源；知识库由 [[cognition/api]] 的 Cognition 门面
+        # 加进来统一检索——Memory 不依赖 knowledge / procedural（同级组件）。
+        self._retriever = Retriever.hybrid(
+            [self._semantic, self._episodic], keyword_index=keyword_index
+        )
         self._conflict = ConflictResolver()
-        self._consolidator = MemoryConsolidator(provider, semantic, self._gate, self._conflict)
-        self._episodic = episodic
+        self._consolidator = MemoryConsolidator(
+            provider, self._semantic, self._gate, self._conflict
+        )
         self._db = db
-        self._procedural = procedural
-        self._knowledge = knowledge
-        # 来源权重：知识库默认略高于个人记忆（制度优先于偏好），可覆盖
-        self._source_weights = {"knowledge": 1.5, **(source_weights or {})}
+        self._provider = provider
+
+    # ---- 供 Cognition 门面组合用（不暴露内部可变对象，只读） ----
 
     @property
-    def procedural(self) -> ProceduralStore | None:
-        """程序记忆（可选，未传入时 None）。"""
-        return self._procedural
+    def sources(self) -> tuple[Any, ...]:
+        """可被 `Retriever` 消费的检索源（semantic + episodic）。"""
+        return (self._semantic, self._episodic)
+
+    @property
+    def keyword_index(self) -> Any:
+        """BM25 索引（Cognition 建跨源 Retriever 时复用同一个实例）。"""
+        return self._keyword_index
+
+    @property
+    def gate(self) -> MemoryGate:
+        """检索门控（Cognition 需要它做「要不要查」的判断）。"""
+        return self._gate
+
+    @property
+    def provider(self) -> ModelProvider:
+        return self._provider
+
+    @property
+    def database(self) -> Database:
+        return self._db
+
+    @staticmethod
+    def _validate_scope(scope: str) -> None:
+        """scope 是**用户身份**，不能是保留字（`public` 属于知识库的 ACL 空间）。
+
+        不挡的话，`user_id="public"` 的人的私有事实会变成「所有人可见」，
+        而且 BM25 并入 `public` 后会把它们混进每次跨源检索。
+        """
+        if not scope.strip():
+            raise ValueError("memory scope must be nonempty")
+        if scope == PUBLIC_SCOPE:
+            raise ValueError(
+                f"memory scope {PUBLIC_SCOPE!r} is reserved for knowledge ACL; use a real user id"
+            )
 
     async def retrieve(
         self,
@@ -94,34 +126,78 @@ class Memory:
         *,
         scopes: tuple[str, ...],
         corpora: tuple[str, ...] | None = None,
+        use_gate: bool = True,
+        context: Sequence[AnyMessage] = (),
     ) -> EvidenceBundle:
         """读方向：gate 门控 → 检索策略 → 跨源融合 → 按来源加权 → 聚合为证据。
 
         `scopes` 必填：多租户下 `None` 等价「查所有用户」，是最危险的默认值。
         单用户/本地模式传具体身份（如 `("local",)`），不要留空。
+
+        `context` = 最近的对话消息（含当前输入）。传给门控后它能判断「上下文
+        是否已经够答」，避免只看孤零零一句时误判「不用查」。不传也能工作（门控
+        退化成只看这一句）。
+
+        `use_gate=False` 跳过门控直接检索。两种场景需要它：
+
+        - **测试 / 教程**：门控是一次 LLM 调用，结果不确定，断言会 flaky
+        - **调用方已经知道要查**（比如用户点了「搜索历史」按钮）：省一次调用
         """
         if not scopes:
             raise ValueError("memory scopes must not be empty")
-        if any(not s.strip() for s in scopes):
-            raise ValueError("memory scopes must be nonempty strings")
+        for scope in scopes:
+            self._validate_scope(scope)
         if corpora is not None:
             if not corpora:
                 raise ValueError("memory corpora must not be empty")
             if any(not c.strip() for c in corpora):
                 raise ValueError("memory corpora must be nonempty strings")
-        decision = await self._gate.decide(query)
-        if not decision.retrieve:
-            return EvidenceBundle(status="empty")
+        if use_gate:
+            decision = await self._gate.decide(query, context=context)
+            if not decision.retrieve:
+                return EvidenceBundle(status="empty")
+            search_query = decision.query
+        else:
+            search_query = query
         # 候选翻倍：给来源加权留出重排空间（避免 top_k 截断后无法翻盘）
         hits = await self._retriever.retrieve(
-            decision.query,
+            search_query,
             top_k=top_k * 2,
             filters=SearchFilters(scopes=scopes, corpora=corpora),
         )
         if not hits:
             return EvidenceBundle(status="empty")
-        hits = _rerank_by_source(hits, self._source_weights)[:top_k]
-        return _to_bundle(hits)
+        hits = rerank_by_source(hits)[:top_k]
+        return to_bundle(hits)
+
+    async def clear(self, *, scopes: tuple[str, ...]) -> int:
+        """清空指定 scope 的事实记忆（返回删除条数）。
+
+        两种真实用途：
+
+        - **测试 / 教程**：每次从零开始，结果可复现（否则历史数据会累积）
+        - **用户注销**：按 `scope=user_id` 清掉这个人的记忆
+
+        `scopes` 必填且与 `retrieve` 一致——不给默认值，避免误清所有人。
+        知识库不在清理范围（那是共享语料，用 `Knowledge` 自己的归档）。
+        """
+        if not scopes:
+            raise ValueError("memory scopes must not be empty")
+        for scope in scopes:
+            self._validate_scope(scope)
+        total = 0
+        async with self._db.session() as session:
+            for row_cls in (SemanticRow, EpisodicRow):
+                result = cast(
+                    "CursorResult[Any]",
+                    await session.execute(delete(row_cls).where(row_cls.scope.in_(scopes))),
+                )
+                total += result.rowcount or 0
+            await session.commit()
+        # BM25 是独立表（keyword_fts），业务表删行不级联。不按 scope 清就会留下
+        # 「幽灵记忆」：向量那边没了，关键词那边还能命中旧文本。
+        await self._keyword_index.delete_by_scope(scopes)
+        return total
 
     async def remember(
         self,
@@ -130,8 +206,7 @@ class Memory:
         scope: str,
     ) -> ConsolidationResult:
         """写方向：从对话提取候选，经门控/冲突写入（返回逐条明细）。"""
-        if not scope.strip():
-            raise ValueError("memory scope must be nonempty")
+        self._validate_scope(scope)
         return await self._consolidator.consolidate(messages, scope=scope)
 
     def validate_maintenance(self, store: SessionStore, scope: str) -> None:
@@ -264,75 +339,3 @@ class Memory:
         session.version = version
         session.entries[end.id] = replace(end, message=replace(end.message, metadata=metadata))
         return MaintenanceTurnResult(start_entry_id, end.id, len(records), result)
-
-
-def _rerank_by_source(hits: list[SearchHit], weights: dict[str, float]) -> list[SearchHit]:
-    """按来源加权重排：score × weight（知识库默认 1.5，制度优先于个人偏好）。"""
-    if not weights:
-        return hits
-    return sorted(
-        hits,
-        key=lambda h: h.score * weights.get(h.source_kind, 1.0),
-        reverse=True,
-    )
-
-
-def _to_bundle(hits: list[SearchHit]) -> EvidenceBundle:
-    """把跨源融合的 SearchHit 转回证据分组（knowledge 单独一组，不混进记忆）。"""
-    semantic_memories = tuple(
-        MemoryHit(id=h.id, entry=_to_memory_entry(h), score=h.score)
-        for h in hits
-        if h.source_kind == "semantic"
-    )
-    episodic_records = tuple(
-        EpisodicHit(id=h.id, record=_to_episodic_record(h), score=h.score)
-        for h in hits
-        if h.source_kind == "episodic"
-    )
-    refs = tuple(
-        EvidenceRef(
-            source_kind=cast(Any, h.source_kind),
-            source_id=h.id,
-            content=h.content,
-            score=h.score,
-            source_version=h.metadata.get("document_version"),
-            locator=h.metadata.get("locator"),
-        )
-        for h in hits
-    )
-    return EvidenceBundle(
-        status="ok",
-        knowledge=tuple(r for r in refs if r.source_kind == "knowledge"),
-        semantic_memories=semantic_memories,
-        episodic_records=episodic_records,
-        refs=refs,
-    )
-
-
-def _to_memory_entry(h: SearchHit) -> MemoryEntry:
-    m = h.metadata
-    return MemoryEntry(
-        content=h.content,
-        type=m.get("type", "fact"),
-        source=m.get("source", "user"),
-        event_id=m.get("event_id"),
-        confidence=m.get("confidence", "high"),
-        subject=m.get("subject"),
-        scope=m.get("scope", "default"),
-        expires_at=m.get("expires_at"),
-        supersedes=tuple(json.loads(m.get("supersedes", "[]"))),
-    )
-
-
-def _to_episodic_record(h: SearchHit) -> EpisodicRecord:
-    m = h.metadata
-    return EpisodicRecord(
-        session_id=m.get("session_id", ""),
-        entry_id=m.get("entry_id", ""),
-        text=h.content,
-        kind=m.get("kind", "message"),
-        source=m.get("source", "user"),
-        scope=m.get("scope", "default"),
-        chunk_index=m.get("chunk_index", 0),
-        expires_at=m.get("expires_at"),
-    )

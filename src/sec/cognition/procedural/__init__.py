@@ -7,6 +7,12 @@ from __future__ import annotations
 
 from sec.cognition.block import PLATFORM_SCOPE, HasUserId, ProceduralBlock, ProceduralCategory
 from sec.cognition.procedural.api import Procedural, ProceduralStore
+from sec.cognition.procedural.contract import (
+    ProceduralContext,
+    ProceduralSnapshot,
+    ProceduralSource,
+)
+from sec.cognition.procedural.execution_rules import ExecutionRules
 from sec.cognition.procedural.maintenance import (
     ProceduralMaintainer,
     ProceduralMaintenanceError,
@@ -14,15 +20,9 @@ from sec.cognition.procedural.maintenance import (
     ProceduralTarget,
     ProceduralTurnResult,
 )
-from sec.cognition.procedural.selection import ProceduralContext, ProceduralSource
-from sec.cognition.procedural.snapshot import ProceduralSnapshot
-from sec.cognition.procedural.sources import (
-    ExecutionRules,
-    ScopedRepoStore,
-    UserProfile,
-    _safe_user_segment,
-)
-from sec.cognition.skills import Skill, SkillSource
+from sec.cognition.procedural.repository import ScopedRepoStore, _safe_user_segment
+from sec.cognition.procedural.skills import Skill, SkillSource
+from sec.cognition.procedural.user_profile import UserProfile
 
 __all__ = [
     "PLATFORM_SCOPE",

@@ -9,15 +9,18 @@ from dataclasses import replace
 from sec.cognition.block import (
     ProceduralBlock,
 )
+from sec.cognition.procedural.contract import (
+    ProceduralContext,
+    ProceduralSnapshot,
+    ProceduralSource,
+)
 from sec.cognition.procedural.maintenance import (
     ProceduralMaintainer,
     ProceduralMaintenanceResult,
     ProceduralTarget,
 )
-from sec.cognition.procedural.selection import ProceduralContext, ProceduralSource
-from sec.cognition.procedural.snapshot import ProceduralSnapshot
-from sec.cognition.procedural.sources import _repository_revision, _source_repository
-from sec.cognition.skills import Skill, SkillSource
+from sec.cognition.procedural.repository import _repository_revision, _source_repository
+from sec.cognition.procedural.skills import Skill, SkillSource
 from sec.exceptions.errors import ProceduralError
 from sec.llm.base import ModelProvider
 from sec.messages.message import Message

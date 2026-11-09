@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from sec.cognition.skills.models import Skill
-from sec.cognition.skills.source import SkillSource
+from sec.cognition.procedural.skills.models import Skill
+from sec.cognition.procedural.skills.source import SkillSource
 
 __all__ = ["Skill", "SkillSource"]
