@@ -116,30 +116,60 @@ settings = Settings.from_env()  # 从 .env / 环境变量读
 settings = Settings.from_env(openai_model="gpt-4o")  # 临时覆盖（不改 .env）
 ```
 
-### `create_store()` —— 会话存储（第 4 课细讲）
+### 存储后端：SQLite / PostgreSQL
+
+教程**不用额外开关**，直接读 `.env` 的 `SEC_DATABASE_URL`：
 
 ```python
-from sec import Settings, create_store
-
-settings = Settings.from_env()
-store = create_store(settings)  # 按 settings 里的配置建好，不用手写后端
+db_url = settings.database_url or "sqlite+aiosqlite:///:memory:"
 ```
 
-它做的事：
-
-| `settings` 里配了什么 | `create_store(settings)` 返回 |
+| `.env` 里的 `SEC_DATABASE_URL` | 实际后端 |
 | --- | --- |
-| 什么都没配（默认） | `SessionStore("in_memory")` |
-| `SEC_STORAGE_BACKEND=database` + `SEC_DATABASE_URL=...` | 连好库的 `SessionStore("database")` |
+| `postgresql+asyncpg://...` | **PostgreSQL**（pgvector 原生 `<=>` + HNSW） |
+| 空 / 没配 | **SQLite**（内存库或本地文件，零依赖） |
 
-想完全掌控就手写，两者等价：
+**各课用的存储**：
+
+| 课 | 存储 | 理由 |
+| --- | --- | --- |
+| 1-3, 7-8, 11-12 | `SessionStore()`（跟 `.env` 走） | 不涉及持久化，但保持行为一致 |
+| 4 | `SessionStore("database", Database(...))` | 续跑必须有落库（PG 或 SQLite 文件） |
+| 5-6, 9 | `Database(settings.database_url or :memory:)` | 记忆/知识/多用户演示 |
+| 10 | `SessionStore("in_memory")` | 线程里跑，跨循环的数据库连接会拖慢中断时序 |
+
+**两条路都实测跑通过**，代码里唯一的差别就是上面那行 `db_url`——
+检索后端（FTS5+暴力 vs tsvector+pgvector）由 `Database.backend` 自动推断。
+
+---
+
+### `SessionStore()` —— 会话存储（第 4 课细讲）
 
 ```python
-from sec.storage import Database, SessionStore
+from sec.storage import SessionStore
 
-store = SessionStore("in_memory")  # 开发
-store = SessionStore("database", Database("sqlite+aiosqlite:///sec.db"))  # 生产
+store = SessionStore()          # 读配置（推荐）
 ```
+
+不传 `backend` 时的默认规则：
+
+| 配置 | `SessionStore()` 得到 |
+| --- | --- |
+| `SEC_STORAGE_BACKEND` 显式配置 | 用它 |
+| 只配了 `SEC_DATABASE_URL` | `database` |
+| 什么都没配 | `in_memory` |
+
+想完全掌控就手写：
+
+```python
+store = SessionStore("in_memory")                                        # 强制内存
+store = SessionStore("database", Database("sqlite+aiosqlite:///sec.db"))  # 显式数据库
+```
+
+**建表不用管**：`database` 后端首次写入前自动建缺失的表。
+用 alembic 等迁移工具时传 `ensure_schema=False`。
+
+`create_store(settings)` 是 `SessionStore.from_settings(settings)` 的旧别名，行为一致。
 
 ---
 

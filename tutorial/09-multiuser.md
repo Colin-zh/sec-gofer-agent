@@ -12,21 +12,43 @@
 
 ---
 
+## 🔀 存储后端：SQLite / PostgreSQL
+
+本课**不用额外开关**，直接用 `.env` 里的 `SEC_DATABASE_URL`：
+
+```python
+db_url = settings.database_url or "sqlite+aiosqlite:///:memory:"
+```
+
+**检索后端自动跟随**：`Database.backend` 按 URL 推断（`sqlite` → FTS5 + 暴力余弦，
+`postgresql` → tsvector + pgvector），不用手写 `backend=`。
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际用的后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | **PostgreSQL**（pgvector 原生向量 + HNSW） |
+| 空 / 没配 | **SQLite**（`sqlite+aiosqlite:///:memory:`，零依赖） |
+
+两条路都实测跑通过——行为一致，只有延迟和规模不同。
+PostgreSQL 需要 `pgvector` 扩展（本仓库 `.env` 已配好）。
+
+---
+
 ## 📝 代码
 
 ```python
 agent = Agent(name="assistant", instructions="你是一个助手，记住用户说过的事。")
 
+await memory.clear(scopes=("alice", "bob"))   # 从零开始，保证可复现
 await memory.remember([Message.user("我的项目叫 Aurora")], scope="alice")
 await memory.remember([Message.user("我的项目叫 Phoenix")], scope="bob")
 
-alice = await agent.run("我的项目叫什么？", settings=..., memory=memory, store=store, user_id="alice")
-bob = await agent.run("我的项目叫什么？", settings=..., memory=memory, store=store, user_id="bob")
+alice = await agent.run("我的项目叫什么？", settings=..., cognition=cognition, store=store, user_id="alice")
+bob = await agent.run("我的项目叫什么？", settings=..., cognition=cognition, store=store, user_id="bob")
 ```
 
-实测：
+实测（`.env` 指向 PostgreSQL 时）：
 
-```
+```text
 === alice ===
   回答： 你的项目叫 Aurora。
   session_id: 01a1b965b421 ...
@@ -99,7 +121,7 @@ session = Session(id=session_id)                # ③ 不存在 → 创建
 ### 代码 4：记忆隔离的机制
 
 ```python
-bundle = await memory.retrieve("项目叫什么", top_k=5, scopes=("alice",))
+bundle = await memory.retrieve("项目叫什么", top_k=5, scopes=("alice",), use_gate=False)
 # → WHERE scope IN ('alice')      ← 直接进 SQL，不是取完再过滤
 ```
 

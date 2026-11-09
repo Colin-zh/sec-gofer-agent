@@ -1,4 +1,4 @@
-"""第 7 课：技能（SKILL.md + selected_skills + load_skill）。
+"""第 7 课：技能（渐进式披露：目录 → 正文 → 资源）。
 
 跑法：uv run python tutorial/07-skills.py
 """
@@ -8,16 +8,9 @@ from pathlib import Path
 
 from sec import Agent, Settings
 from sec.cognition import ProceduralContext, ProceduralStore, SkillSource
-from sec.tools import tool
-from sec.tools.builtins import make_skill_tool
+from sec.storage import SessionStore
 
 SKILLS_DIR = Path(__file__).parent / "skills"
-
-
-@tool(read_only=True)
-def read_skill_file(path: str) -> str:
-    """读技能目录里的文件（演示用）。"""
-    return Path(path).read_text(encoding="utf-8")
 
 
 def main() -> None:
@@ -25,21 +18,25 @@ def main() -> None:
 
     # ① 技能来源：扫描目录（只扫一层，每个子目录一个 SKILL.md）
     source = SkillSource(directories=[SKILLS_DIR])
-    print("① 发现的技能：")
+    print("① 发现的技能（第一层：只有元数据，没读正文）：")
     for skill in source.discover():
         print(f"  - {skill.name}: {skill.description}")
 
+    # ② 只要给目录：load_skill（第二层）+ read_skill_file（第三层）自动注册，
+    #    技能目录自动注入 system prompt。不用手写任何工具。
     agent = Agent(
         name="reviewer",
         instructions="你是代码审查员。需要具体方法时先调 load_skill。",
-        # ② 让模型能按需加载技能正文（不用自己写工具）
-        tools=(make_skill_tool(source), read_skill_file),
+        skills=SKILLS_DIR,
         read_only=True,
     )
+
+    store = SessionStore()
 
     result = agent.run_sync(
         "我要审查一段 Python 代码，应该按什么顺序看？请先用 load_skill 加载 code-review。",
         settings=settings,
+        store=store,
     )
     print("\n② 回答：")
     print((result.final.text if result.final else "（无）")[:200])
@@ -50,10 +47,13 @@ def main() -> None:
             for use in message.tool_uses:
                 print(f"  {use.name}({use.arguments})")
 
-    # ④ 另一种方式：调用方强制预加载（确定要用时）
+    print("\n④ 注册进本次 run 的工具：")
+    print("  " + ", ".join(sorted(tool.spec.name for tool in agent.registry()._tools.values())))
+
+    # ⑤ 另一种方式：调用方强制预加载（确定要用时，省一次工具往返）
     procedural = ProceduralStore(sources=[], skills=source)
     snapshot = asyncio.run(procedural.load(ProceduralContext(selected_skills=("code-review",))))
-    print("\n④ 预加载 code-review 后注入 prompt 的片段：")
+    print("\n⑤ 预加载 code-review 后注入 prompt 的片段：")
     print("  " + snapshot.render().split("## Selected skill methods")[1][:120].strip())
 
 

@@ -4,15 +4,17 @@
 """
 
 from sec import Agent, Settings
-from sec.storage import SessionStore
+from sec.storage import Database, SessionStore
 
 
 def main() -> None:
     settings = Settings.from_env(log_level="WARNING")
 
     # ① 自己持有一个 store：续跑的前提
-    #    in_memory = 进程内（退出即丢）；database = 落库（跨进程续跑）
-    store = SessionStore("in_memory")
+    #    存储直接用 .env 的 SEC_DATABASE_URL（PostgreSQL）；
+    #    没配就退回本地 SQLite 文件——两者都能跨进程续跑。
+    db_url = settings.database_url or "sqlite+aiosqlite:///tutorial-session.db"
+    store = SessionStore("database", Database(db_url))
 
     agent = Agent(name="assistant", instructions="你是一个助手，记住用户告诉你的事。")
 

@@ -11,6 +11,29 @@
 
 ---
 
+## 🔀 存储后端：为什么这课用 `in_memory`
+
+中断演示只需要「会话不坏 + 能续跑」，用内存后端就够：
+
+```python
+store = SessionStore("in_memory")
+```
+
+**想验证落库版本**，换成：
+
+```python
+db_url = settings.database_url or "sqlite+aiosqlite:///:memory:"
+store = SessionStore("database", Database(db_url))
+```
+
+行为完全一致（中断语义在循环里，跟存储无关）。**但要注意**：这课在**线程里**
+`run_sync`（模拟另一个调用方），每个线程一个新事件循环——数据库连接池跨循环
+会重建，比内存慢很多，还容易把「中断时序」测成 flaky。
+
+**所以这课刻意用内存**：把变量减到一个。
+
+---
+
 ## 📝 代码
 
 ```python

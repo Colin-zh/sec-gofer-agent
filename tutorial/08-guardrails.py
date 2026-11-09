@@ -5,6 +5,7 @@
 
 from sec import Agent, EventBus, Settings
 from sec.guardrails import Guardrails
+from sec.storage import SessionStore
 
 
 def main() -> None:
@@ -24,9 +25,12 @@ def main() -> None:
         instructions="你只能读文件。",
         read_only=True,
     )
+    store = SessionStore()
+
     result = safe_agent.run_sync(
         "用 read 看一下 pyproject.toml 的前 3 行",
         settings=settings,
+        store=store,
         bus=bus,
     )
     print("\n② 只读 Agent：", (result.final.text if result.final else "（无）")[:80])

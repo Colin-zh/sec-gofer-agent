@@ -13,13 +13,24 @@
 
 ---
 
+## 🔀 存储后端
+
+本课不落库——观测数据（metrics / trace）全在内存里。
+
+---
+
 ## 📝 代码
 
 ```python
 bus = EventBus()
 attach(bus)          # 一行挂上 metrics + tracing
 
-result = agent.run_sync("用 read 看一下 pyproject.toml 有几行", settings=..., bus=bus)
+store = SessionStore()
+result = agent.run_sync(
+    "用 read 看一下 pyproject.toml 有几行",
+    settings=...,
+    bus=bus,
+)
 
 # 成本明细
 for call in result.model_calls:

@@ -4,6 +4,7 @@
 """
 
 from sec import Agent, Settings
+from sec.storage import SessionStore
 
 # ① 配置：从 .env 读密钥和模型名（密钥永远不写进代码）
 #    log_level="WARNING" 关掉框架的 INFO 日志，只看自己的输出
@@ -20,7 +21,9 @@ helper = Agent(
 )
 
 # ③ 跑一次（同步版，不需要 async/await）
-result = helper.run_sync("用一句话介绍你自己", settings=settings)
+# store 不传时会按 .env 建；这里显式建一次，下一课（4）要用它做续跑
+store = SessionStore()
+result = helper.run_sync("用一句话介绍你自己", settings=settings, store=store)
 
 # ④ 拿结果。final 可能为 None（模型没返回 / 被中断），所以要判空
 print(result.final.text if result.final else "（模型没返回内容）")

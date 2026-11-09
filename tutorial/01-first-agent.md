@@ -59,6 +59,19 @@ uv run python -c "from sec import Settings; print(Settings.from_env().openai_mod
 
 ---
 
+## 🔀 存储后端
+
+本课不涉及持久化，但 `store` 仍按 `.env` 走（`SessionStore()` 自动读配置）：
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | PostgreSQL（会话会落库） |
+| 空 / 没配 | 内存（跑完即丢） |
+
+下一课（第 4 课）细讲存储；这里只是把 `store` 显式建出来，不让它隐式创建。
+
+---
+
 ## 📝 代码
 
 支持两种运行方式：同步（`run_sync`）和异步（`run`）。
@@ -71,8 +84,10 @@ uv run python -c "from sec import Settings; print(Settings.from_env().openai_mod
 # cp .env.example .env
 
 from sec import Agent, Settings
+from sec.storage import SessionStore
 
 settings = Settings.from_env(log_level="WARNING")
+store = SessionStore()   # 跟 .env 走（配了 SQLite/PG 就落库）
 
 helper = Agent(
     name="helper",
@@ -80,7 +95,7 @@ helper = Agent(
     read_only=True,  # 纯对话：只给只读工具（第 2 课再讲）
 )
 
-result = helper.run_sync("用一句话介绍你自己", settings=settings)
+result = helper.run_sync("用一句话介绍你自己", settings=settings, store=store)
 print(result.final.text if result.final else "（模型没返回内容）")
 ```
 

@@ -11,6 +11,19 @@
 
 ---
 
+## 🔀 存储后端
+
+本课不涉及持久化，但 `store` 仍按 `.env` 走（`SessionStore()` 自动读配置）：
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | PostgreSQL（会话会落库） |
+| 空 / 没配 | 内存（跑完即丢） |
+
+下一课（第 4 课）细讲存储；这里只是把 `store` 显式建出来，不让它隐式创建。
+
+---
+
 ## 📝 代码
 
 ```python
@@ -36,7 +49,13 @@ bus = EventBus()
 attach(bus)                    # ← 一行挂上 metrics + tracing
 
 agent = Agent(name="reviewer", instructions="...", tools=(scan,), read_only=True)
-result = agent.run_sync("用 scan 工具看一下 src/sec/retrieval/types.py", settings=..., bus=bus)
+store = SessionStore()
+result = agent.run_sync(
+    "用 scan 工具看一下 src/sec/retrieval/types.py",
+    settings=...,
+    store=store,
+    bus=bus,
+)
 
 print(bus.tracing.render_tree())
 print(bus.metrics.render_text())

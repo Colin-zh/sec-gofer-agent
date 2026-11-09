@@ -9,12 +9,26 @@
 
 ---
 
+## 🔀 存储后端
+
+本课不涉及持久化，但 `store` 仍按 `.env` 走（`SessionStore()` 自动读配置）：
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | PostgreSQL（会话会落库） |
+| 空 / 没配 | 内存（跑完即丢） |
+
+下一课（第 4 课）细讲存储；这里只是把 `store` 显式建出来，不让它隐式创建。
+
+---
+
 ## 📝 代码
 
 ```python
 from pathlib import Path
 
 from sec import Agent, Settings
+from sec.storage import SessionStore
 from sec.tools import tool
 
 settings = Settings.from_env(log_level="WARNING")
@@ -31,7 +45,12 @@ agent = Agent(
     instructions="你是代码检查助手。需要看文件时调用工具，最后用一句话汇报。",
     tools=(count_lines,),
 )
-result = agent.run_sync("pyproject.toml 有多少行？用 count_lines 工具查。", settings=settings)
+store = SessionStore()
+result = agent.run_sync(
+    "pyproject.toml 有多少行？用 count_lines 工具查。",
+    settings=settings,
+    store=store,
+)
 print(result.final.text)
 ```
 

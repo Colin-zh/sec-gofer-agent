@@ -6,6 +6,7 @@
 from pathlib import Path
 
 from sec import Agent, Settings
+from sec.storage import SessionStore
 from sec.tools import tool
 
 
@@ -26,9 +27,12 @@ def main() -> None:
         tools=(count_lines,),
     )
 
+    store = SessionStore()
+
     result = agent.run_sync(
         "pyproject.toml 有多少行？用 count_lines 工具查。",
         settings=settings,
+        store=store,
     )
     print(result.final.text if result.final else "（模型没返回内容）")
 

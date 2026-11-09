@@ -8,7 +8,7 @@
 import asyncio
 
 from sec import Agent, Settings
-from sec.cognition import Document, Knowledge, Memory
+from sec.cognition import Cognition, Document, Knowledge, Memory
 from sec.llm import OpenAICompatibleEmbedder, OpenAIProvider
 from sec.storage import Database
 from sec.storage.models import KnowledgeRow
@@ -17,6 +17,9 @@ from sec.storage.vector_store import create_vector_store
 
 async def main() -> None:
     settings = Settings.from_env(log_level="WARNING")
+    # 存储直接用 .env 的 SEC_DATABASE_URL（PostgreSQL）；没配就退回内存 SQLite。
+    # 检索后端（pgvector / FTS5）由 Database 按 URL 自动推断，不用手写。
+    db_url = settings.database_url or "sqlite+aiosqlite:///:memory:"
     provider = OpenAIProvider(
         api_key=settings.openai_api_key or "",
         model=settings.openai_model,
@@ -24,7 +27,7 @@ async def main() -> None:
     )
     embedder = OpenAICompatibleEmbedder.from_settings(settings)
 
-    db = Database("sqlite+aiosqlite:///:memory:")
+    db = Database(db_url)
     await db.create_tables()
 
     # ① 知识库：独立构造
@@ -50,14 +53,18 @@ async def main() -> None:
     print("① 灌入 2 份文档")
 
     # ③ 交给 Memory（知识只是检索源之一）
-    memory = Memory(embedder, db, provider, knowledge=kb, backend="sqlite")
+    # 门面：事实记忆 + 知识库（Memory 本身不认识 Knowledge）
+    cognition = Cognition(memory=Memory(embedder, db, provider), knowledge=kb)
+    memory = cognition
 
     # ④ 只查 handbook 语料库
+    #    use_gate=False：跳过 LLM 门控（教程要确定性；生产一般开着）
     bundle = await memory.retrieve(
         "发布前要做什么",
         top_k=3,
         scopes=("alice",),
         corpora=("handbook",),  # ← 限定语料库
+        use_gate=False,
     )
     print("\n② 查 handbook：")
     for ref in bundle.knowledge:
@@ -69,6 +76,7 @@ async def main() -> None:
         top_k=3,
         scopes=("alice",),
         corpora=("handbook", "legal"),
+        use_gate=False,
     )
     print("\n③ 查 handbook + legal：")
     for ref in bundle2.knowledge:
@@ -76,7 +84,11 @@ async def main() -> None:
 
     # ⑥ bob 查不到 alice 的合同（scope 隔离）
     bob = await memory.retrieve(
-        "有效期多久", top_k=3, scopes=("bob",), corpora=("handbook", "legal")
+        "有效期多久",
+        top_k=3,
+        scopes=("bob",),
+        corpora=("handbook", "legal"),
+        use_gate=False,
     )
     leaked = [r.content for r in bob.knowledge if "合同" in r.content]
     print(f"\n④ bob 查：{len(bob.knowledge)} 条，其中合同内容 {len(leaked)} 条（应为 0）")
@@ -91,7 +103,7 @@ async def main() -> None:
     result = await agent.run(
         "发布前必须做什么？",
         settings=settings,
-        memory=memory,
+        cognition=cognition,
         user_id="alice",
         corpora=("handbook",),
         provider=provider,

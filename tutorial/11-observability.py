@@ -5,6 +5,7 @@
 
 from sec import Agent, EventBus, Settings
 from sec.observability import attach
+from sec.storage import SessionStore
 
 
 def main() -> None:
@@ -15,9 +16,12 @@ def main() -> None:
     attach(bus)
 
     agent = Agent(name="reader", instructions="用工具查文件再回答。", read_only=True)
+    store = SessionStore()
+
     result = agent.run_sync(
         "用 read 看一下 pyproject.toml 有几行",
         settings=settings,
+        store=store,
         bus=bus,
     )
     print("回答：", (result.final.text if result.final else "（无）")[:60])

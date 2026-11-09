@@ -11,6 +11,19 @@
 
 ---
 
+## 🔀 存储后端
+
+本课不涉及持久化，但 `store` 仍按 `.env` 走（`SessionStore()` 自动读配置）：
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | PostgreSQL（会话会落库） |
+| 空 / 没配 | 内存（跑完即丢） |
+
+下一课（第 4 课）细讲存储；这里只是把 `store` 显式建出来，不让它隐式创建。
+
+---
+
 ## 📝 代码
 
 ```python
@@ -24,7 +37,12 @@ bus = EventBus()
 Guardrails.from_preset("input_safety").register(bus)
 
 agent = Agent(name="coder", instructions="你是编码助手。")
-result = agent.run_sync("用 write 工具创建 hello.txt", settings=..., bus=bus)
+store = SessionStore()
+result = agent.run_sync(
+    "用 write 工具创建 hello.txt",
+    settings=...,
+    bus=bus,
+)
 
 print(result.approval_pending)     # True ← 挂起等审批
 ```

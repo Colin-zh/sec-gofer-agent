@@ -12,6 +12,27 @@
 
 ---
 
+## 🔀 存储后端：SQLite / PostgreSQL
+
+本课**不用额外开关**，直接用 `.env` 里的 `SEC_DATABASE_URL`：
+
+```python
+db_url = settings.database_url or "sqlite+aiosqlite:///:memory:"
+```
+
+**检索后端自动跟随**：`Database.backend` 按 URL 推断（`sqlite` → FTS5 + 暴力余弦，
+`postgresql` → tsvector + pgvector），不用手写 `backend=`。
+
+| `.env` 里的 `SEC_DATABASE_URL` | 实际用的后端 |
+| --- | --- |
+| `postgresql+asyncpg://...` | **PostgreSQL**（pgvector 原生向量 + HNSW） |
+| 空 / 没配 | **SQLite**（`sqlite+aiosqlite:///:memory:`，零依赖） |
+
+两条路都实测跑通过——行为一致，只有延迟和规模不同。
+PostgreSQL 需要 `pgvector` 扩展（本仓库 `.env` 已配好）。
+
+---
+
 ## 📝 代码
 
 ```python
@@ -31,19 +52,24 @@ await kb.ingest(Document(
     scope="alice",         # ← 只有 alice 可读
 ))
 
-memory = Memory(embedder, db, provider, knowledge=kb, backend="sqlite")
+cognition = Cognition(
+    memory=Memory(embedder, db, provider),
+    knowledge=kb,
+)
+memory = cognition
 
 # 只查 handbook 语料库
 bundle = await memory.retrieve(
     "发布前要做什么", top_k=3,
     scopes=("alice",),
     corpora=("handbook",),      # ← 限定语料库
+    use_gate=False,             # 教程要确定性（生产一般开着门控）
 )
 ```
 
-实测：
+实测（`.env` 指向 PostgreSQL 时）：
 
-```
+```text
 ② 查 handbook：
   发布前必须过 CI。禁止裸 except。公共函数必须有 docstring。
 
@@ -62,6 +88,24 @@ bundle = await memory.retrieve(
 ---
 
 ## 🔍 逐行讲
+
+### 代码 0：检索后端自动跟随数据库
+
+```python
+kb = Knowledge(create_vector_store(embedder, db, KnowledgeRow), db)
+```
+
+**不用传 `backend=`**：`Database.backend` 从 URL 推断，
+`create_vector_store` / `create_keyword_index` 默认读它。
+
+| 数据库 | 向量列 | 关键词索引 |
+| --- | --- | --- |
+| `sqlite+aiosqlite://` | `TEXT`（JSON） | FTS5 |
+| `postgresql+asyncpg://` | `vector`（pgvector） | tsvector + GIN |
+
+**为什么重要**：PG 的 `vector` 列只认 list/ndarray。如果误用 SQLite 实现，
+写入时报 `ValueError: expected list or ndarray`——而且要到第一次 `ingest` 才炸。
+自动推断把这类错误提前消灭了。
 
 ### 代码 1：`scope` 和 `corpus` 是两个正交的维度
 
@@ -99,10 +143,14 @@ await kb.ingest(Document(document_id="handbook", text="...", corpus="handbook"))
 | **幂等** | `content_hash` 已存在 → 跳过（改一段只插新增） |
 | **原子** | 向量 + BM25 同一事务（否则「向量查得到、关键词查不到」） |
 
-### 代码 3：知识只是 `Memory` 的一个检索源
+### 代码 3：知识是 `Cognition` 的一个检索源（`Memory` 不认识它）
 
 ```python
-memory = Memory(embedder, db, provider, knowledge=kb)
+cognition = Cognition(
+    memory=Memory(embedder, db, provider),
+    knowledge=kb,
+)
+memory = cognition
 bundle = await memory.retrieve(...)
 bundle.knowledge              # ← 知识库命中
 bundle.semantic_memories      # ← 事实记忆命中
@@ -174,8 +222,8 @@ await kb.ingest(Document(document_id="handbook", text="发布前必须过 CI。�
 ### 练习 3：验证语料库隔离（2 分钟）
 
 ```python
-a = await memory.retrieve("有效期", scopes=("alice",), corpora=("legal",))
-b = await memory.retrieve("有效期", scopes=("alice",), corpora=("handbook",))
+a = await memory.retrieve("有效期", scopes=("alice",), corpora=("legal",), use_gate=False)
+b = await memory.retrieve("有效期", scopes=("alice",), corpora=("handbook",), use_gate=False)
 print(len(a.knowledge), len(b.knowledge))
 ```
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sec import Agent, EventBus, Settings
 from sec.observability import attach
+from sec.storage import SessionStore
 from sec.tools import tool
 
 
@@ -43,9 +44,12 @@ def main() -> None:
         # 这一课只需要读，所以显式收窄更安全。
     )
 
+    store = SessionStore()
+
     result = agent.run_sync(
         "用 scan 工具看一下 src/sec/retrieval/types.py 有没有裸 except",
         settings=settings,
+        store=store,
         bus=bus,
     )
 

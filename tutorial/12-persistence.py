@@ -10,6 +10,7 @@ from sec import AgentDefinition, Settings
 from sec.agent.bindings import AgentBindings, ResourceRef, SkillBinding, ToolBinding
 from sec.agent.definition import AgentId
 from sec.runtime import DefaultToolResolver, run_definition
+from sec.storage import SessionStore
 
 
 def encode(definition: AgentDefinition) -> str:
@@ -83,6 +84,8 @@ def main() -> None:
             "用 read 看一下 pyproject.toml 的 name 字段",
             settings=settings,
             resolver=DefaultToolResolver(),
+            # 不传 store 会按 .env 建（配了 SEC_DATABASE_URL 就落库）
+            store=SessionStore(),
         )
         print("\n④ 回答：", (result.final.text if result.final else "（无）")[:80])
 

@@ -11,6 +11,12 @@
 
 ---
 
+## 🔀 存储后端
+
+本课**只把定义序列化成 JSON**，不落库（落库是平台的事）；跑起来时 `run_definition` 会用默认存储。
+
+---
+
 ## 📝 代码
 
 ```python
@@ -41,6 +47,7 @@ result = await run_definition(
     "用 read 看一下 pyproject.toml 的 name 字段",
     settings=settings,
     resolver=DefaultToolResolver(),
+    store=SessionStore(),   # 不传会按 .env 建（可能落库）
 )
 ```
 
@@ -131,6 +138,7 @@ result = await run_definition(
     "任务",
     settings=settings,
     resolver=DefaultToolResolver(),
+    store=SessionStore(),   # 不传会按 .env 建（可能落库）
     host=HostResources(skills=procedural.skills),   # 可选：技能来源
     memory=memory,                                   # 可选：记忆
     user_id="alice",
