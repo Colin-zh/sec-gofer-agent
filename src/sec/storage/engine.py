@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -19,19 +22,65 @@ from sec.storage.models import Base
 
 
 class Database:
-    """数据库大门：异步引擎 + 建表 + 会话 + 关闭。"""
+    """数据库大门：异步引擎 + 建表 + 会话 + 关闭。
+
+    **跨事件循环自动重建连接池**：`AsyncEngine` 的连接在建立时绑定当时的事件
+    循环，而 `Agent.run_sync()` 每次调用都新建一个循环（`asyncio.run`）。同一个
+    `Database` 被第二次 `run_sync` 使用时，旧连接属于已关闭的循环，直接复用会报
+    `Task ... got Future attached to a different loop`。
+
+    所以每次进入 IO 前检查当前循环，变了就丢掉旧 engine、按同一 URL 重建。
+    长驻服务用 `run()`（一个循环），永远不会触发重建。
+    """
 
     def __init__(self, url: str) -> None:
-        self._engine = create_async_engine(url)
+        self._url = url
+        self._engine: AsyncEngine = create_async_engine(url)
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    @property
+    def url(self) -> str:
+        return self._url
+
+    @property
+    def backend(self) -> str:
+        """按 URL 推断检索后端名（`sqlite` / `postgres` / `opengauss`）。
+
+        为什么需要：`create_vector_store` / `create_keyword_index` 要显式 backend，
+        但调用方往往只有 `Database`。让 `Database` 自己回答，少一个必填参数。
+        """
+        scheme = self._url.split(":", 1)[0].split("+", 1)[0].lower()
+        if scheme in ("postgresql", "postgres"):
+            return "postgres"
+        if scheme == "opengauss":
+            return "opengauss"
+        return "sqlite"
+
+    async def _ensure_loop(self) -> None:
+        """当前循环变化时重建 engine（旧连接池属于已关闭的循环，不能复用）。"""
+        loop = asyncio.get_running_loop()
+        if self._loop is loop:
+            return
+        if self._loop is not None:
+            # 旧 engine 的连接绑在已结束的循环上：dispose 可能失败，忽略即可
+            # （连接随旧循环关闭一并失效，GC 时回收）。
+            try:
+                await self._engine.dispose()
+            except Exception:  # noqa: BLE001 — 旧循环的连接本来就不该再用
+                pass
+            self._engine = create_async_engine(self._url)
+        self._loop = loop
 
     async def create_tables(self) -> None:
         """创建缺失的表。"""
+        await self._ensure_loop()
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession, None]:
         """提供一个异步会话（上下文管理器）。"""
+        await self._ensure_loop()
         factory = async_sessionmaker(self._engine, expire_on_commit=False)
         async with factory() as session:
             yield session
@@ -39,3 +88,7 @@ class Database:
     async def close(self) -> None:
         """释放连接池。"""
         await self._engine.dispose()
+
+    def __getattr__(self, name: str) -> Any:
+        """未预期的属性访问明确报错（避免静默拿到内部 engine）。"""
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")

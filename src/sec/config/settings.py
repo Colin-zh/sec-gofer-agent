@@ -69,7 +69,9 @@ class Settings:
     keep_recent_tokens: int = 20000
     context_compression: bool = False
     # 存储（P2）
-    storage_backend: str = "in_memory"
+    # None = 「没显式配置」→ SessionStore 会按「有 database_url 就用 database」推断。
+    # 显式写成 "in_memory" 才能强制内存（即使配了 database_url）。
+    storage_backend: str | None = None
     database_url: str | None = None
     log_level: str = "INFO"  # sec 命名空间日志级别（DEBUG/INFO/WARNING/ERROR）
 
@@ -142,9 +144,7 @@ class Settings:
                     False,
                 )
             ),
-            storage_backend=_first(
-                overrides, "storage_backend", "SEC_STORAGE_BACKEND", "in_memory"
-            ),
+            storage_backend=_first(overrides, "storage_backend", "SEC_STORAGE_BACKEND", None),
             database_url=_first(overrides, "database_url", "SEC_DATABASE_URL", None),
             log_level=_first(overrides, "log_level", "SEC_LOG_LEVEL", "INFO"),
         )

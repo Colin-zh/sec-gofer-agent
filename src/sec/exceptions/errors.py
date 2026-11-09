@@ -43,3 +43,11 @@ class KeywordSyncError(SecError):
 
 class VersionConflictError(SecError):
     """乐观锁冲突：版本不匹配，并发写被拒。"""
+
+
+class StorageError(SecError):
+    """存储层前置条件未满足（如缺表、schema 未就绪）。
+
+    和原始 SQLAlchemy 错误的区别：带「怎么修」的指引。
+    典型场景：`SessionStore("database", ensure_schema=False)` 但没跑迁移。
+    """

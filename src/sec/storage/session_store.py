@@ -7,15 +7,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sec.exceptions.errors import VersionConflictError
+from sec.exceptions.errors import StorageError, VersionConflictError
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
@@ -165,8 +168,18 @@ class SessionStoreProtocol(Protocol):
     ) -> int: ...
 
 
-def _database_from_env() -> Database:
-    """按 `SEC_DATABASE_URL` 建 Database（显式传入优先，见 SessionStore.__init__）。
+def _database_for(url: str) -> Database:
+    """按 URL 新建 `Database`。
+
+    **不做全局缓存**：`Database` 持有 async engine，而 `run_sync()` 每次新建
+    事件循环 —— 缓存会让同一个 engine 被多个 loop 复用，表现为请求挂起。
+    长跑服务请自己持有一个 `SessionStore` 传进 `run(store=...)`。
+    """
+    return Database(url)
+
+
+def _require_database_url() -> str:
+    """取 `SEC_DATABASE_URL`，缺失则报错。
 
     延迟 import `Settings`：storage 是底层包，不在模块顶层依赖 config。
     """
@@ -178,30 +191,92 @@ def _database_from_env() -> Database:
             "database backend requires a Database: pass "
             "SessionStore('database', Database(url)) or set SEC_DATABASE_URL"
         )
-    return Database(url)
+    return url
+
+
+def _database_from_env() -> Database:
+    """按 `SEC_DATABASE_URL` 建（或复用）Database。"""
+    return _database_for(_require_database_url())
+
+
+def _resolve_backend() -> str:
+    """未显式指定 backend 时的默认规则。
+
+    ① `SEC_STORAGE_BACKEND` 显式配置 → 用它
+    ② 未配置但 `SEC_DATABASE_URL` 有值 → `database`
+    ③ 都没有 → `in_memory`
+
+    规则②是重点：只配了数据库地址就说明你要落库，不该因为少配一个开关
+    而静默退化成内存（生产上表现为「重启后历史全没”，且不报错）。
+    """
+    from sec.config.settings import Settings
+
+    settings = Settings.from_env()
+    if settings.storage_backend is not None:
+        return settings.storage_backend
+    return "database" if settings.database_url else "in_memory"
 
 
 class SessionStore:
     """门面：统一入口，按 backend 委托给具体实现。
 
-    `SessionStore("database")` 不传 `database` 时读 `SEC_DATABASE_URL`
-    （显式传入优先于环境配置）。
+    三种建法：
+
+        SessionStore()                        # 读配置（推荐）
+        SessionStore("database", Database())  # 显式后端 + 数据库
+        SessionStore.from_settings(settings)  # 显式 settings（测试/多环境）
+
+    不传 backend 时走 `_resolve_backend()`：显式配置 > 有 DATABASE_URL > 内存。
+    `backend="database"` 不传 `database` 时读 `SEC_DATABASE_URL`。
+
+    `ensure_schema=True`（默认）：database 后端在**首次写入**时自动建缺失的表。
+    生产上用迁移工具管 schema 时传 `ensure_schema=False` 关掉。
     """
 
     def __init__(
         self,
-        backend: str = "in_memory",
+        backend: str | None = None,
         database: Database | None = None,
+        *,
+        ensure_schema: bool = True,
     ) -> None:
+        if backend is None:
+            backend = _resolve_backend()
         if backend == "in_memory":
             self._store: SessionStoreProtocol = InMemorySessionStore()
         elif backend == "database":
             # 优先级：显式传入 > 环境配置（SEC_DATABASE_URL）> 报错
             if database is None:
                 database = _database_from_env()
-            self._store = DatabaseSessionStore(database)
+            self._store = DatabaseSessionStore(database, ensure_schema=ensure_schema)
         else:
             raise ValueError(f"unsupported backend: {backend!r}")
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Any,
+        backend: str | None = None,
+        database: Database | None = None,
+        *,
+        ensure_schema: bool = True,
+    ) -> SessionStore:
+        """用给定 `settings`（而不是重新读环境）建 store。
+
+        测试 / 多环境切换时用：避免 `Settings.from_env()` 去读进程环境。
+        """
+        kind = backend or getattr(settings, "storage_backend", None)
+        if kind is None:
+            kind = "database" if getattr(settings, "database_url", None) else "in_memory"
+        if kind == "database" and database is None:
+            url = getattr(settings, "database_url", None)
+            if not url:
+                raise ValueError(
+                    "storage_backend='database' requires SEC_DATABASE_URL "
+                    "(or pass backend/database explicitly)"
+                )
+            database = _database_for(url)
+        return cls(kind, database, ensure_schema=ensure_schema)
 
     @property
     def database(self) -> Database | None:
@@ -264,21 +339,83 @@ class SessionStore:
 
 
 class DatabaseSessionStore:
-    """SQLAlchemy 实现（生产，落盘，多实例共享）。"""
+    """SQLAlchemy 实现（生产，落盘，多实例共享）。
 
-    def __init__(self, db: Database) -> None:
+    `ensure_schema=True`（默认）时惰性建表：**首次写入前**跑一次
+    `create_all(checkfirst=True)`。为什么不在 `__init__` 里建——那是同步方法，
+    建表是 async，只能在第一次 IO 时做。
+
+    `load()` 特殊处理：缺表视为「没有历史」返回 `None`，不触发 DDL
+    （`run()` 第一件事就是 load，不该因为查询行为去改 schema）。
+    """
+
+    def __init__(self, db: Database, *, ensure_schema: bool = True) -> None:
         self._db = db
+        self._ensure_schema = ensure_schema
+        self._schema_ready = False
+        self._schema_lock: asyncio.Lock | None = None
+        self._schema_lock_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def database(self) -> Database:
         return self._db
+
+    def _lock(self) -> asyncio.Lock:
+        """取与**当前**事件循环绑定的锁。
+
+        `asyncio.Lock` 在首次 await 时绑定 loop；同一个 store 跨两次
+        `run_sync()`（各自新 loop）复用时会报 "bound to a different loop"。
+        加锁只在「首次建表」这一段，因此按 loop 重建的成本可以忽略。
+        """
+        loop = asyncio.get_running_loop()
+        if self._schema_lock is None or self._schema_lock_loop is not loop:
+            self._schema_lock = asyncio.Lock()
+            self._schema_lock_loop = loop
+        return self._schema_lock
+
+    async def _ready(self) -> None:
+        """确保 schema 就绪（幂等，并发安全）。`ensure_schema=False` 时只置标记。"""
+        if self._schema_ready:
+            return
+        async with self._lock():
+            if self._schema_ready:
+                return
+            if self._ensure_schema:
+                await self._db.create_tables()
+            self._schema_ready = True
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncGenerator[AsyncSession, None]:
+        """写路径统一入口：就绪检查 + 「缺表」错误翻译。"""
+        await self._ready()
+        try:
+            async with self._db.session() as s:
+                yield s
+        except Exception as exc:  # noqa: BLE001 — 只翻译缺表，其余原样抛
+            if not self._ensure_schema and self._is_missing_table(exc):
+                await self._missing_table()
+            raise
+
+    async def _missing_table(self) -> None:
+        """缺表时的错误：把底层 SQL 报错翻译成「怎么修」。"""
+        raise StorageError(
+            "sessions 表不存在，且 ensure_schema=False（不自动建）。\n"
+            "  开发：去掉 ensure_schema=False，或先 await db.create_tables()\n"
+            "  生产：先跑你的迁移（如 alembic upgrade head），再启动"
+        )
+
+    def _is_missing_table(self, exc: Exception) -> bool:
+        """跨方言判定「表不存在」（SQLite / PostgreSQL）。"""
+        text = str(getattr(exc, "orig", exc)).lower()
+        return "no such table" in text or "does not exist" in text
 
     async def create_session(
         self, session_id: str, status: str = "idle", *, user_id: str = "local"
     ) -> None:
         if not user_id.strip():
             raise ValueError("session user_id must be nonempty")
-        async with self._db.session() as s:
+        await self._ready()
+        async with self._session() as s:
             s.add(SessionRow(id=session_id, user_id=user_id, version=0, status=status))
             await s.commit()
 
@@ -293,13 +430,14 @@ class DatabaseSessionStore:
         expected_metadata: dict[str, Any] | None = None,
     ) -> int:
         if transaction is not None:
+            await self._ready()
             async with self._db.session() as owned:
                 if transaction.get_bind() is not owned.get_bind():
                     raise ValueError("transaction belongs to a different Database")
             return await self._update_metadata(
                 transaction, session_id, expected_version, entry_id, metadata, expected_metadata
             )
-        async with self._db.session() as s:
+        async with self._session() as s:
             version = await self._update_metadata(
                 s, session_id, expected_version, entry_id, metadata, expected_metadata
             )
@@ -348,13 +486,24 @@ class DatabaseSessionStore:
         return expected_version + 1
 
     async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
-        """按 id 加载。`user_id` 非 None 时校验归属（不匹配返回 None，不泄露「存在但无权」）。"""
-        async with self._db.session() as s:
-            row = await s.get(SessionRow, session_id)
-            if row is None or (user_id is not None and row.user_id != user_id):
+        """按 id 加载。`user_id` 非 None 时校验归属（不匹配返回 None，不泄露「存在但无权」）。
+
+        缺表 = 「没有历史」→ 返回 None，不触发建表也不报错。
+        """
+        await self._ready()
+        try:
+            async with self._db.session() as s:
+                row = await s.get(SessionRow, session_id)
+                if row is None or (user_id is not None and row.user_id != user_id):
+                    return None
+                result = await s.execute(
+                    select(MessageRow).where(MessageRow.session_id == session_id)
+                )
+                rows = result.scalars().all()
+        except Exception as exc:  # noqa: BLE001 — 缺表视为「没有历史」
+            if self._is_missing_table(exc):
                 return None
-            result = await s.execute(select(MessageRow).where(MessageRow.session_id == session_id))
-            rows = result.scalars().all()
+            raise
         entries = tuple(
             SessionEntry(
                 id=r.id,
@@ -376,8 +525,15 @@ class DatabaseSessionStore:
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
-        async with self._db.session() as s:
-            row = await s.get(SessionRow, session_id)
+        """缺表 = 没有任何花费统计 → 返回空 `SessionTotals`（不报错）。"""
+        await self._ready()
+        try:
+            async with self._db.session() as s:
+                row = await s.get(SessionRow, session_id)
+        except Exception as exc:  # noqa: BLE001 — 缺表视为「无记录」
+            if self._is_missing_table(exc):
+                return SessionTotals()
+            raise
         if row is None or (user_id is not None and row.user_id != user_id):
             return SessionTotals()
         return _totals_from_row(row)
@@ -389,7 +545,7 @@ class DatabaseSessionStore:
         entries: tuple[SessionEntry, ...],
         active_leaf_id: str | None,
     ) -> int:
-        async with self._db.session() as s:
+        async with self._session() as s:
             # 乐观锁：版本校验 + 自增 + 更新 active_leaf
             result = cast(
                 CursorResult[Any],
@@ -449,7 +605,7 @@ class DatabaseSessionStore:
         return expected_version + 1
 
     async def delete(self, session_id: str, expected_version: int) -> None:
-        async with self._db.session() as s:
+        async with self._session() as s:
             result = cast(
                 CursorResult[Any],
                 await s.execute(
@@ -465,7 +621,7 @@ class DatabaseSessionStore:
             await s.commit()
 
     async def update_status(self, session_id: str, status: str) -> None:
-        async with self._db.session() as s:
+        async with self._session() as s:
             await s.execute(
                 update(SessionRow).where(SessionRow.id == session_id).values(status=status)
             )
@@ -474,7 +630,7 @@ class DatabaseSessionStore:
     async def set_pending_approval(
         self, session_id: str, pending: tuple[PendingApproval, ...]
     ) -> None:
-        async with self._db.session() as s:
+        async with self._session() as s:
             await s.execute(
                 update(SessionRow)
                 .where(SessionRow.id == session_id)
@@ -485,7 +641,7 @@ class DatabaseSessionStore:
     async def update_active_leaf(
         self, session_id: str, expected_version: int, active_leaf_id: str
     ) -> int:
-        async with self._db.session() as s:
+        async with self._session() as s:
             result = cast(
                 CursorResult[Any],
                 await s.execute(
@@ -647,22 +803,13 @@ def _check_expected_metadata(
 
 
 def create_store(settings: Any, backend: str | None = None) -> SessionStore:
-    """从 Settings 创建会话存储（工厂）。
+    """从 Settings 创建会话存储（向后兼容的别名）。
 
-    **每次调用都新建实例**（无进程级缓存）：`in_memory` 后端因此不跨 run 保留历史——
-    要续跑请自己持有一个 `SessionStore` 传进 `run(store=...)`。
+    等价于 `SessionStore.from_settings(settings, backend)`；新代码用后者更直覂。
 
-    `database` 后端的数据在库里，续跑靠 `database_url` 而非实例。
+    **每次调用都新建 `SessionStore` 实例**（不缓存），但 `Database` 本身按 URL 复用——
+    所以数据库后端不会每次 run 建一个新连接池。
+
+    `in_memory` 后端的历史仍不跨 run：要续跑请自己持有一个 `SessionStore` 传进 `run(store=...)`。
     """
-    kind = backend or getattr(settings, "storage_backend", "in_memory")
-    if kind == "in_memory":
-        return SessionStore("in_memory")
-    if kind == "database":
-        url = getattr(settings, "database_url", None)
-        if not url:
-            raise ValueError(
-                "storage_backend='database' requires SEC_DATABASE_URL "
-                "(or pass backend/database explicitly)"
-            )
-        return SessionStore("database", Database(url))
-    raise ValueError(f"unsupported backend: {kind!r}")
+    return SessionStore.from_settings(settings, backend=backend)

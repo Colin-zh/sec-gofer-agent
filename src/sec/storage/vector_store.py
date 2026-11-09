@@ -503,9 +503,14 @@ class NativeVectorStore(SqliteVectorStore):
 
 
 def create_vector_store(
-    embedder: Embedder, db: Database, row_cls: type, backend: str = "sqlite"
+    embedder: Embedder, db: Database, row_cls: type, backend: str | None = None
 ) -> VectorStore:
-    """工厂：按 backend 创建向量存储实现。"""
+    """工厂：按 backend 创建向量存储实现。
+
+    `backend=None` 时按 `db.backend` 推断——调用方通常只有 `Database`，
+    让它自己回答，省掉「忘传 backend → PG 上按 SQLite 存 JSON」的坑。
+    """
+    backend = backend or getattr(db, "backend", "sqlite")
     if backend == "sqlite":
         return SqliteVectorStore(embedder, db, row_cls)
     if backend in ("postgres", "opengauss"):

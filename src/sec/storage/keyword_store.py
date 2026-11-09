@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import re
 from importlib.resources import files as _resource_files
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import jieba
-from sqlalchemy import text
+from sqlalchemy import CursorResult, text
 
 from sec.retrieval.types import SearchFilters, SearchHit
 from sec.storage.engine import Database
@@ -102,6 +102,14 @@ class KeywordIndex(Protocol):
 
     async def delete(self, doc_id: str, transaction: Any | None = None) -> None: ...
 
+    async def delete_by_scope(self, scopes: tuple[str, ...]) -> int:
+        """按 scope 批量删（记忆清理 / 用户注销）。
+
+        `keyword_fts` 是独立表，业务表删行不会级联——只删业务表会留下
+        「幽灵记忆」：向量那边没了，BM25 还能命中旧文本。
+        """
+        ...
+
     async def search(self, query: str, top_k: int, filters: SearchFilters) -> list[SearchHit]: ...
 
 
@@ -173,6 +181,24 @@ class SqliteKeywordIndex:
             await s.execute(stmt, {"id": doc_id})
             await s.commit()
 
+    async def delete_by_scope(self, scopes: tuple[str, ...]) -> int:
+        """按 scope 批量删（记忆清理 / 用户注销）。
+
+        `keyword_fts` 是独立表，业务表删行**不会级联**——只删业务表会留下
+        「幽灵记忆」：向量那边没了，BM25 还能命中旧文本。
+        """
+        if not scopes:
+            raise ValueError("scopes must not be empty")
+        await self.ensure_table()
+        # 展开成 :s0, :s1 ...（不拼字符串，避免注入）
+        placeholders = ", ".join(f":s{i}" for i in range(len(scopes)))
+        stmt = text(f"DELETE FROM keyword_fts WHERE scope IN ({placeholders})")
+        params = {f"s{i}": sc for i, sc in enumerate(scopes)}
+        async with self._db.session() as s:
+            result = cast("CursorResult[Any]", await s.execute(stmt, params))
+            await s.commit()
+        return result.rowcount or 0
+
     async def search(self, query: str, top_k: int, filters: SearchFilters) -> list[SearchHit]:
         await self.ensure_table()
         match = " OR ".join(f'"{w}"' for w in tokenize(query)) or '""'
@@ -203,10 +229,14 @@ class SqliteKeywordIndex:
             if val is not None:
                 where += f" AND {col} = :{col}"
                 params[col] = val
+        # `bm25()` 在 FTS5 里返回**负值**（越负越相关）。取反后与 Postgres 的
+        # `ts_rank_cd` 一致：**越大越相关**。排序结果不变（`-x DESC` ≡ `x ASC`），
+        # 但 `SearchHit.score` 的方向在三路分支间统一了——否则调用方（评估脚本、
+        # 自建融合策略）在 SQLite 上按 score 排序会得到相反结论。
         sql = (
             "SELECT doc_id, content, source_kind, scope, type, source,"
-            "session_id, corpus, document_id, bm25(keyword_fts) AS score "
-            f"FROM keyword_fts WHERE {where} ORDER BY score LIMIT :k"
+            "session_id, corpus, document_id, -bm25(keyword_fts) AS score "
+            f"FROM keyword_fts WHERE {where} ORDER BY score DESC LIMIT :k"
         )
         params["k"] = top_k
         async with self._db.session() as s:
@@ -286,6 +316,24 @@ class PostgresKeywordIndex:
         async with self._db.session() as s:
             await s.execute(stmt, {"id": doc_id})
             await s.commit()
+
+    async def delete_by_scope(self, scopes: tuple[str, ...]) -> int:
+        """按 scope 批量删（记忆清理 / 用户注销）。
+
+        `keyword_fts` 是独立表，业务表删行**不会级联**——只删业务表会留下
+        「幽灵记忆」：向量那边没了，BM25 还能命中旧文本。
+        """
+        if not scopes:
+            raise ValueError("scopes must not be empty")
+        await self.ensure_table()
+        # 展开成 :s0, :s1 ...（不拼字符串，避免注入）
+        placeholders = ", ".join(f":s{i}" for i in range(len(scopes)))
+        stmt = text(f"DELETE FROM keyword_fts WHERE scope IN ({placeholders})")
+        params = {f"s{i}": sc for i, sc in enumerate(scopes)}
+        async with self._db.session() as s:
+            result = cast("CursorResult[Any]", await s.execute(stmt, params))
+            await s.commit()
+        return result.rowcount or 0
 
     async def search(self, query: str, top_k: int, filters: SearchFilters) -> list[SearchHit]:
         await self.ensure_table()
