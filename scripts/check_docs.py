@@ -2,6 +2,7 @@
 
 三项：
 
+0. **Obsidian `graph.json`**：`colorGroups` 必须是 `{"query":…, "color":{"a","rgb"}}` 形状
 1. **架构文档目录树**：§2.1.1 里标 `✅` 的文件必须真实存在
 2. **严格双链**：`[[a/b]]` 必须精确命中 `a/b.md`
    （宽松的「按文件名匹配」会给出假绿——路径写错但 stem 撞上时检查不出来）
@@ -20,7 +21,8 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DOCS = ROOT / "docs/notes/SecGoferAgent"
+NOTES = ROOT / "docs/notes"  # Obsidian vault 根（三个子库共享）
+DOCS = NOTES / "SecGoferAgent"  # SDK 文档（架构目录树的基准）
 SRC = ROOT / "src"
 
 # 反面教材标记：这些代码块是「不要这样做」的示例，不检查可导入性
@@ -28,7 +30,8 @@ NEGATIVE = ("曾经", "迁移前", "症状", "旧写法", "倒挂", "❌", "不�
 
 
 def _md_files() -> list[pathlib.Path]:
-    return sorted(DOCS.rglob("*.md"))
+    """vault 里所有文档（三个子库：Agent / Server / Web + 根级总览）。"""
+    return sorted(path for path in NOTES.rglob("*.md") if ".obsidian" not in path.parts)
 
 
 def _strip_blocks(text: str) -> str:
@@ -36,8 +39,15 @@ def _strip_blocks(text: str) -> str:
 
 
 def check_links() -> list[str]:
-    """`[[a/b]]` 必须命中精确路径；裸 `[[name]]` 命中任意 stem。"""
-    exact = {p.relative_to(DOCS).with_suffix("").as_posix() for p in _md_files()}
+    """`[[a/b]]` 必须命中任意子库下的精确路径；裸 `[[name]]` 命中任意 stem。
+
+    三个子库共享一个 vault，所以 `[[runtime/runner]]` 从 `SecGoferServer` 里
+    引用 `SecGoferAgent/runtime/runner.md` 是合法的。
+    """
+    exact = {p.relative_to(NOTES).with_suffix("").as_posix() for p in _md_files()}
+    # 也允许省略子库前缀（`[[runtime/runner]]` → 匹配 `SecGoferAgent/runtime/runner`）
+    stripped = {"/".join(part.split("/")[1:]) for part in exact if "/" in part}
+    exact |= stripped
     stems = {p.stem for p in _md_files()}
     errors: list[str] = []
     for md in _md_files():
@@ -48,7 +58,7 @@ def check_links() -> list[str]:
                 continue
             ok = raw in exact if "/" in raw else raw in stems
             if not ok:
-                errors.append(f"断链 {md.relative_to(DOCS)} → [[{raw}]]")
+                errors.append(f"断链 {md.relative_to(NOTES)} → [[{raw}]]")
     return errors
 
 
@@ -69,7 +79,7 @@ def check_modules() -> list[str]:
             if not path or path in {"—", "-"} or path.startswith("—"):
                 continue
             if not (ROOT / path).exists():
-                errors.append(f"所属模块不存在 {md.relative_to(DOCS)} → {path}")
+                errors.append(f"所属模块不存在 {md.relative_to(NOTES)} → {path}")
     return errors
 
 
@@ -120,7 +130,7 @@ def check_examples() -> list[str]:
                     None,
                 )
                 if target is None:
-                    errors.append(f"示例模块不存在 {md.relative_to(DOCS)} → {module_name}")
+                    errors.append(f"示例模块不存在 {md.relative_to(NOTES)} → {module_name}")
                     continue
                 available = _public_names(target)
                 for raw in raw_names.strip("()").split(","):
@@ -129,7 +139,7 @@ def check_examples() -> list[str]:
                         continue
                     if name not in available:
                         errors.append(
-                            f"示例符号不存在 {md.relative_to(DOCS)} → {module_name}.{name}"
+                            f"示例符号不存在 {md.relative_to(NOTES)} → {module_name}.{name}"
                         )
     return errors
 
@@ -174,8 +184,46 @@ def check_arch_tree() -> list[str]:
     return errors
 
 
+OBSIDIAN_GRAPH = NOTES / ".obsidian/graph.json"
+
+
+def check_obsidian_graph() -> list[str]:
+    """`graph.json` 的 `colorGroups` 必须是 Obsidian 认的形状。
+
+    正确形状：`{"query": "...", "color": {"a": 1, "rgb": <int>}}`
+    写错（如把 `rgb` 放外层）Obsidian 会静默忽略整组——不报错，但颜色不生效。
+    """
+    import json
+
+    if not OBSIDIAN_GRAPH.is_file():
+        return []
+    try:
+        data = json.loads(OBSIDIAN_GRAPH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f".obsidian/graph.json 不是合法 JSON: {exc}"]
+
+    errors: list[str] = []
+    for index, group in enumerate(data.get("colorGroups", [])):
+        if "query" not in group:
+            errors.append(f"graph.json colorGroups[{index}] 缺 query")
+            continue
+        color = group.get("color")
+        if not isinstance(color, dict) or "rgb" not in color:
+            errors.append(
+                f"graph.json colorGroups[{index}] ({group['query']!r}) "
+                f"缺 color.rgb（Obsidian 会静默忽略整组）"
+            )
+    return errors
+
+
 def main() -> int:
-    errors = check_links() + check_modules() + check_examples() + check_arch_tree()
+    errors = (
+        check_links()
+        + check_modules()
+        + check_examples()
+        + check_arch_tree()
+        + check_obsidian_graph()
+    )
     if errors:
         print(f"❌ {len(errors)} 处文档不一致：")
         for error in errors:

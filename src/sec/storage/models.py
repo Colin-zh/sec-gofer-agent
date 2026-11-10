@@ -32,6 +32,7 @@ class SessionRow(Base):
     user_id: Mapped[str] = mapped_column(String(100), index=True, default="local")  # 归属
     version: Mapped[int] = mapped_column(Integer, default=0)  # 乐观锁版本号
     active_leaf_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    name: Mapped[str] = mapped_column(String(200), default="")  # 用户可见名（空 = 用 id 前缀）
     status: Mapped[str] = mapped_column(String(50), default="idle")
     tokens_input: Mapped[int] = mapped_column(Integer, default=0)
     tokens_output: Mapped[int] = mapped_column(Integer, default=0)

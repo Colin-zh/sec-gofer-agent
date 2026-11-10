@@ -350,6 +350,33 @@ src/sec/
 - `runtime` → `orchestration`（`HandoffSignal` 那次）→ 类型搬到 `runtime/signals.py`
 - `tools/executor` ↔ `tools/{local,isolated}`（末尾再导出造成的模块级环）→ 再导出移到 `tools/__init__.py`
 
+### 2.1.2 应用层（`apps/`）
+
+SDK 之外的另一半：把能力变成人能用的东西。**只 `import sec`，不改 SDK。**
+
+```text
+apps/
+├── server/                       FastAPI 门面（规划中）
+│   ├── pyproject.toml            ✅ 依赖 fastapi / uvicorn / apscheduler + sec-gofer-agent
+│   └── src/sec_server/
+│       ├── main.py               ⏸ app + lifespan
+│       ├── config.py             ⏸ ServerSettings
+│       ├── deps.py               ⏸ 依赖注入
+│       ├── runs.py               ⏸ ⭐ RunManager（后台 agent 任务）
+│       ├── ws.py                 ⏸ ⭐ WS 协议
+│       ├── trace_store.py        ⏸ ⭐ trace 持久化（SDK 只给内存）
+│       ├── scheduler.py          ⏸ ⭐ 定时任务
+│       └── api/                  ⏸ sessions / agents / tools / memory / knowledge / traces / tasks
+├── web/                          React 前端（规划中）
+│   ├── package.json              ✅ react 19 / vite 6 / tanstack query / zustand
+│   └── src/                      ⏸ api / ws / pages / components
+├── desktop/                      ❌ 不在本仓库（参考 sec-main，10k 行 Qt）
+└── cli/                          ❌ 不做（tutorial/ + examples/ 已覆盖）
+```
+
+文档见 [[应用总览]]。**SDK 的三处缺口已回填**（`SessionStore.list_sessions` /
+`rename` / `fork`），server 不再自建这三件事。
+
 ### 2.2 分层关系
 
 **目标依赖与职责**：

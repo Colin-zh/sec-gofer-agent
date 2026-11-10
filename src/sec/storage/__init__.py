@@ -9,12 +9,14 @@ from sec.storage.session_store import (
     SessionEntry,
     SessionSnapshot,
     SessionStore,
+    SessionSummary,
     create_store,
 )
 
 __all__ = [
     "Database",
     "SessionStore",
+    "SessionSummary",
     "SessionEntry",
     "SessionSnapshot",
     "SessionRow",

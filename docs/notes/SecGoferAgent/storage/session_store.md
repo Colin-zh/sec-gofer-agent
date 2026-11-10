@@ -124,6 +124,75 @@ async def _ready(self) -> None:              # create_session / append 等写路
 
 **为什么 `load` 缺表返回 None**：`run()` 第一件事就是 `load`，「没有历史」是合法状态。
 
+## 列表 / 重命名 / 分叉（`apps/server` 需求驱动）
+
+三个方法原本打算在 server 里用公开 ORM 硬写，最终**收进 SDK**——因为它们都需要
+「理解会话树」，客户端多一个就多一份重复实现。
+
+### `list_sessions(user_id=, status=, limit=, offset=)`
+
+```python
+items = await store.list_sessions(user_id="alice", limit=20)
+# tuple[SessionSummary, ...]，按 updated_at 倒序
+```
+
+`SessionSummary` **不含消息正文**（列表页不需要）：
+
+```python
+@dataclass(frozen=True, slots=True)
+class SessionSummary:
+    id: str
+    user_id: str
+    name: str
+    status: str
+    created_at: float
+    updated_at: float
+    message_count: int      # GROUP BY 统计，不是读全文
+    tokens_input: int
+    tokens_output: int
+    cost: float
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.id[:8]      # 空名回落 id 前缀
+```
+
+### `rename(session_id, name, user_id=)`
+
+- 空白 → 清除名称（UI 回落到 id 前缀）
+- 折叠连续空白 + 限长 200
+- **不用乐观锁**：重命名冲突无所谓（后写赢），且它不是树写入
+- 越权（`user_id` 不匹配）抛 `StorageError`
+
+### `fork(session_id, from_entry_id=, new_session_id=, user_id=, name=)`
+
+从某条消息分叉出**新会话**，复制「从根到该消息」的路径。
+
+**关键约束**：`messages.id` 是全局主键 → **entry id 必须全部重新分配**，
+并同步重建 `parent_id` 映射（包括 `first_kept_id` 的 compaction 指针）。
+
+```
+原会话 s1:  e0 → e1 → e2
+fork(from=e1)  →  新会话 s9: a1 → a2      （a1/a2 是 new_id()）
+                              parent 链连续、active_leaf 指向 a2
+```
+
+**不复制**：`pending_approval`（审批队列属于那一次 run）、累计用量（`totals` 归零，
+因为分叉后是新的花费）。
+
+### `SessionRow.name` 的轻量迁移
+
+给已存在的库加列不能靠 `create_all`（它不 ALTER）。所以 `create_tables()` 里补了一步：
+
+```python
+def _add_missing_columns(sync_conn):
+    for table, column, ddl in (("sessions", "name", "VARCHAR(200) DEFAULT ''"),):
+        if column not in inspector.get_columns(table):
+            sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+```
+
+只做 `ADD COLUMN`，不重建表——老库升级不丢历史。以后加字段在这里登记。
+
 ## 关键决策
 
 ### 决策 1：树型 append（节点批次 + active_leaf），而非线性单条

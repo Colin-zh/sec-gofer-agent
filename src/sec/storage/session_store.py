@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.exceptions.errors import StorageError, VersionConflictError
@@ -28,6 +28,7 @@ from sec.messages.message import (
 from sec.messages.usage import SessionTotals
 from sec.storage.engine import Database
 from sec.storage.models import MessageRow, SessionRow
+from sec.utils.id import new_id
 
 if TYPE_CHECKING:  # 运行时延迟 import（见 _pending_from_json），避免 storage ↔ session 环
     from sec.session.state import PendingApproval
@@ -55,6 +56,36 @@ class SessionSnapshot:
     pending_approval: tuple[PendingApproval, ...] = ()
     totals: SessionTotals = field(default_factory=SessionTotals)
     user_id: str = "local"
+    name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSummary:
+    """会话列表项（**不含消息正文**——列表页不需要每条消息）。"""
+
+    id: str
+    user_id: str
+    name: str
+    status: str
+    created_at: float
+    updated_at: float
+    message_count: int
+    tokens_input: int
+    tokens_output: int
+    cost: float
+
+    @property
+    def display_name(self) -> str:
+        """UI 展示名：`name` 为空时用 id 前 8 位。"""
+        return self.name or self.id[:8]
+
+
+_SESSION_NAME_LIMIT = 200
+
+
+def _normalize_name(name: str) -> str:
+    """折叠空白 + 限长；空白视为「清除名称」。"""
+    return " ".join(name.split())[:_SESSION_NAME_LIMIT]
 
 
 def _compute_totals(entries: Any) -> SessionTotals:
@@ -133,7 +164,12 @@ class SessionStoreProtocol(Protocol):
     def database(self) -> Database | None: ...
 
     async def create_session(
-        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+        self,
+        session_id: str,
+        status: str = "idle",
+        *,
+        user_id: str = "local",
+        name: str = "",
     ) -> None: ...
     async def load(
         self, session_id: str, *, user_id: str | None = None
@@ -149,6 +185,24 @@ class SessionStoreProtocol(Protocol):
         active_leaf_id: str | None,
     ) -> int: ...
     async def delete(self, session_id: str, expected_version: int) -> None: ...
+    async def list_sessions(
+        self,
+        *,
+        user_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SessionSummary, ...]: ...
+    async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None: ...
+    async def fork(
+        self,
+        session_id: str,
+        *,
+        from_entry_id: str | None = None,
+        new_session_id: str | None = None,
+        user_id: str | None = None,
+        name: str = "",
+    ) -> str: ...
     async def update_status(self, session_id: str, status: str) -> None: ...
     async def set_pending_approval(
         self, session_id: str, pending: tuple[PendingApproval, ...]
@@ -282,10 +336,47 @@ class SessionStore:
     def database(self) -> Database | None:
         return self._store.database
 
+    async def list_sessions(
+        self,
+        *,
+        user_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SessionSummary, ...]:
+        return await self._store.list_sessions(
+            user_id=user_id, status=status, limit=limit, offset=offset
+        )
+
+    async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
+        return await self._store.rename(session_id, name, user_id=user_id)
+
+    async def fork(
+        self,
+        session_id: str,
+        *,
+        from_entry_id: str | None = None,
+        new_session_id: str | None = None,
+        user_id: str | None = None,
+        name: str = "",
+    ) -> str:
+        return await self._store.fork(
+            session_id,
+            from_entry_id=from_entry_id,
+            new_session_id=new_session_id,
+            user_id=user_id,
+            name=name,
+        )
+
     async def create_session(
-        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+        self,
+        session_id: str,
+        status: str = "idle",
+        *,
+        user_id: str = "local",
+        name: str = "",
     ) -> None:
-        return await self._store.create_session(session_id, status, user_id=user_id)
+        return await self._store.create_session(session_id, status, user_id=user_id, name=name)
 
     async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
         return await self._store.load(session_id, user_id=user_id)
@@ -410,13 +501,26 @@ class DatabaseSessionStore:
         return "no such table" in text or "does not exist" in text
 
     async def create_session(
-        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+        self,
+        session_id: str,
+        status: str = "idle",
+        *,
+        user_id: str = "local",
+        name: str = "",
     ) -> None:
         if not user_id.strip():
             raise ValueError("session user_id must be nonempty")
         await self._ready()
         async with self._session() as s:
-            s.add(SessionRow(id=session_id, user_id=user_id, version=0, status=status))
+            s.add(
+                SessionRow(
+                    id=session_id,
+                    user_id=user_id,
+                    version=0,
+                    status=status,
+                    name=_normalize_name(name),
+                )
+            )
             await s.commit()
 
     async def update_metadata(
@@ -522,6 +626,7 @@ class DatabaseSessionStore:
             pending_approval=_pending_from_json(row.pending_approval),
             totals=_totals_from_row(row),
             user_id=row.user_id,
+            name=row.name or "",
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
@@ -661,6 +766,120 @@ class DatabaseSessionStore:
             await s.commit()
         return expected_version + 1
 
+    # ── 会话列表 / 重命名 / 分叉 ──────────────────────
+
+    async def list_sessions(
+        self,
+        *,
+        user_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SessionSummary, ...]:
+        """按 `updated_at` 倒序列出会话（不含消息正文）。"""
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        await self._ready()
+        stmt = (
+            select(SessionRow, func.count(MessageRow.id).label("message_count"))
+            .outerjoin(MessageRow, MessageRow.session_id == SessionRow.id)
+            .group_by(SessionRow.id)
+            .order_by(SessionRow.updated_at.desc(), SessionRow.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        if user_id is not None:
+            stmt = stmt.where(SessionRow.user_id == user_id)
+        if status is not None:
+            stmt = stmt.where(SessionRow.status == status)
+
+        async with self._session() as s:
+            rows = (await s.execute(stmt)).all()
+        return tuple(
+            SessionSummary(
+                id=row.id,
+                user_id=row.user_id,
+                name=row.name or "",
+                status=row.status,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                message_count=count,
+                tokens_input=row.tokens_input,
+                tokens_output=row.tokens_output,
+                cost=row.cost,
+            )
+            for row, count in rows
+        )
+
+    async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
+        """重命名（空白 = 清除，UI 回落到 id 前缀）。
+
+        不用乐观锁：重命名冲突无所谓（后写赢），且它不是树写入。
+        """
+        await self._ready()
+        async with self._session() as s:
+            row = await s.get(SessionRow, session_id)
+            if row is None:
+                raise StorageError(f"session not found: {session_id!r}")
+            if user_id is not None and row.user_id != user_id:
+                raise StorageError(
+                    f"session {session_id!r} belongs to another user "
+                    f"(expected {user_id!r}, got {row.user_id!r})"
+                )
+            row.name = _normalize_name(name)
+            await s.commit()
+
+    async def fork(
+        self,
+        session_id: str,
+        *,
+        from_entry_id: str | None = None,
+        new_session_id: str | None = None,
+        user_id: str | None = None,
+        name: str = "",
+    ) -> str:
+        """从某条消息分叉出**新会话**（复制从根到该消息的路径）。
+
+        **entry id 全部重新分配**：`messages.id` 是全局主键，跨会话复用会撞。
+        """
+        snapshot = await self.load(session_id, user_id=user_id)
+        if snapshot is None:
+            raise StorageError(f"session not found: {session_id!r}")
+        target = from_entry_id or snapshot.active_leaf_id
+        if target is None:
+            raise StorageError(f"session {session_id!r} has no messages to fork from")
+
+        by_id = {entry.id: entry for entry in snapshot.entries}
+        if target not in by_id:
+            raise StorageError(f"unknown entry {target!r} in session {session_id!r}")
+
+        path: list[SessionEntry] = []
+        cursor: str | None = target
+        while cursor is not None:
+            path.append(by_id[cursor])
+            cursor = by_id[cursor].parent_id
+        path.reverse()
+
+        fork_id = new_session_id or new_id()
+        await self.create_session(fork_id, "idle", user_id=snapshot.user_id, name=name)
+
+        id_map: dict[str, str] = {}
+        copied: list[SessionEntry] = []
+        for entry in path:
+            new_entry_id = new_id()
+            id_map[entry.id] = new_entry_id
+            copied.append(
+                SessionEntry(
+                    id=new_entry_id,
+                    parent_id=id_map.get(entry.parent_id) if entry.parent_id else None,
+                    message=entry.message,
+                    first_kept_id=id_map.get(entry.first_kept_id) if entry.first_kept_id else None,
+                )
+            )
+        if copied:
+            await self.append(fork_id, 0, tuple(copied), copied[-1].id)
+        return fork_id
+
 
 class InMemorySessionStore:
     """内存实现（测试/单机，快）。"""
@@ -672,13 +891,20 @@ class InMemorySessionStore:
         self._entries: dict[str, dict[str, SessionEntry]] = {}  # session_id -> {entry_id: entry}
         self._pending: dict[str, tuple[PendingApproval, ...]] = {}  # session_id -> 审批队列
         self._owners: dict[str, str] = {}  # session_id -> user_id（归属校验）
+        self._names: dict[str, str] = {}  # session_id -> 用户可见名
+        self._created: dict[str, float] = {}  # session_id -> 创建时间
 
     @property
     def database(self) -> None:
         return None
 
     async def create_session(
-        self, session_id: str, status: str = "idle", *, user_id: str = "local"
+        self,
+        session_id: str,
+        status: str = "idle",
+        *,
+        user_id: str = "local",
+        name: str = "",
     ) -> None:
         if not user_id.strip():
             raise ValueError("session user_id must be nonempty")
@@ -689,6 +915,101 @@ class InMemorySessionStore:
         self._entries[session_id] = {}
         self._pending[session_id] = ()
         self._owners[session_id] = user_id
+        self._names[session_id] = _normalize_name(name)
+        self._created[session_id] = time.time()
+
+    # ── 会话列表 / 重命名 / 分叉 ──────────────────────
+
+    async def list_sessions(
+        self,
+        *,
+        user_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[SessionSummary, ...]:
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        items = []
+        for session_id, (version, session_status, _) in self._sessions.items():
+            owner = self._owners.get(session_id, "local")
+            if user_id is not None and owner != user_id:
+                continue
+            if status is not None and session_status != status:
+                continue
+            entries = self._entries.get(session_id, {})
+            items.append(
+                SessionSummary(
+                    id=session_id,
+                    user_id=owner,
+                    name=self._names.get(session_id, ""),
+                    status=session_status,
+                    created_at=self._created.get(session_id, 0.0),
+                    updated_at=self._created.get(session_id, 0.0) + version,
+                    message_count=len(entries),
+                    tokens_input=0,
+                    tokens_output=0,
+                    cost=0.0,
+                )
+            )
+        items.sort(key=lambda item: (-item.updated_at, item.id))
+        return tuple(items[offset : offset + limit])
+
+    async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
+        if session_id not in self._sessions:
+            raise StorageError(f"session not found: {session_id!r}")
+        owner = self._owners.get(session_id, "local")
+        if user_id is not None and owner != user_id:
+            raise StorageError(
+                f"session {session_id!r} belongs to another user "
+                f"(expected {user_id!r}, got {owner!r})"
+            )
+        self._names[session_id] = _normalize_name(name)
+
+    async def fork(
+        self,
+        session_id: str,
+        *,
+        from_entry_id: str | None = None,
+        new_session_id: str | None = None,
+        user_id: str | None = None,
+        name: str = "",
+    ) -> str:
+        snapshot = await self.load(session_id, user_id=user_id)
+        if snapshot is None:
+            raise StorageError(f"session not found: {session_id!r}")
+        target = from_entry_id or snapshot.active_leaf_id
+        if target is None:
+            raise StorageError(f"session {session_id!r} has no messages to fork from")
+
+        by_id = {entry.id: entry for entry in snapshot.entries}
+        if target not in by_id:
+            raise StorageError(f"unknown entry {target!r} in session {session_id!r}")
+
+        path: list[SessionEntry] = []
+        cursor: str | None = target
+        while cursor is not None:
+            path.append(by_id[cursor])
+            cursor = by_id[cursor].parent_id
+        path.reverse()
+
+        fork_id = new_session_id or new_id()
+        await self.create_session(fork_id, "idle", user_id=snapshot.user_id, name=name)
+
+        id_map: dict[str, str] = {}
+        for entry in path:
+            new_entry_id = new_id()
+            id_map[entry.id] = new_entry_id
+            self._entries[fork_id][new_entry_id] = SessionEntry(
+                id=new_entry_id,
+                parent_id=id_map.get(entry.parent_id) if entry.parent_id else None,
+                message=entry.message,
+                first_kept_id=id_map.get(entry.first_kept_id) if entry.first_kept_id else None,
+            )
+        if path:
+            version, status_now, _ = self._sessions[fork_id]
+            self._sessions[fork_id] = (version + 1, status_now, id_map[path[-1].id])
+        return fork_id
 
     async def update_metadata(
         self,
@@ -730,6 +1051,7 @@ class InMemorySessionStore:
             pending_approval=self._pending.get(session_id, ()),
             totals=_compute_totals(entries),
             user_id=user_id if user_id is not None else self._owners.get(session_id, "local"),
+            name=self._names.get(session_id, ""),
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:

@@ -1,0 +1,22 @@
+[project]
+name = "sec-server"
+version = "0.1.0"
+description = "HTTP/WebSocket facade for the sec agent SDK (multi-user, streaming, approvals)."
+requires-python = ">=3.12"
+dependencies = [
+    "sec-gofer-agent",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic-settings>=2.6",
+    "apscheduler>=3.10,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.28"]
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+sec-gofer-agent = { path = "../..", editable = true }

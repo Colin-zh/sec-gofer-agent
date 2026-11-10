@@ -72,10 +72,15 @@ class Database:
         self._loop = loop
 
     async def create_tables(self) -> None:
-        """创建缺失的表。"""
+        """创建缺失的表，并给已存在的表**补缺失的列**。
+
+        补列只做 `ADD COLUMN`（SQLite / PostgreSQL 都支持），不重建表——
+        已有数据的库升级时不会丢历史。
+        """
         await self._ensure_loop()
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_add_missing_columns)
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession, None]:
@@ -92,3 +97,21 @@ class Database:
     def __getattr__(self, name: str) -> Any:
         """未预期的属性访问明确报错（避免静默拿到内部 engine）。"""
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+
+def _add_missing_columns(sync_conn: Any) -> None:
+    """给已存在的表补缺失列（当前只需要补 `sessions.name`）。
+
+    以后加字段时在这里登记：`(表名, 列名, DDL 类型与默认值)`。
+    """
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy import text
+
+    inspector = sa_inspect(sync_conn)
+    existing = set(inspector.get_table_names())
+    for table, column, ddl in (("sessions", "name", "VARCHAR(200) DEFAULT ''"),):
+        if table not in existing:
+            continue
+        if column in {c["name"] for c in inspector.get_columns(table)}:
+            continue
+        sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
