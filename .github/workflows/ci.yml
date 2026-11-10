@@ -26,11 +26,17 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Type check (pyright)
-        run: uv run pyright
-
-      - name: Test (pytest)
         run: |
-          uv run pytest
-          status=$?
-          # exit 5 = 没有收集到测试（tests/ 是本地资产，不进版本库）
-          [ $status -eq 0 ] || [ $status -eq 5 ]
+          uv run pyright
+          uv run pyright tutorial/
+          uv run pyright examples/
+
+      - name: Docs consistency (双链 / 所属模块 / 示例 import)
+        run: uv run python scripts/check_docs.py
+
+      - name: Import hygiene (模块级环 / 分层倒挂)
+        run: uv run python scripts/check_deps.py
+
+      # 注意：`tests/` 是**本地资产**（.gitignore 忽略），CI 上不存在。
+      # 所以这里不跑 pytest —— 保留一个「收集不到测试也算绿」的 step 只是在骗自己。
+      # 测试在本地跑：`make test`（622 个用例）

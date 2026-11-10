@@ -6,6 +6,8 @@ readme = "README.md"
 authors = [
     { name = "Colin-zh", email = "colin_zh@outlook.com" }
 ]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -18,6 +20,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "jieba>=0.42.1",
     "jsonschema>=4.23.0",
+    "mcp>=1.30.0,<2",
     "openai>=3.29.0",
     "pgvector>=0.5.1",
     "python-dotenv>=1.2.4",
@@ -27,12 +30,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = [
-    "mcp>=1.30.0,<2",
+# Harness（目录化的 Agent 配置）：`sec.harness.loader`
+# 只有用到 `load_all()` / `load_agent()` 才需要，`import sec` 不拉起 PyYAML。
+harness = [
+    "pyyaml>=6.0",
+]
+# OTel 桥接：`sec.observability.otel.attach_otel`
+# 只依赖 api（零传递依赖）；exporter / sdk 由用户的 TracerProvider 配。
+otel = [
+    "opentelemetry-api>=1.20",
 ]
 
 [dependency-groups]
 dev = [
+    "opentelemetry-api>=1.20",
+    "opentelemetry-sdk>=1.20",  # tests/test_otel.py 用 InMemorySpanExporter
+    "pyyaml>=6.0",       # tests/test_harness_loader.py
     "ruff>=0.9.0",
     "pyright>=1.1.390",
     "pytest>=8.0.0",

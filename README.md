@@ -100,10 +100,25 @@ sec-gofer-agent/
 | 集成与扩展 | `config/`、`tools/mcp/`、`llm/router.py` |
 | 运行时能力 | `llm/`、`utils/` |
 
-## 开发约定
+## 开发
 
-- **导入规范**：所有 import / from import 统一放在模块头部；函数、方法和类内部不导入。不使用 TYPE_CHECKING 条件导入或延迟导入规避依赖问题；循环依赖应通过职责拆分、共享类型/协议模块或依赖方向调整解决。
-- **质量工具**：`ruff`（lint + 格式化）+ `pyright`（类型检查）+ `pytest`（测试），均配置于 `pyproject.toml`，CI 强制通过
+> **`tests/` 是本地资产**（`.gitignore` 忽略，不进版本库）。CI 只跑
+> ruff / pyright / 文档一致性 / 导包卫生 6 项检查；**测试在本地跑**：
+>
+> ```bash
+> make test        # 622 个用例
+> make check       # 全部门禁
+> ```
+
+### 约定
+
+- **导入规范**：import 默认放模块头部；循环依赖优先通过职责拆分 / 共享协议模块 / 调整依赖方向解决。
+  两种情况**允许**：
+  - `if TYPE_CHECKING:` 里只放类型标注用的 import（运行时零开销）
+  - 函数内延迟 import（唯一目的：打断顶层环，例：`cognition/procedural/api.py` 延迟取 `runtime.context.CharCountEstimator`）
+
+  这两类边都不算真依赖——`scripts/check_deps.py` 只检查**模块顶层** import。
+- **质量工具**：`ruff`（lint + 格式化）+ `pyright`（类型检查）+ `pytest`（测试）+ `scripts/check_{docs,deps}.py`。CI 跑 ruff / pyright / 文档一致性 / 导包卫生；**pytest 只在本地跑**（`tests/` 不进版本库）
 - **类型标注**：SDK 对外 API 必须提供类型注解（`py.typed`），作为下游使用者的接口契约
 - **设计文档**：`docs/notes/SecGoferAgent/`（Obsidian vault），与 `src/sec/` 同结构，详见 `通用Agent SDK架构.md`
 - **文档先行**：先编写或更新对应 Python 模块的详细设计文档（职责、接口、依赖、关键决策、错误处理和验证边界），与项目维护者确认后再实现。新增模块同时补齐同名设计文档与总览导航；实现后回填实际接口、完成状态及未实现边界，不能将设计目标标记为已实现。包入口以模块总览记录公共导出。
@@ -117,5 +132,5 @@ sec-gofer-agent/
 uv sync --group dev   # 安装运行时依赖 + 开发工具
 uv run ruff check .   # 代码检查
 uv run pyright        # 类型检查
-uv run pytest         # 运行测试
+make test             # 运行测试（622 个用例，tests/ 是本地资产）
 ```

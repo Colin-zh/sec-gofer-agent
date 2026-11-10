@@ -27,13 +27,24 @@ lint:
 format:
 	uv run ruff format .
 
-# 类型检查
+# 类型检查（src + tutorial + examples 都要，CI 也一样）
 typecheck:
 	uv run pyright
+	uv run pyright tutorial/
+	uv run pyright examples/
+
+# 文档一致性：严格双链 + 所属模块存在 + 示例 import 可解析
+docs-check:
+	uv run python scripts/check_docs.py
+
+# 导包：模块级循环 + 分层倒挂（已知取舍在 scripts/check_deps.py 里登记）
+deps-check:
+	uv run python scripts/check_deps.py
 
 # 运行测试（先修复 hidden，因为测试会 import sec）
+# 注意：tests/ 是本地资产（.gitignore 忽略），CI 不跑测试，只在本地跑
 test: _unhide
 	uv run pytest
 
 # 完整质量门禁（对应 CI 流程）
-check: lint typecheck test
+check: lint typecheck docs-check deps-check test
