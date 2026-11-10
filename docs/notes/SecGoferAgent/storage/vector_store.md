@@ -188,6 +188,18 @@ async with db.session() as transaction:
 
 固定 embedding 模型/表示版本、维度/有限值/零向量校验仍未实现。native 查询返回完整 metadata，三表向量列已统一，见 [[models]] 决策 6。SQLite 事务回滚和来源幂等可本地验证；真实 PostgreSQL/openGauss 查询仍需要部署环境验证，不标已通过。不预建通用过滤/版本重建框架。
 
+## 对应实现
+
+> `src/sec/storage/vector_store.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 27 | `class VectorHit` | 检索命中结果。 |
+| 36 | `class VectorStore` | 底层向量检索协议（记忆/知识库共用，多实现可插拔）。 |
+| 132 | `class SqliteVectorStore` | SQLite 实现：暴力余弦 + Python 内建点积（数据量小够用）。 |
+| 419 | `class NativeVectorStore` | Postgres(pgvector) / openGauss(DataVec) 原生 vector + HNSW 索引。 |
+| 505 | `def create_vector_store` | 工厂：按 backend 创建向量存储实现。 |
+
 ## 相关
 
 - [[embedding]]（向量化）

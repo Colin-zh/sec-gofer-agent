@@ -203,6 +203,16 @@ with call_kind(CallKind.MEMORY_EXTRACT):
 | 提取结果的自我校验（重试） | ❌ 失败直接抛 |
 | 关系抽取（A 是 B 的上司） | ❌ `relationship` 只是文本 |
 
+## 对应实现
+
+> `src/sec/cognition/memory/consolidation.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 55 | `class ConsolidationEntry` | 单条候选的处理明细。 |
+| 66 | `class ConsolidationResult` | 整合结果（汇总 + 逐条明细）。 |
+| 76 | `class MemoryConsolidator` | 写入闭环：提取候选 → gate 写方向 → conflict → 写入。 |
+
 ## 相关
 
 - [[cognition/memory/semantic]]（写入目标）

@@ -91,6 +91,14 @@ ProceduralBlock（正文） → 由 SkillSource.load() 产出，归 procedural s
 `ProceduralBlock` 在 `cognition/block.py`（不在本模块），因为它同时被 procedural 的
 规则/偏好产出——见 [[block]]。
 
+## 对应实现
+
+> `src/sec/cognition/procedural/skills/models.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 10 | `class Skill` | 技能目录项；资源根目录默认是正文文件的父目录。 |
+
 ## 相关
 
 - [[cognition/procedural/skills/source]]（谁产出 `Skill`）

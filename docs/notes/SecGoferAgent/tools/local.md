@@ -71,6 +71,14 @@ class LocalExecutor:
 4. 带合作式 cancel 的同步工具能在检查点停止；不合作工具保持运行的事实可被上层识别。
 5. ToolResultContent 中 tool_use_id 和已有错误/成功包装保持兼容。
 
+## 对应实现
+
+> `src/sec/tools/local.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 20 | `class LocalExecutor` | 本地函数执行器（同步函数跑线程，异步函数直接 await）。 |
+
 ## 相关
 
 - [[tools/executor]]

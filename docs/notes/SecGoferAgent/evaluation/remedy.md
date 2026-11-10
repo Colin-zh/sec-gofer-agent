@@ -217,6 +217,18 @@ result = await agent.run(task, settings=s, self_heal=SelfHeal(...))  # 开
 | 自愈的多臂探索（试两种 hint 选好的） | ❌ 决定不做——那是 RSI 的事，成本高 |
 | 自愈成功率的自动统计 | ⏸ P3（`healing_history` 有了就能算） |
 
+## 对应实现
+
+> `src/sec/evaluation/remedy.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 31 | `class Correction` | 一次纠正的具体做法：往会话里追加一条 user 消息，然后重跑。 |
+| 39 | `class Remedy` | 从「失败的一次评估」推导「下一次该怎么说」。 |
+| 53 | `class RetryWithHint` | 把 `Diagnosis.suggestion` 塞回 prompt —— 最便宜、最常用的一招。 |
+| 77 | `class Escalate` | 不做任务级纠正，只让模型「重读要求再答一次」。 |
+| 95 | `class ReRetrieve` | 针对「检索没拿到依据」的诊断：要求模型先检索再回答。 |
+
 ## 相关
 
 - [[evaluation/diagnosis]]（`suggestion` 从哪来）

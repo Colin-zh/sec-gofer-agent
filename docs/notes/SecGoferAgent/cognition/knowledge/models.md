@@ -161,6 +161,16 @@ Document（输入）→ Knowledge.ingest() 切分成多个 chunk
 **为什么不预留**：这些都是「有新需求才做」的能力，预先建类型会变成空壳
 （见 [[Sec-Gofer-Agent架构]] §2.7 的不迁移判据）。
 
+## 对应实现
+
+> `src/sec/cognition/knowledge/models.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 14 | `class Document` | ingest 的输入文档。 |
+| 26 | `class KnowledgeChunk` | 知识块（检索单位）。 |
+| 41 | `class KnowledgeHit` | 检索命中的知识块。 |
+
 ## 相关
 
 - [[cognition/knowledge/ingestion]]（`content_hash` 怎么用）

@@ -123,6 +123,16 @@ async def graph_search(self, query, top_k, filters, *, hops=1):
 | 是否要「两阶段编排」（用融合后的 top 当种子） | 种子质量更高，但要改 `Retriever.retrieve` 的编排 |
 | 图检索的失败语义 | 图挂了应该降级为「这一路缺席」（`failed_branches`），不影响前三路 |
 
+## 对应实现
+
+> `src/sec/retrieval/branch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 8 | `class VectorBranch` | 向量召回分支（语义）。 |
+| 18 | `class BM25Branch` | 关键词召回分支（BM25），接受跨源共享的 KeywordSource（KeywordIndex）。 |
+| 28 | `class TimeBranch` | 时间召回分支（最近优先，底层 SQL ORDER BY updated_at 内联）。 |
+
 ## 相关
 
 - [[retrieval/检索总览]]（三路召回现状 + 落地顺序）

@@ -82,6 +82,15 @@ delay = min(delay, max_delay)
 | **sec-main** | `max_retries=0` + `retry_delay_seconds`（jitter + Retry-After）+ `Budget` 决策 |
 | **Tenacity / backoff** | 通用重试装饰器的退避算法 |
 
+## 对应实现
+
+> `src/sec/llm/retry.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 16 | `def retry_delay_seconds` | 指数退避抖动，并在上限内遵循服务端建议。 |
+| 35 | `async def retry_call` | 执行 operation，仅对可重试错误重试；返回 (结果, 实际 attempts)。 |
+
 ## 相关
 
 - [[base]]（ModelProvider 协议）

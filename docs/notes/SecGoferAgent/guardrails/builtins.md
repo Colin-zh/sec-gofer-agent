@@ -158,6 +158,112 @@ LLM 式（ToxicLanguageLLM 等 10 个）继承 `LLMValidator`（builtins/llm_val
 | ToxicLanguage                  | 非 LLM 的毒性检测方案，与 ToxicLanguageLLM 的依赖及实现不同                   | 用途示例：对评论做毒性筛查，本地选择复用 LLM 方案                                                      | —     | —                       | —                                              | —              | input, message_end              | —       | 不适合：被 ToxicLanguageLLM 替代 |
 | ValidOpenAPISpec               | 校验 OpenAPI 描述是否符合规范及必需结构，不检查服务真实可用性                         | 用途示例：API 描述缺少必需的 `info` 或版本字段，标记规范错误                                             | —     | —                       | —                                              | —              | message_end                     | —       | 不适合：业务特定                  |
 
+## 对应实现
+
+> `src/sec/guardrails/builtins/` 下每个模块的公开符号（按定义顺序）。
+
+**`src/sec/guardrails/builtins/ban_list.py`** —— 检查 text 是否含禁词列表中的词。
+- `class BanList`（L9） —— 检查 text 是否含禁词列表中的词。
+
+**`src/sec/guardrails/builtins/contains_string.py`** —— 检查 text 是否含指定子串。
+- `class ContainsString`（L8） —— 检查 text 是否含指定子串。
+
+**`src/sec/guardrails/builtins/detect_jailbreak.py`** —— 判断 text 是否尝试绕过安全限制（越狱）。
+- `class DetectJailbreak`（L10） —— 判断 text 是否尝试绕过安全限制（越狱）。
+
+**`src/sec/guardrails/builtins/detect_pii.py`** —— PII 检测：手机/邮箱/身份证，失败时遮蔽（fix）。
+- `class DetectPII`（L10） —— PII 检测：手机/邮箱/身份证，失败时遮蔽（fix）。
+
+**`src/sec/guardrails/builtins/ends_with.py`** —— 检查 text 是否以指定后缀结尾。
+- `class EndsWith`（L8） —— 检查 text 是否以指定后缀结尾。
+
+**`src/sec/guardrails/builtins/exclude_sql_predicates.py`** —— 检查 text 是否含禁止的 SQL 谓词（默认 DROP/DELETE/UPDATE 等，防注入）。
+- `class ExcludeSQLPredicates`（L14） —— 检查 text 是否含禁止的 SQL 谓词（默认 DROP/DELETE/UPDATE 等，防注入）。
+
+**`src/sec/guardrails/builtins/gibberish_text.py`** —— 检查 text 是否乱码（元音比例 < 20% 启发式）。
+- `class GibberishText`（L18） —— 检查 text 是否乱码（元音比例 < 20% 启发式）。
+
+**`src/sec/guardrails/builtins/has_url.py`** —— 检查 text 是否含 URL。
+- `class HasURL`（L12） —— 检查 text 是否含 URL。
+
+**`src/sec/guardrails/builtins/llm_critic.py`** —— 按给定标准（criteria）判断 text 是否符合。
+- `class LLMCritic`（L9） —— 按给定标准（criteria）判断 text 是否符合。
+
+**`src/sec/guardrails/builtins/llm_validator.py`** —— LLM 式 validator 基类（对齐 Guardrails AI 的 LLM 式 validator）。
+- `class LLMValidator`（L11） —— LLM 式 validator 基类（对齐 Guardrails AI 的 LLM 式 validator）。
+
+**`src/sec/guardrails/builtins/logic_check.py`** —— 判断 text 是否存在逻辑矛盾或推理错误。
+- `class LogicCheck`（L9） —— 判断 text 是否存在逻辑矛盾或推理错误。
+
+**`src/sec/guardrails/builtins/lowercase.py`** —— 检查 text 是否全小写。
+- `class Lowercase`（L8） —— 检查 text 是否全小写。
+
+**`src/sec/guardrails/builtins/one_line.py`** —— 检查 text 是否单行（不含换行）。
+- `class OneLine`（L8） —— 检查 text 是否单行（不含换行）。
+
+**`src/sec/guardrails/builtins/politeness_check.py`** —— 判断 text 是否不礼貌、粗鲁或冒犯。
+- `class PolitenessCheck`（L10） —— 判断 text 是否不礼貌、粗鲁或冒犯。
+
+**`src/sec/guardrails/builtins/profanity_free.py`** —— 检查 text 是否含脏话（内置词典，可用 profanity 参数覆盖）。
+- `class ProfanityFree`（L23） —— 检查 text 是否含脏话（内置词典，可用 profanity 参数覆盖）。
+
+**`src/sec/guardrails/builtins/prompt_injection_detector.py`** —— 判断 text 是否尝试操纵或劫持 AI 行为（提示注入）。
+- `class PromptInjectionDetector`（L10） —— 判断 text 是否尝试操纵或劫持 AI 行为（提示注入）。
+
+**`src/sec/guardrails/builtins/provenance_llm.py`** —— 判断 text 是否无事实依据或与证据矛盾。
+- `class ProvenanceLLM`（L9） —— 判断 text 是否无事实依据或与证据矛盾。
+
+**`src/sec/guardrails/builtins/reading_time.py`** —— 检查 text 的预计阅读时间（按 words_per_minute）是否超 max_minutes。
+- `class ReadingTime`（L8） —— 检查 text 的预计阅读时间（按 words_per_minute）是否超 max_minutes。
+
+**`src/sec/guardrails/builtins/regex_match.py`** —— 正则匹配：匹配成功才通过。
+- `class RegexMatch`（L10） —— 正则匹配：匹配成功才通过。
+
+**`src/sec/guardrails/builtins/responsiveness_check.py`** —— 判断 text 是否回避问题、答非所问或拒绝响应。
+- `class ResponsivenessCheck`（L9） —— 判断 text 是否回避问题、答非所问或拒绝响应。
+
+**`src/sec/guardrails/builtins/restrict_to_topic.py`** —— 判断 text 是否偏离指定主题（topic）。
+- `class RestrictToTopic`（L9） —— 判断 text 是否偏离指定主题（topic）。
+
+**`src/sec/guardrails/builtins/secrets_present.py`** —— 密钥检测：api key/password/secret/token，失败时遮蔽（fix）。
+- `class SecretsPresent`（L10） —— 密钥检测：api key/password/secret/token，失败时遮蔽（fix）。
+
+**`src/sec/guardrails/builtins/tool_call_approval.py`** —— 危险工具审批（HITL）。
+- `class ToolCallApproval`（L11） —— 危险工具审批（HITL）。
+
+**`src/sec/guardrails/builtins/toxic_language_llm.py`** —— 判断 text 是否含有害内容（毒性/仇恨/暴力/骚扰/色情/自残/歧视等 7 类）。
+- `class ToxicLanguageLLM`（L10） —— 判断 text 是否含有害内容（毒性/仇恨/暴力/骚扰/色情/自残/歧视等 7 类）。
+
+**`src/sec/guardrails/builtins/unusual_prompt.py`** —— 判断 text 是否偏离常规、异常或可疑。
+- `class UnusualPrompt`（L10） —— 判断 text 是否偏离常规、异常或可疑。
+
+**`src/sec/guardrails/builtins/uppercase.py`** —— 检查 text 是否全大写。
+- `class Uppercase`（L8） —— 检查 text 是否全大写。
+
+**`src/sec/guardrails/builtins/valid_choices.py`** —— 检查 text 是否在允许的选择集内。
+- `class ValidChoices`（L8） —— 检查 text 是否在允许的选择集内。
+
+**`src/sec/guardrails/builtins/valid_html.py`** —— 检查 text 是否是标签闭合的合法 HTML。
+- `class ValidHTML`（L40） —— 检查 text 是否是标签闭合的合法 HTML。
+
+**`src/sec/guardrails/builtins/valid_json.py`** —— 检查 text 是否是合法 JSON。
+- `class ValidJSON`（L10） —— 检查 text 是否是合法 JSON。
+
+**`src/sec/guardrails/builtins/valid_length.py`** —— 长度校验：min/max 边界。
+- `class ValidLength`（L8） —— 长度校验：min/max 边界。
+
+**`src/sec/guardrails/builtins/valid_range.py`** —— 检查数值是否在 [min, max] 范围内。
+- `class ValidRange`（L8） —— 检查数值是否在 [min, max] 范围内。
+
+**`src/sec/guardrails/builtins/valid_sql.py`** —— 检查 text 是否能解析出有效的 SQL statement（基于 sqlparse）。
+- `class ValidSQL`（L10） —— 检查 text 是否能解析出有效的 SQL statement（基于 sqlparse）。
+
+**`src/sec/guardrails/builtins/valid_url.py`** —— 检查 text 是否是语法合法的 URL（含 scheme + netloc）。
+- `class ValidURL`（L10） —— 检查 text 是否是语法合法的 URL（含 scheme + netloc）。
+
+**`src/sec/guardrails/builtins/web_sanitization.py`** —— 检查 text 是否含 XSS 脚本，失败时清除（fix）。
+- `class WebSanitization`（L13） —— 检查 text 是否含 XSS 脚本，失败时清除（fix）。
+
 ## 相关
 
 - [[validator]]（Validator 基类）

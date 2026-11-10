@@ -91,6 +91,16 @@ def new_span_id() -> str:
 | **pi coding agent** | session ID 用 UUIDv7（如 `01a17617-4190-77a0-a20f-04b972ae05b7`） |
 | **uuid-utils** | Rust 实现、API 兼容标准库、自带 uuid7 |
 
+## 对应实现
+
+> `src/sec/utils/id.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 13 | `def new_id` | 业务实体 ID：UUIDv7（时间有序），32 hex。 |
+| 21 | `def new_trace_id` | trace ID：UUIDv4（随机），32 hex，W3C trace_id 兼容。 |
+| 29 | `def new_span_id` | span ID：UUIDv4 截 16 hex（64 bit 全随机），符合 OTel span_id 规范。 |
+
 ## 相关
 
 - [[session]]（session.id / SessionEntry.id 用 v7）

@@ -149,6 +149,16 @@ Prometheus exposition format + `/metrics` 端点属 P2-9（OTel / Langfuse / Gra
 
 互补，不重复。
 
+## 对应实现
+
+> `src/sec/observability/metrics.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 55 | `class CounterValue` | 单调递增计数。 |
+| 64 | `class HistogramValue` | 分布统计（计数 / 总和 / 均值 / 桶近似分位数）。 |
+| 83 | `class MetricsRegistry` | 内存指标注册表（单事件循环内使用，非线程安全）。 |
+
 ## 相关
 
 - [[hooks]]（事件数据源）

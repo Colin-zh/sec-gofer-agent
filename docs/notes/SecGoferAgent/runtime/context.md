@@ -179,6 +179,24 @@ loop（每 turn）
    └── ContextManager.compact()    → 树操作（调 session + summarizer）
 ```
 
+## 对应实现
+
+> `src/sec/runtime/context.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 31 | `class TokenEstimator` | 可插拔 token 估算。 |
+| 39 | `class CharCountEstimator` | 字符数估算（P2：中文系数，后置接 tokenizer 精确计数）。 |
+| 64 | `class PressureDecision` | 压力评估结果。 |
+| 71 | `class ContextBudget` | 三级压力决策：allow（正常）/ compact（压缩）/ request_final（收尾）。 |
+| 99 | `class SummaryResult` | 摘要结果（含 usage，计入会话 totals）。 |
+| 106 | `class Summarizer` | 压缩摘要（依赖倒置，context 不直接依赖 llm）。 |
+| 116 | `class TruncatingSummarizer` | 截断式摘要（默认，不调模型）：拼接近期消息文本。 |
+| 150 | `class LlmSummarizer` | 模型摘要（P2）：调 LLM 生成结构化摘要，工具结果截断，迭代摘要。 |
+| 195 | `class ContextFragment` | 可渲染的行为上下文快照；context 不依赖具体资源来源。 |
+| 202 | `class CompactResult` | 压缩结果（树层面）。 |
+| 212 | `class ContextManager` | 上下文管理门面：估算 / 评估 / 组装 / 压缩。 |
+
 ## 相关
 
 - [[runtime/loop]]（谁调 assemble / evaluate / compact）

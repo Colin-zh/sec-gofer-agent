@@ -101,6 +101,21 @@ async with McpClient.stdio(...) as client:
 | **OpenAI Agents SDK** | `agents/mcp/` 独立子包 + `MCPServerStdio` 生命周期 | 我们用 `async with`，它用 close 回调 |
 | **pi** | MCP 工具统一映射进 ToolRegistry | 一致 |
 
+## 对应实现
+
+> `src/sec/tools/mcp/` 下每个模块的公开符号（按定义顺序）。
+
+**`src/sec/tools/mcp/bridge.py`** —— 一次 MCP 工具调用的结果（已归一化成文本）。
+- `class McpCallResult`（L27） —— 一次 MCP 工具调用的结果（已归一化成文本）。
+- `def tool_from_mcp`（L75） —— 把一个 MCP 工具描述映射成 `sec.tools.Tool`。
+
+**`src/sec/tools/mcp/client.py`** —— MCP 连接的显式失败（未连接 / server 返回错误 / 协议不兼容）。
+- `class McpError`（L59） —— MCP 连接的显式失败（未连接 / server 返回错误 / 协议不兼容）。
+- `class OutcomeUnknownError`（L63） —— 请求**可能已在远端执行**，但本地没拿到结果（超时 / 传输中断）。
+- `class CatalogDriftError`（L71） —— 工具目录在连接刷新后变了，旧 `Tool` 的参数 schema 可能已不匹配。
+- `class ToolCatalog`（L76） —— 一次连接期的工具目录快照。
+- `class McpClient`（L99） —— **连向**某个 MCP server 的客户端句柄。
+
 ## 相关
 
 - [[tools/tool]]（`ToolSpec` / `ToolAnnotations` / `ToolExecutor`）

@@ -111,6 +111,18 @@ RAGAS 的做法：从答案反推 3 个问题 → 与原 task 比相似度。
 | **DeepEval** | G-Eval 的 criteria / steps 二选一 | token 概率加权（provider 不支持） |
 | **RAGAS** | faithfulness 的 claim 拆分、answer_relevancy 的「反推问题」 | 纯函数式（无阈值/原因） |
 
+## 对应实现
+
+> `src/sec/evaluation/judges.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 63 | `class GEval` | 按自然语言标准打分（DeepEval 的 G-Eval 思路）。 |
+| 124 | `class Faithfulness` | 输出的每个 claim 是否被检索到的上下文支持。 |
+| 207 | `class AnswerRelevancy` | 从答案反推问题，与原 task 的语义相似度（RAGAS 做法）。 |
+| 296 | `class ContextPrecision` | 检索到的 chunk 里，**相关的**是否排在前面（类似 MAP@k）。 |
+| 369 | `class ContextRecall` | `case.context`（goldens）里的每个 claim 是否出现在实际检索里。 |
+
 ## 相关
 
 - [[evaluation/metric]]（协议与 `MetricResult`）

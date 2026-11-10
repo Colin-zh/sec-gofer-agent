@@ -7,7 +7,9 @@ tags: [memory, design]
 
 > 对应源码：`src/sec/cognition/store.py`
 
-**迁移基线，不是新的通用 MemoryStore。** 目标移除这个跨领域继承入口：共有召回原语归 [[retrieval/检索总览]] 与 [[storage/存储总览]]，写入和去重语义分别归 [[cognition/memory/记忆总览]]、[[cognition/knowledge/知识总览]]。下文保留当前实现解释；迁移必须保持 scope、corpus 过滤及事务行为。
+**这是过渡性的基类，不是通用 `MemoryStore`。** 它只收敛「存储引用 + 预计算向量 +
+只读召回」这三件 [[cognition/memory/semantic]] / [[cognition/memory/episodic]] / [[cognition/knowledge/知识总览]]
+都需要的事；写入与去重语义仍在各自的子包。新增功能不要再继承它。
 
 ## 职责（先看这个）
 
@@ -74,6 +76,14 @@ class VectorStoreBacked:
 | `prepare(content)`（预计算向量） | `_to_entry` / `_to_record`（metadata → 对象） |
 
 **理由**：`add`/`search`/`add_prepared` 的「字段映射」是各 store 的差异——[[semantic]] 的 `source/subject/confidence` vs [[episodic]] 的 `session_id/entry_id/kind`，无法统一抽象。基类只收敛「完全相同的通用逻辑」（存储引用 + 预计算向量），避免「过度抽象」。
+
+## 对应实现
+
+> `src/sec/cognition/store.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `class VectorStoreBacked` | 基于 VectorStore 的 store 基类（semantic/episodic/knowledge 复用）。 |
 
 ## 相关
 

@@ -304,6 +304,20 @@ def dominates(a: CostProfile, b: CostProfile) -> bool:
 | **HELM** | 多维成本/效率指标并列报告，不合并成单分数 | 静态 benchmark 定位 |
 | **EleutherAI lm-eval-harness** | 抗扰动与置信区间（`--num_fewshot` 多次采样） | 只面向静态模型，无 agent 概念 |
 
+## 对应实现
+
+> `src/sec/evaluation/metric.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 35 | `class Diagnosis` | 「为什么没通过」的机读版本 —— 三段各有一个消费者。 |
+| 51 | `class MetricResult` | 一个指标在一个用例上的判定。 |
+| 70 | `class Metric` | 指标协议：结构化满足即可，不必继承。 |
+| 85 | `class ExactMatch` | 输出 == 期望（可选归一化空白与大小写）。 |
+| 117 | `class Contains` | 输出包含**全部**关键片段。 |
+| 151 | `class Regex` | 输出匹配正则（`search`，不要求整串匹配）。 |
+| 173 | `class ToolCall` | 工具调用集合是否符合期望。 |
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）

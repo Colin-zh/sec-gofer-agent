@@ -156,6 +156,19 @@ class SkillPackage(Protocol):
 | 技能正文的增量更新（已加载的追加而非重复） | ❌ |
 | 二进制资源（图片 / PDF） | ❌ `read_text` 会抛 UnicodeDecodeError |
 
+## 对应实现
+
+> `src/sec/tools/builtins/skill.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 22 | `class SkillMeta` | 技能元数据的最小契约（`Skill` 满足）。 |
+| 36 | `class SkillBlock` | 技能正文的最小契约（`ProceduralBlock` 满足）。 |
+| 44 | `class SkillPackage` | 最小附带能力：技能包根目录（第三层资源读取用）。 |
+| 51 | `class SkillProvider` | 技能来源的最小契约（`SkillSource` 满足）。 |
+| 63 | `def make_skill_tool` | 构造「按需加载技能正文」的工具，让模型自己决定用哪个技能。 |
+| 129 | `def make_skill_resource_tool` | 构造「读取技能包内资源」的工具（渐进式披露的第三层）。 |
+
 ## 相关
 
 - [[cognition/procedural/skills/技能总览]] —— 技能模型与三层结构

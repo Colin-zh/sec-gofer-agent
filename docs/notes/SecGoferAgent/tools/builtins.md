@@ -97,6 +97,39 @@ def read(path: str, offset: int = 1, limit: int = 2000) -> str:
 | --- | --- |
 | **pi**（开源） | 内置工具集（read/write/edit/grep/find/ls/bash）、工具注解与审批 |
 
+## 对应实现
+
+> `src/sec/tools/builtins/` 下每个模块的公开符号（按定义顺序）。
+
+**`src/sec/tools/builtins/bash.py`** —— 执行 shell 命令，返回合并的 stdout + stderr（可能截断）。
+- `def bash`（L11） —— 执行 shell 命令，返回合并的 stdout + stderr（可能截断）。
+
+**`src/sec/tools/builtins/edit.py`** —— 把文件中的 old_text 精确替换为 new_text（old_text 必须唯一出现）。
+- `def edit`（L11） —— 把文件中的 old_text 精确替换为 new_text（old_text 必须唯一出现）。
+
+**`src/sec/tools/builtins/find.py`** —— 按 glob 模式查找文件（如 '*.py'、'**/*.json'），返回最多 limit 条路径。
+- `def find`（L12） —— 按 glob 模式查找文件（如 '*.py'、'**/*.json'），返回最多 limit 条路径。
+
+**`src/sec/tools/builtins/grep.py`** —— 在 path 下递归搜索 pattern（正则或字面量）。
+- `def grep`（L13） —— 在 path 下递归搜索 pattern（正则或字面量）。
+
+**`src/sec/tools/builtins/ls.py`** —— 列目录条目（按名排序），返回最多 limit 条。
+- `def ls`（L11） —— 列目录条目（按名排序），返回最多 limit 条。
+
+**`src/sec/tools/builtins/read.py`** —— 读文件内容。offset 为起始行号（1-indexed），limit 为最大行数。
+- `def read`（L11） —— 读文件内容。offset 为起始行号（1-indexed），limit 为最大行数。
+
+**`src/sec/tools/builtins/skill.py`** —— 技能元数据的最小契约（`Skill` 满足）。
+- `class SkillMeta`（L22） —— 技能元数据的最小契约（`Skill` 满足）。
+- `class SkillBlock`（L36） —— 技能正文的最小契约（`ProceduralBlock` 满足）。
+- `class SkillPackage`（L44） —— 最小附带能力：技能包根目录（第三层资源读取用）。
+- `class SkillProvider`（L51） —— 技能来源的最小契约（`SkillSource` 满足）。
+- `def make_skill_tool`（L63） —— 构造「按需加载技能正文」的工具，让模型自己决定用哪个技能。
+- `def make_skill_resource_tool`（L129） —— 构造「读取技能包内资源」的工具（渐进式披露的第三层）。
+
+**`src/sec/tools/builtins/write.py`** —— 写内容到文件，自动创建父目录。
+- `def write`（L11） —— 写内容到文件，自动创建父目录。
+
 ## 相关
 
 - [[tool]]（@tool 装饰器 + ToolAnnotations）

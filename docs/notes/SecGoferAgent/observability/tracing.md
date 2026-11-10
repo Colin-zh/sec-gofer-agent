@@ -273,6 +273,18 @@ async def span(
 | **OpenAI Agents SDK** | `trace()` / `span()` 用户 API + `trace_include_sensitive_data` |
 | **sleuth** | 观测数据随消息落盘，可回放（P2-10 目标） |
 
+## 对应实现
+
+> `src/sec/observability/tracing.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 30 | `class Span` | 一个时间区间（trace 树节点）。 |
+| 65 | `class TraceRecorder` | 事件对配对器：start/end 事件 → span 树（单 recorder 对应一次 run）。 |
+| 343 | `def bind_bus` | 把 bus 绑定到当前协程上下文（runner 在 run 内调用）。 |
+| 362 | `def current_bus` | 当前 run 的 bus（不在 run 内时为 None）。 |
+| 442 | `def span` | 给业务代码打点（显式 bus 或当前 run 的 bus）。 |
+
 ## 相关
 
 - [[hooks]]（事件数据源：`span_start`/`span_end`）

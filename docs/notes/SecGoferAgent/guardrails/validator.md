@@ -68,6 +68,15 @@ class Validator:
 
 > 空 `use_cases` = 通用（不限定用例）；按维度选择 validator 的查询能力后置。
 
+## 对应实现
+
+> `src/sec/guardrails/validator.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 35 | `class ValidationResult` | 校验结果（失败时带建议动作 on_fail）。 |
+| 44 | `class Validator` | validator 基类（对齐 Guardrails AI 的 validator_base.Validator）。 |
+
 ## 相关
 
 - [[guard]]（组合 validator）

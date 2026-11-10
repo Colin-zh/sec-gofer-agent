@@ -106,6 +106,16 @@ class Memory:
 | `api.py` | 355 行（门面 + 契约混在一起） | 338 行（只有 `Memory`） |
 | 契约可独立引用 | ❌ 要 import 门面 | ✅ `from ...memory.maintenance import MaintenanceResult` |
 
+## 对应实现
+
+> `src/sec/cognition/memory/maintenance.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 18 | `class MaintenanceTurnResult` | 单个完整 turn 已提交的索引和整理明细。 |
+| 28 | `class MaintenanceResult` | 本次维护的来源范围、已提交结果与显式失败信息。 |
+| 40 | `class MemoryMaintenanceError` | 维护中止；result 保留此前成功提交的 turn，cause 保留原异常。 |
+
 ## 相关
 
 - [[cognition/memory/api]]（`Memory.maintain` 执行）

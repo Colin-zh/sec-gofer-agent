@@ -174,6 +174,19 @@ agent.hooks → from sec.observability import get_logger   （旧写法，已成
 **`observability/__init__.py` 不再 re-export 日志组件**——日志只有 `sec.utils.logging` 一个入口
 （`from sec.observability import get_logger` 已移除，避免「同一能力两个入口」）。
 
+## 对应实现
+
+> `src/sec/utils/logging.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 21 | `def bind` | 注入结构化上下文字段（如 session_id=..., trace_id=...），协程安全。 |
+| 26 | `def unbind` | 清空上下文字段。 |
+| 31 | `class JsonFormatter` | 结构化 JSON 输出：时间 / 级别 / logger / 消息 / 上下文字段 / 事件字段 / 异常。 |
+| 48 | `class RedactFilter` | 脱敏过滤器：在 formatter 前遮蔽敏感字段（双保险）。 |
+| 57 | `def get_logger` | 返回带结构化输出 + 脱敏的 logger（幂等，不重复加 handler）。 |
+| 75 | `def configure` | 设置 sec 命名空间的日志级别（默认 INFO）。 |
+
 ## 相关
 
 - [[hooks]]（事件源：统一日志 sink 的数据来源）

@@ -220,6 +220,15 @@ CoALA 只规定**职责分类**，不规定包结构。我们让 memory / knowle
 | `Cognition` 级别的统一 `clear`（含 knowledge / procedural） | ❌ 只转发 memory 的 `clear` |
 | 检索结果缓存 | ❌ 每次 run 都查 |
 
+## 对应实现
+
+> `src/sec/cognition/api.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 48 | `class Cognition` | 认知门面：把「事实记忆 + 知识 + 程序记忆」当一个整体用。 |
+| 278 | `def as_skill_source` | 把「目录路径」或 `SkillSource` 统一成 `SkillSource`。 |
+
 ## 相关
 
 - [[cognition/memory/api]] —— 事实记忆（写 / 冲突 / 维护）

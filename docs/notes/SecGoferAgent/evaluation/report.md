@@ -203,6 +203,18 @@ def judge(a: Harness, b: Harness, *, bounds: HarnessBounds) -> DiffVerdict:
 | 历史趋势 / 基线管理 | ❌ 平台侧（`diff` 只比两份报告） |
 | 按 `metadata` 分组统计（category / tag） | ⏸ P1（`metadata` 已经是 dict，实现成本低） |
 
+## 对应实现
+
+> `src/sec/evaluation/report.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 21 | `class CaseEvaluation` | 一个用例的全部指标判定。 |
+| 40 | `class EvaluationReport` | 一次评估的完整结果。 |
+| 122 | `class Candidate` | 一版配置 + 它的评估结果（可序列化 → 能存能比）。 |
+| 132 | `class ReportDiff` | 两版报告的差异。 |
+| 168 | `def diff` | 比较两份报告（只看两版都有的指标）。 |
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）

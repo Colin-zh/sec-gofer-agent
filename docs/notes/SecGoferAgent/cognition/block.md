@@ -43,6 +43,16 @@ skills/            procedural/
 （产出 skill 块）    （产出 rule / preference 块）
 ```
 
+## 对应实现
+
+> `src/sec/cognition/block.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 29 | `class HasUserId` | 只要求 `user_id` 的上下文协议（`ProceduralContext` 结构性满足）。 |
+| 39 | `def validate_repository_scope` | 平台级放行；用户级仓库必须与运行身份匹配。 |
+| 48 | `class ProceduralBlock` | 一次加载的完整正文快照，不复制辅助脚本或执行它们。 |
+
 ## 相关
 
 - [[cognition/procedural/skills/技能总览]]

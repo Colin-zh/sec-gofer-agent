@@ -146,6 +146,16 @@ Memory.retrieve()
 | 跨会话的「事件序列」推理 | ❌ 只做相似度检索 |
 | 实体追踪（谁在何时做了什么） | ❌ 无结构化事件模型 |
 
+## 对应实现
+
+> `src/sec/cognition/memory/episodic.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 18 | `class EpisodicRecord` | 情景记忆（事件记录）。 |
+| 32 | `class EpisodicHit` | 检索命中的事件。 |
+| 40 | `class EpisodicStore` | 情景记忆存储（只建索引，原始消息仍存 [[session]] 树）。 |
+
 ## 相关
 
 - [[cognition/memory/api]]（`Memory` 门面）

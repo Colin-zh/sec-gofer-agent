@@ -205,6 +205,20 @@ class SessionTotals:
   内部维护流程的 `store.load(session.id)` 传 `None` 跳过重复检查。
 - **内存后端**：`_compute_totals(entries)` 现算（无 DB）。
 
+## 对应实现
+
+> `src/sec/storage/session_store.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class SessionEntry` | 会话树节点。 |
+| 47 | `class SessionSnapshot` | 会话树快照（加载结果）。 |
+| 129 | `class SessionStoreProtocol` | 会话存储抽象协议。 |
+| 220 | `class SessionStore` | 门面：统一入口，按 backend 委托给具体实现。 |
+| 341 | `class DatabaseSessionStore` | SQLAlchemy 实现（生产，落盘，多实例共享）。 |
+| 665 | `class InMemorySessionStore` | 内存实现（测试/单机，快）。 |
+| 805 | `def create_store` | 从 Settings 创建会话存储（向后兼容的别名）。 |
+
 ## 相关
 
 - [[models]]（表结构：messages.parent_id + sessions.active_leaf_id）

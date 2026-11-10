@@ -92,6 +92,14 @@ UserProfile("profiles/USER.md", user_id="alice")      # 显式绑定
 | 偏好冲突检测（两份文件说反话） | ❌ 都注入，靠 prompt 排序 |
 | 由 `Memory` 自动生成 `USER.md` | ❌ 当前只有 `ProceduralMaintainer` 能写，且需要显式配置 |
 
+## 对应实现
+
+> `src/sec/cognition/procedural/user_profile.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 24 | `class UserProfile` | 显式配置 USER.md 路径；可绑定用户，避免跨用户加载。 |
+
 ## 相关
 
 - [[cognition/procedural/repository]]（仓库解析底座）

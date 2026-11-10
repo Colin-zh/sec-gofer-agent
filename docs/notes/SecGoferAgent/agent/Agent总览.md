@@ -61,6 +61,29 @@ RuntimeRunner 接收 AgentDefinition 或代码 Agent，以及宿主服务与身�
 
 这些未决项不通过示例默认值自动定案。它们不阻止第一步实现纯声明校验，但在运行装配前必须有明确契约。
 
+## 对应实现
+
+> `src/sec/agent/` 下每个模块的公开符号（按定义顺序）。
+
+**`src/sec/agent/agent.py`** —— Agent 名片：我是谁、我能做什么、我能转给谁。不含任何运行时配置。
+- `class Agent`（L69） —— Agent 名片：我是谁、我能做什么、我能转给谁。不含任何运行时配置。
+
+**`src/sec/agent/bindings.py`** —— 版本选择：固定版本（exact）或最新已发布（latest_published）。
+- `class RevisionSelector`（L38） —— 版本选择：固定版本（exact）或最新已发布（latest_published）。
+- `class ResourceRef`（L57） —— 稳定资源引用：`namespace + resource_id`。
+- `class ToolBinding`（L89） —— 绑定一个工具；`alias` 是模型可见名字（可重命名资源）。
+- `class SkillBinding`（L102） —— 绑定一个技能。
+- `class KnowledgeBinding`（L123） —— 绑定一个知识库语料库（→ 检索时的 `corpora`）。
+- `class HandoffBinding`（L137） —— 绑定一个交接目标（按 `alias` 引用另一个 AgentDefinition）。
+- `class AgentBindings`（L151） —— 一个 Agent 的全部资源选择。
+
+**`src/sec/agent/definition.py`** —— 记忆使用策略：能力请求（enabled）与收窄（disabled），都不授予权限。
+- `class MemoryUsePolicy`（L61） —— 记忆使用策略：能力请求（enabled）与收窄（disabled），都不授予权限。
+- `class CompactionPolicy`（L76） —— 上下文压缩策略（`None` = 继承宿主默认）。
+- `class RuntimePolicy`（L84） —— 运行预算与策略 —— **属于 agent 的属性**，不是每次调用的参数。
+- `class AgentPolicy`（L103） —— Agent 的能力策略：记忆使用 + 工具面收窄。
+- `class AgentDefinition`（L112） —— Agent 的可序列化定义：稳定身份 + 指令 + 资源绑定 + 策略。
+
 ## 相关
 
 - [[runtime/运行总览]]（当前源码路径）

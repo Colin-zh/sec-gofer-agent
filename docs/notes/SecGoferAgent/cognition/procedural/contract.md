@@ -177,6 +177,16 @@ ProceduralContext(workspace=Path("/repo"), related_paths=(Path("src/a.py"),))
 
 **为什么**：仓库可以在任何位置；用相对路径让配置可移植。
 
+## 对应实现
+
+> `src/sec/cognition/procedural/contract.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 29 | `class ProceduralContext` | 调用方指定的适用范围；相对相关路径以 workspace 为基准。 |
+| 41 | `class ProceduralSource` | 加载当前范围适用的行为规则，不依赖事实记忆检索 gate。 |
+| 58 | `class ProceduralSnapshot` | 一轮的加载快照；内层模型/工具循环复用，不写入会话历史。 |
+
 ## 相关
 
 - [[cognition/procedural/程序记忆总览]]（谁消费 context）

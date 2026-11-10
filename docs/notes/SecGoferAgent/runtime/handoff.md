@@ -270,6 +270,76 @@ definition，宿主自己 `assemble` 过）。SDK 不替宿主决定「目标的
    10 步内收敛不了 → `final` 为空。
    **交接目标该显式收窄**（`read_only=True` 或只给必要工具）。
 
+## 对应实现
+
+> `src/sec/runtime/signals.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 24 | `class HandoffRecord` | 一次**已完成**的交接事实：只有名字，可 `asdict()` / `json.dumps()`。 |
+| 44 | `class HandoffRequest` | 一次**运行中**的交接意图：持有目标 Agent，供 runner 立刻换 agent。 |
+| 74 | `class HandoffSignal` | 交接信号：从工具执行器抛到 ``dispatch_tools``。 |
+
+---
+## 对应实现
+
+> `src/sec/runtime/handoff_tools.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 26 | `def handoff_tool_name` | `billing` → `transfer_to_billing`。 |
+| 52 | `def handoff_tool` | 生成「把对话交给 target」的工具。 |
+| 100 | `def handoff_tools` | 为一个 Agent 的 `handoffs` 生成全部交接工具（`Agent.registry()` 调用）。 |
+
+---
+## 对应实现
+
+> `src/sec/runtime/dispatch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class DispatchOutcome` | 一次工具分派的**完整**产物。 |
+| 47 | `async def dispatch_tools` | 执行 assistant 要求的全部工具，返回完整的 tool_result 表。 |
+
+## 对应实现
+
+> `src/sec/runtime/handoff_tools.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 26 | `def handoff_tool_name` | `billing` → `transfer_to_billing`。 |
+| 52 | `def handoff_tool` | 生成「把对话交给 target」的工具。 |
+| 100 | `def handoff_tools` | 为一个 Agent 的 `handoffs` 生成全部交接工具（`Agent.registry()` 调用）。 |
+
+---
+## 对应实现
+
+> `src/sec/runtime/dispatch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class DispatchOutcome` | 一次工具分派的**完整**产物。 |
+| 47 | `async def dispatch_tools` | 执行 assistant 要求的全部工具，返回完整的 tool_result 表。 |
+
+## 对应实现
+
+> `src/sec/runtime/handoff_tools.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 26 | `def handoff_tool_name` | `billing` → `transfer_to_billing`。 |
+| 52 | `def handoff_tool` | 生成「把对话交给 target」的工具。 |
+| 100 | `def handoff_tools` | 为一个 Agent 的 `handoffs` 生成全部交接工具（`Agent.registry()` 调用）。 |
+
+---
+## 对应实现
+
+> `src/sec/runtime/dispatch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class DispatchOutcome` | 一次工具分派的**完整**产物。 |
+| 47 | `async def dispatch_tools` | 执行 assistant 要求的全部工具，返回完整的 tool_result 表。 |
 ## 相关
 
 - [[orchestration/subagent]]（委托并回收，本质相反）

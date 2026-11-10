@@ -104,6 +104,15 @@ def checked_path(path, root, *, label) -> Path:
 | 二进制文件检测 | ❌ `read_text` 遇到二进制会抛 UnicodeDecodeError |
 | 软链接白名单 | ❌ 一律 resolve，不在根内就拒 |
 
+## 对应实现
+
+> `src/sec/utils/paths.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 10 | `class PathEscapeError` | 请求的路径逃出了允许的根目录。 |
+| 14 | `def checked_path` | 解析并校验 `path` 落在 `root` 内，返回解析后的绝对路径。 |
+
 ## 相关
 
 - [[cognition/procedural/skills/package]] —— 技能包的 `SKILL.md` / 资源路径校验

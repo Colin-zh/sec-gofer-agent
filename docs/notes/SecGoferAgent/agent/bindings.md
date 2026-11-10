@@ -112,6 +112,20 @@ Handoff 用引用表达有向边，不能无限递归展开对象图。解析器
 - Handoff 图有环时解析可终止，转交超预算时明确失败。
 - 不含任何平台对象的 bindings 可 JSON 往返；解析结果独立放在 manifest/runtime 实例中。
 
+## 对应实现
+
+> `src/sec/agent/bindings.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 38 | `class RevisionSelector` | 版本选择：固定版本（exact）或最新已发布（latest_published）。 |
+| 57 | `class ResourceRef` | 稳定资源引用：`namespace + resource_id`。 |
+| 89 | `class ToolBinding` | 绑定一个工具；`alias` 是模型可见名字（可重命名资源）。 |
+| 102 | `class SkillBinding` | 绑定一个技能。 |
+| 123 | `class KnowledgeBinding` | 绑定一个知识库语料库（→ 检索时的 `corpora`）。 |
+| 137 | `class HandoffBinding` | 绑定一个交接目标（按 `alias` 引用另一个 AgentDefinition）。 |
+| 151 | `class AgentBindings` | 一个 Agent 的全部资源选择。 |
+
 ## 相关
 
 - [[agent/Agent总览]]

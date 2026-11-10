@@ -112,6 +112,15 @@ async with McpClient.stdio(...) as client:
 | 二进制/多模态内容透传 | ❌ 只给占位符 |
 | 工具级超时（现在只有 server 级默认） | ❌ `tool_from_mcp(timeout=)` 参数暂未生效 |
 
+## 对应实现
+
+> `src/sec/tools/mcp/bridge.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 27 | `class McpCallResult` | 一次 MCP 工具调用的结果（已归一化成文本）。 |
+| 75 | `def tool_from_mcp` | 把一个 MCP 工具描述映射成 `sec.tools.Tool`。 |
+
 ## 相关
 
 - [[tools/mcp/client]]（`McpClient`）

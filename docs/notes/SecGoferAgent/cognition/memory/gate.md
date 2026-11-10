@@ -187,6 +187,16 @@ hits = await self._retriever.retrieve(decision.query, ...)
 | 门控结果缓存 | ❌ 每 turn 都调 |
 | 上下文压缩后再喂门控 | ❌ 只按条数+字符截断，不做摘要 |
 
+## 对应实现
+
+> `src/sec/cognition/memory/gate.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 35 | `class MemoryGateDecision` | 读方向门控决策。 |
+| 43 | `class WriteGateDecision` | 写方向门控决策（新颖性评估）。 |
+| 51 | `class MemoryGate` | 门控：判断要不要检索 + 提炼 query（失败降级为检索，不漏）。 |
+
 ## 相关
 
 - [[cognition/memory/api]]（`Memory.retrieve` 调门控）

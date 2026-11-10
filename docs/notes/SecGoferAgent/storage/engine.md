@@ -53,6 +53,14 @@ class Database:
 
 本设计用 SQLAlchemy 异步引擎，暂不引入 LangChain 式的存储抽象（P2 只有一种后端）。
 
+## 对应实现
+
+> `src/sec/storage/engine.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 24 | `class Database` | 数据库大门：异步引擎 + 建表 + 会话 + 关闭。 |
+
 ## 相关
 
 - [[settings]]（database_url 来源）

@@ -164,6 +164,14 @@ def _to_chunk(hit: VectorHit) -> KnowledgeChunk:
 所以检索必须和记忆统一（gate 门控 + 跨源融合 + 来源加权）。
 独立检索入口的框架通常把知识当「另一个数据库」。
 
+## 对应实现
+
+> `src/sec/cognition/knowledge/api.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 23 | `class Knowledge` | 知识门面（静态知识，录入分路径 ingestion）。 |
+
 ## 相关
 
 - [[cognition/knowledge/models]]（`Document` / `KnowledgeChunk`）

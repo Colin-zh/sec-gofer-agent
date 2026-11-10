@@ -60,6 +60,14 @@ Turn.from_assembled(assemble(definition, resolver=...), task)
 | `Turn` 直接持有 `AssembledRun`（而非拆字段） | ⏸ 编程式 `Agent` 造不出 `AssembledRun`（缺 definition），拆字段是双轨下的最小公约数 |
 | `skill_pins`（技能 revision） | ⏸ 字段已留，声明式路径尚未填 |
 
+## 对应实现
+
+> `src/sec/runtime/turn.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 33 | `class Turn` | 当前这一轮「是谁、要干什么」。 |
+
 ## 相关
 
 - [[runtime/runner]]（维护 `Turn` 的循环）

@@ -66,6 +66,14 @@ class IsolatedExecutor:
 5. 进程终止后对本地文件/模拟远端副作用不宣称回滚；权限仍遵循运行用户边界。
 6. repeated `close()` 不泄露进程、任务或 IPC 资源；退出码和队列错误可诊断。
 
+## 对应实现
+
+> `src/sec/tools/isolated.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 95 | `class IsolatedExecutor` | 子进程执行器：可 terminate，事件回传父进程。 |
+
 ## 相关
 
 - [[tools/executor]]

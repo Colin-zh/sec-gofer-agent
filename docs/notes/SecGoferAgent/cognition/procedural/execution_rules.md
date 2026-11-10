@@ -117,6 +117,14 @@ if not self.applies(context):     # 先判要不要
 | 规则的版本冲突检测 | ❌ 多版本共存时都注入 |
 | `RuleBlock` / `RuleSource`（目标命名） | ❌ 当前是 `ProceduralBlock` / `ExecutionRules` |
 
+## 对应实现
+
+> `src/sec/cognition/procedural/execution_rules.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 25 | `class ExecutionRules` | 调用方配置的可信规则；可限制工作区和相关路径子树。 |
+
 ## 相关
 
 - [[cognition/procedural/repository]]（仓库解析底座）

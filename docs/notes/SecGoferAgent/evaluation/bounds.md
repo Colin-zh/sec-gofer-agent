@@ -387,6 +387,18 @@ def dominates(a: CostProfile, b: CostProfile) -> bool:
 | **DeepEval** | 指标阈值独立于指标实现 | 无边界概念（它是评测库，不是优化器） |
 | **RAGAS** | faithfulness 用于区分「真的答对」与「抄到答案」 | 无成本维度 |
 
+## 对应实现
+
+> `src/sec/evaluation/bounds.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 77 | `class HarnessBounds` | RSI 的实验边界。默认值 = 「安全且有效」的最小集合。 |
+| 101 | `class Perturbation` | 保持语义不变的扰动（抗偏差测试，**不是**改题）。 |
+| 111 | `class EvalConfig` | 一次评估的固定条件。**RSI 不可修改本对象**。 |
+| 130 | `class DiffVerdict` | 两版定义的改动是否可以进搜索。 |
+| 137 | `def check_diff` | 三态判定：只有 mutable 变化才允许 accept。 |
+
 ## 相关
 
 - [[evaluation/harness]]（被比较的对象）

@@ -196,6 +196,14 @@ as_tool(researcher, settings=s, read_only=True)   # 多个只读委托会 asynci
   handoff 工具时会反向 import `orchestration.handoff`，顶层引入会成环。
 - `is_enabled` 与上游一致：**只拦执行、不从 schema 移除**（有测试断言「schema 里仍可见」）。
 
+## 对应实现
+
+> `src/sec/orchestration/subagent.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 44 | `def as_tool` | 把一个 `Agent` 包成 `Tool`。 |
+
 ## 相关
 
 - [[runtime/handoff]]（控制权转移，本质相反）

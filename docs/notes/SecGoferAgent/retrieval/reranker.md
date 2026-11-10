@@ -43,6 +43,16 @@ class CrossEncoderReranker:
 
 **选择 B（后置）**。P3 向量检索够用（Identity）；精度不够时加 Reranker，粗召回 + 精排。
 
+## 对应实现
+
+> `src/sec/retrieval/reranker.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 8 | `class IdentityReranker` | 原样返回（不重排）。 |
+| 15 | `class LlmReranker` | 后置：LLM 逐对打分重排（精确，但慢，只对 top K）。 |
+| 19 | `class CrossEncoderReranker` | 后置：Cross-Encoder 模型打分（比 LLM 快，比向量精确）。 |
+
 ## 相关
 
 - [[vector_store]]（粗召回）

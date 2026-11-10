@@ -117,7 +117,17 @@ class PendingApproval:
 
 ## 目标迁移边界
 
-目标 Runtime `RunState` 持有 durable Run 的控制阶段、活动 Agent、turn/step 与预算；同一 Run 恢复时保留 identity，并新建 attempt。RunStore 负责状态持久化与 fencing。Session 继续保存原始消息树和历史分支。当前 `SessionStatus` 只作为迁移前兼容字段，不是 durable action log，也不提供 lease/CAS 的 Run 恢复保证。非法旧状态仍应显式报错，不可静默映射为目标状态。
+「跑到哪」由 session 树隐含（每条消息 append 落盘），**没有**独立的 `RunState`；同一 Run 恢复时保留 identity，并新建 attempt。RunStore 负责状态持久化与 fencing。Session 继续保存原始消息树和历史分支。当前 `SessionStatus` 只作为迁移前兼容字段，不是 durable action log，也不提供 lease/CAS 的 Run 恢复保证。非法旧状态仍应显式报错，不可静默映射为目标状态。
+
+## 对应实现
+
+> `src/sec/session/state.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 14 | `class PendingApproval` | 待审批的工具调用（policy ask 挂起时入队）。 |
+| 23 | `class SessionStatus` | 会话状态（run 级）。 |
+| 51 | `def can_transition` | 判断 source -> target 是否合法。 |
 
 ## 相关
 

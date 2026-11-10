@@ -100,6 +100,23 @@ def content_from_dict(data) -> Content: ...             # 按 type 分发，未�
 
 本设计借鉴 Anthropic 的「独立块 + type 判别」，但**去掉了工具块与独立消息的双形态**（工具只以块存在）。
 
+## 对应实现
+
+> `src/sec/messages/content.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 16 | `class TextContent` | 普通文本内容块。 |
+| 24 | `class ThinkingContent` | 模型推理（思维链）内容块。 |
+| 34 | `class ImageContent` | 图像内容块（data URL 或 HTTPS 地址）。 |
+| 43 | `class FileContent` | 文件内容块（data URL 或 HTTPS 地址）。 |
+| 52 | `class ToolUseContent` | 模型发起的一次工具调用。 |
+| 62 | `class ToolResultContent` | 工具执行结果。 |
+| 72 | `class SummaryContent` | 历史对话摘要内容块（context 压缩产物）。 |
+| 80 | `class EvidenceContent` | 检索证据内容块（检索注入的证据，临时上下文，不落盘）。 |
+| 99 | `def content_to_dict` | 将内容块序列化为含 type 判别字段的字典。 |
+| 133 | `def content_from_dict` | 按 type 字段还原内容块，严格类型校验，未知类型显式报错。 |
+
 ## 相关
 
 - [[message]]（消息的 content 用本模块的块）

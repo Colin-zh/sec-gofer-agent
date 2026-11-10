@@ -120,6 +120,17 @@ except Exception:
 | **pi** | `usage` entry 带 `kind`（assistant / cache_warm …），聚合在查询层 |
 | **sec-main** | `model_calls` / `aux_model_calls` 分开计数 |
 
+## 对应实现
+
+> `src/sec/llm/calls.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 20 | `class CallKind` | LLM 调用用途（命名空间式，前缀可聚合，如 `memory.*`）。 |
+| 38 | `class ModelCallRecord` | 一次完成的 LLM 调用（provider 产出，供计量/观测消费）。 |
+| 56 | `def call_kind` | 标记当前上下文中的 LLM 调用用途（协程安全）。 |
+| 65 | `def current_call_kind` | 读取当前调用用途（默认 `chat`）。 |
+
 ## 相关
 
 - [[base]]（ModelProvider 协议）

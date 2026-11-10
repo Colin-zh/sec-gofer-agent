@@ -54,6 +54,16 @@ orchestration/handoff.py::_HandoffExecutor  --raise-->  runtime/dispatch.py
 | --- | --- |
 | `HandoffSignal` 继承 `BaseException`（防 `except Exception` 吞掉） | ❌ 当前靠「专用 executor + 作用域局限」保证 |
 
+## 对应实现
+
+> `src/sec/runtime/signals.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 24 | `class HandoffRecord` | 一次**已完成**的交接事实：只有名字，可 `asdict()` / `json.dumps()`。 |
+| 44 | `class HandoffRequest` | 一次**运行中**的交接意图：持有目标 Agent，供 runner 立刻换 agent。 |
+| 74 | `class HandoffSignal` | 交接信号：从工具执行器抛到 ``dispatch_tools``。 |
+
 ## 相关
 
 - [[runtime/handoff]]（怎么生成交接工具）

@@ -203,6 +203,14 @@ block.py（共享）              source.py（本文件）
 
 **共识**：元数据常驻、正文按需。**我们的独有选择**是 mtime 指纹（保留热更新）。
 
+## 对应实现
+
+> `src/sec/cognition/procedural/skills/source.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class SkillSource` | 发现显式技能及注册目录中的包，不执行辅助资源。 |
+
 ## 相关
 
 - [[cognition/procedural/skills/models]]（`Skill`）

@@ -88,6 +88,14 @@ Anthropic 的 thinking 在 final message 的 content 块里（**非流式**，�
 | --- | --- |
 | **Anthropic Messages API**（官方文档） | system 独立字段、角色交替、content 块结构 |
 
+## 对应实现
+
+> `src/sec/llm/anthropic_provider.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 47 | `class AnthropicProvider` | Anthropic Messages 适配器。 |
+
 ## 相关
 
 - [[base]]

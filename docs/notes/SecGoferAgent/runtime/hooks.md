@@ -259,6 +259,28 @@ if ctx.trace_id is None:
 **结论**：**单一总线 + `Block` 返回值** 同时满足「观察」和「干预」，
 比「观察用回调、干预用异常」的两套机制更统一。
 
+## 对应实现
+
+> `src/sec/runtime/hooks.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 32 | `def bind_current_tool` | 标记「当前正在执行哪个工具」，供工具内的 span() 挂到工具 span 下。 |
+| 41 | `def current_tool` | — |
+| 46 | `class Block` | 干预决策：拦截。可携带替代结果。 |
+| 59 | `class HookContext` | handler 运行时上下文（最小必要注入，后续可扩展 ui / executeTool 等）。 |
+| 73 | `class AgentStartEvent` | — |
+| 79 | `class TurnStartEvent` | 进入外层用户 turn；turn 为本次 run 内的序号。 |
+| 88 | `class ProviderStreamEvent` | — |
+| 96 | `class MessageStartEvent` | — |
+| 103 | `class ToolExecutionStartEvent` | — |
+| 112 | `class ToolExecutionEndEvent` | — |
+| 122 | `class AgentEndEvent` | — |
+| 128 | `class AfterCompactEvent` | — |
+| 137 | `class CompactFailedEvent` | — |
+| 145 | `class RetrieveStartedEvent` | — |
+| … | 另有 17 个 | 见源码 |
+
 ## 相关
 
 - [[runtime/loop]]（谁 dispatch 这些事件）

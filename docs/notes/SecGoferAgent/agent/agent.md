@@ -43,7 +43,7 @@ tags: [agent, design, core]
    Loop（模型—工具闭环）
 ```
 
-原设计用下面的简化判据组织字段；它作为历史背景保留，不再作为目标归属判断：
+**字段归属判据**（仍然成立）：
 
 > **能写进 YAML 的才是名片；写不进去的属于运行时。**
 
@@ -932,10 +932,8 @@ Agent 持有 `tuple[Tool, ...]`；`ToolSpec` 是 `T.tool`/`MCP bridge` 的中间
 
 ### 决策 5：不引入 `AgentContext`
 
-原设计有 `AgentContext(session, trace_id)`，已删除：
-- `runner.run()` 已有 `session_id` / `store` / `bus`
-- `HookContext.trace_id` 已有 trace 概念
-- 再造一个「运行上下文」= 第三份重复概念
+`runner.run()` 已有 `session_id` / `store` / `bus`，`HookContext.trace_id` 已有
+trace 概念——再造一个「运行上下文」就是第三份重复概念。所以**没有** `AgentContext`。
 
 ### 决策 6：tools 统一 Tool（函数 / MCP / subagent）
 
@@ -971,6 +969,14 @@ Agent 持有 `tuple[Tool, ...]`；`ToolSpec` 是 `T.tool`/`MCP bridge` 的中间
 - 依赖：[[loop]]（执行循环）、[[plan]]（计划数据）、[[base]]（模型）、[[session]]（会话）
 - 被调用：[[runner]]（编排）、[[subagent]]（委派）、[[handoff]]（交接）
 - 运行时来源：`Settings`（模型 / `max_steps` / 压缩）、`Memory`（记忆门面）、`EventBus`（观测）
+
+## 对应实现
+
+> `src/sec/agent/agent.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 69 | `class Agent` | Agent 名片：我是谁、我能做什么、我能转给谁。不含任何运行时配置。 |
 
 ## 相关
 

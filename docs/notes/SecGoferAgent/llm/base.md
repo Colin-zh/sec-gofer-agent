@@ -97,6 +97,19 @@ class ModelRequestOptions:
 
 本设计用 Protocol（而非 LangChain 的 ABC）做结构化子类型，用 complete 复用 stream 保证单一实现。
 
+## 对应实现
+
+> `src/sec/llm/base.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 18 | `class TextDelta` | 文本增量。 |
+| 25 | `class ReasoningDelta` | 思维链增量。 |
+| 32 | `class Completed` | 最终组装完成的助手消息。 |
+| 42 | `class ModelRequestOptions` | 模型请求选项。 |
+| 49 | `class ModelProvider` | 模型提供者统一协议。 |
+| 69 | `async def complete_from_stream` | 通用 complete 实现：消费 stream 取最终消息。 |
+
 ## 相关
 
 - [[message]]（messages / AssistantMessage）

@@ -200,6 +200,15 @@ async def load(self, context):
 | 规则优先级（项目覆盖平台） | ❌ 都加载，靠 prompt 分组 |
 | 技能激活（模型自己选而不是预加载） | 🟡 有 `load_skill` 工具，但 `selected_skills` 是主路径 |
 
+## 对应实现
+
+> `src/sec/cognition/procedural/api.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 36 | `class Procedural` | 行为资源门面；独立预算超限时报错，不截断规则或技能。 |
+| 128 | `class ProceduralStore` | 程序记忆统一门面（加载 + 维护），维护可选。 |
+
 ## 相关
 
 - [[cognition/procedural/contract]]（`ProceduralContext`）

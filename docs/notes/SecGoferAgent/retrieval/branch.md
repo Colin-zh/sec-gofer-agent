@@ -67,6 +67,16 @@ class TimeBranch:
 - 倒排数据：写入时 Store.add 同步更新（阶段2 内存倒排，后置 FTS5 外部内容表）。
 - 时间召回：复用已有 `updated_at` 列，几行 SQL，无需新表/新索引。
 
+## 对应实现
+
+> `src/sec/retrieval/branch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 8 | `class VectorBranch` | 向量召回分支（语义）。 |
+| 18 | `class BM25Branch` | 关键词召回分支（BM25），接受跨源共享的 KeywordSource（KeywordIndex）。 |
+| 28 | `class TimeBranch` | 时间召回分支（最近优先，底层 SQL ORDER BY updated_at 内联）。 |
+
 ## 相关
 
 - [[types]]（Source 协议 + SearchRequest/SearchHit）

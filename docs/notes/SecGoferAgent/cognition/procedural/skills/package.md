@@ -165,6 +165,17 @@ package_skill(skill_dir, catalog_dir)   # skill_dir 必须在 catalog_dir 内
 
 **三个私库都手写解析**——因为技能文件来自不可信来源，这是共识。
 
+## 对应实现
+
+> `src/sec/cognition/procedural/skills/package.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 19 | `def read_metadata` | — |
+| 27 | `def parse_metadata` | — |
+| 127 | `def checked_path` | `utils.paths.checked_path` 的领域包装：把路径错误转成 `ProceduralError`。 |
+| 135 | `def package_skill` | — |
+
 ## 相关
 
 - [[cognition/procedural/skills/models]]（`Skill`）

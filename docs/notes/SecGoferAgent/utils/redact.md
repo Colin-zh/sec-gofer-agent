@@ -85,6 +85,17 @@ utils/redact.py
 | **OpenTelemetry Collector** | `attributes` processor 的 redact action |
 | **Pydantic SecretStr** | 值不可打印（类型级，不是文本级） |
 
+## 对应实现
+
+> `src/sec/utils/redact.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 42 | `def redact_secrets` | 遮蔽密钥值（保留键名，便于诊断）。 |
+| 47 | `def redact_pii` | 遮蔽 PII（手机号/邮箱/身份证）。 |
+| 52 | `def redact` | 通用脱敏（密钥 + PII 叠加），供日志/事件 sink 使用。 |
+| 57 | `def redact_mapping` | 递归处理 dict / list：**按字段名**整体遮蔽敏感值。 |
+
 ## 相关
 
 - [[logging]]（`RedactFilter` 消费）

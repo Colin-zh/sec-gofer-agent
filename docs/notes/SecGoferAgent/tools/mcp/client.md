@@ -208,6 +208,18 @@ class McpClient(Protocol):
 
 依赖方向为 transport adapter → MCP protocol SDK，`McpClient` 拥有单一 session 生命周期，Bridge 只使用 client 的稳定接口。建议测试：握手与不兼容版本、初始化后发现、断连重连与目录 revision 漂移、失败重试上限/抖动、关闭时阻止重连、取消尽力通知、响应丢失转为 outcome unknown 且不重放调用、旧目录调用在发送前被拒绝。
 
+## 对应实现
+
+> `src/sec/tools/mcp/client.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 59 | `class McpError` | MCP 连接的显式失败（未连接 / server 返回错误 / 协议不兼容）。 |
+| 63 | `class OutcomeUnknownError` | 请求**可能已在远端执行**，但本地没拿到结果（超时 / 传输中断）。 |
+| 71 | `class CatalogDriftError` | 工具目录在连接刷新后变了，旧 `Tool` 的参数 schema 可能已不匹配。 |
+| 76 | `class ToolCatalog` | 一次连接期的工具目录快照。 |
+| 99 | `class McpClient` | **连向**某个 MCP server 的客户端句柄。 |
+
 ## 相关
 
 - [[mcp总览]]（MOC）

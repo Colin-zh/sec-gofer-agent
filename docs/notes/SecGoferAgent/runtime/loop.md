@@ -194,6 +194,15 @@ runner（一次运行的生命周期）
           └── cognition（memory 检索 + procedural 加载）
 ```
 
+## 对应实现
+
+> `src/sec/runtime/loop.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 40 | `class LoopResult` | `run_loop` 的结果：消息历史 + 可能的交接请求。 |
+| 54 | `async def run_loop` | 双层循环（实时建树）。 |
+
 ## 相关
 
 - [[runtime/runner]]（谁调 `run_loop`、怎么组装 `RunResult`）

@@ -131,6 +131,14 @@ await kb.version("handbook", "v2", scopes=("public",))   # 归档旧的
 **共识**：原子发布（`ReleaseManifest`）是「有法规/审计要求时」才需要的复杂度。
 当前用「软删除 + 幂等追加」已能满足「不丢历史 + 可重试」。
 
+## 对应实现
+
+> `src/sec/cognition/knowledge/publication.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `async def archive_document` | 把该文档现存 chunk 标记过期；返回归档条数。 |
+
 ## 相关
 
 - [[cognition/knowledge/api]]（`Knowledge.version` 调本模块）

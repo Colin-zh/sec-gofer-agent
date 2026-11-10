@@ -87,6 +87,15 @@ Knowledge.ingest(document, chunk_size=800)        ← api.py（编排）
 **什么时候需要 `PreparedRelease`**：当「一篇文档要么全进、要么全不进」成为硬要求时
 （如合规文档）。当前没有这个需求。
 
+## 对应实现
+
+> `src/sec/cognition/knowledge/ingestion.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `def content_hashes` | 逐块的 content_hash（用于幂等去重）。 |
+| 17 | `async def content_hash_exists` | 查询 content_hash 列，判断是否已导入（持久化幂等，不依赖内存）。 |
+
 ## 相关
 
 - [[cognition/knowledge/api]]（`Knowledge.ingest` 编排）

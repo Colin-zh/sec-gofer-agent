@@ -72,6 +72,16 @@ def check(path: str) -> str:
 `from sec.tools.executor import LocalExecutor` **已不再支持**——那会在
 `executor.py` 末尾 import 实现模块，形成 `executor ↔ local/isolated` 的模块级环。
 
+## 对应实现
+
+> `src/sec/tools/executor.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class ToolContext` | 执行器运行时上下文（最小必要注入）。 |
+| 50 | `def current_tool_context` | 当前工具执行的上下文（不在工具内时为 None）。 |
+| 58 | `class ToolExecutor` | 工具执行器协议：统一入口。 |
+
 ## 相关
 
 - [[tool]]（工具定义与 `@tool`）

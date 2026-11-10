@@ -265,6 +265,19 @@ handoffs:
 | **LangChain Hub / Prompt 版本化** | prompt 作为独立可 diff 的文本单元 | 平台托管、格式不透明 |
 | **Claude Agent Skills** | 技能 = 目录 + `SKILL.md`，渐进式披露 | 无版本/无 diff 概念 |
 
+## 对应实现
+
+> `src/sec/harness/loader.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 61 | `class HarnessError` | 目录不规范、字段非法、引用缺失。 |
+| 66 | `class RuntimeConfig` | `runtime.yaml` 的**原始内容**（加载期中间结构）。 |
+| 82 | `class LoadedAgent` | 一个目录加载出来的两副面孔。 |
+| 396 | `def load_all` | 加载 `root` 下**所有** agent（严格：任何坏目录都报错）。 |
+| 430 | `def save` | 把 `LoadedAgent` 写回目录（`directory` 默认原地覆盖）。 |
+| 494 | `def load_agent` | 加载**一个** agent 及其 handoff 闭包。 |
+
 ## 相关
 
 - [[evaluation/bounds]]（Harness 的哪些字段可被 RSI 搜索）

@@ -51,6 +51,14 @@ class ToolRegistry:
 
 **选择 B**。工具名是模型调用的标识，冲突不可静默。
 
+## 对应实现
+
+> `src/sec/tools/registry.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `class ToolRegistry` | 按唯一名称管理工具绑定。 |
+
 ## 相关
 
 - [[tool]]（Tool / ToolSpec）

@@ -170,6 +170,16 @@ Memory.maintain(session, store, scope=)
 | 按 `confidence` 过滤检索 | ❌ 预留 |
 | 实体关系图（graph） | ❌ `relationship` 只是文本描述 |
 
+## 对应实现
+
+> `src/sec/cognition/memory/semantic.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 30 | `class MemoryEntry` | 语义记忆（事实/推断）。 |
+| 45 | `class MemoryHit` | 检索命中的记忆。 |
+| 53 | `class SemanticStore` | 语义记忆存储（基于 [[vector_store]] 底层）。 |
+
 ## 相关
 
 - [[cognition/memory/api]]（`Memory` 门面）

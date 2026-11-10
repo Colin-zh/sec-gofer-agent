@@ -149,6 +149,16 @@ class Printer:
 **结论**：`progress` 是「事件总线的一个消费者」，不是独立机制——
 这防止了「观测有两套打点」。
 
+## 对应实现
+
+> `src/sec/runtime/progress.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 21 | `class AgentProgress` | 一条进度快照。 |
+| 33 | `class ProgressSink` | 进度消费者（UI / CLI / 日志）。 |
+| 39 | `def attach_progress` | 把 bus 上的关键事件转成 AgentProgress 推给 sink（观测失败不影响运行）。 |
+
 ## 相关
 
 - [[runtime/hooks]]（事件来源）

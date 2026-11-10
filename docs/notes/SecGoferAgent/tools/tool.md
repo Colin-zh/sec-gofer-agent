@@ -301,6 +301,17 @@ async def dispatch_tool(
 
 当前实现以 callable 装饰器与 JSON Schema 连接本地函数执行；远程/委派 factory 尚未实现。目标执行适配器与可恢复 action 状态分层，不把未实现形态描述成已有支持。
 
+## 对应实现
+
+> `src/sec/tools/tool.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class ToolSpec` | 模型可见的工具规范（name / description / JSON Schema）。 |
+| 46 | `class ToolAnnotations` | 工具注解（MCP 标准 hint，供 loop / guardrails 决策）。 |
+| 59 | `class Tool` | 工具：规范 + 执行器 + 注解 + 暴露方式。 |
+| 226 | `def tool` | 将 Python 函数封装为工具（装饰器，支持带/不带参数）。 |
+
 ## 相关
 
 - [[executor]]（执行器：本地 / 子进程）

@@ -92,6 +92,14 @@ async for chunk in response_stream:
 
 本设计做「内部消息 ↔ OpenAI 格式」的双向转换 + 流式分片组装，thinking 入站保留是相对 LangChain 的增强点。
 
+## 对应实现
+
+> `src/sec/llm/openai_provider.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 53 | `class OpenAIProvider` | OpenAI Chat Completions 适配器。 |
+
 ## 相关
 
 - [[base]]（协议）

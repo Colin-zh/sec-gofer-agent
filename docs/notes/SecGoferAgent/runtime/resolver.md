@@ -47,6 +47,16 @@ Runner 提供验证过的 identity → resolver 批量解析 bindings → 每类
 - 返回同名歧义候选时得到确定错误，不依据列表顺序选择。
 - resolver 无写操作：测试其依赖协议只暴露 resolve/read 元数据，不暴露平台 CRUD。
 
+## 对应实现
+
+> `src/sec/runtime/resolver.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 25 | `class ResolveError` | 资源无法解析（未知 namespace / 资源不存在 / 导入失败）。 |
+| 30 | `class ToolResolver` | 把 `ResourceRef` 解析成 `Tool` 的协议（平台可自行实现）。 |
+| 68 | `class DefaultToolResolver` | 内置 + Python 模块 + MCP + HTTP 四种 namespace 的解析器。 |
+
 ## 相关
 
 - [[agent/bindings]]

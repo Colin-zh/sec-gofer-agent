@@ -63,6 +63,18 @@ HostResources 中标记为 borrowed 的 provider/store 等由宿主关闭；asse
 3. 无权技能名、未知名、预算超限都显式失败，不回传空正文。
 4. 注入第 N 个依赖装配失败，确认前 N-1 个临时资源已清理，而 borrowed client 未关闭。
 
+## 对应实现
+
+> `src/sec/runtime/assembly.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 40 | `class SkillProvider` | 技能来源的最小契约（与 `tools.builtins.skill.SkillProvider` 同形）。 |
+| 49 | `class HostResources` | 宿主提供的共享资源（不属于本次 run，由宿主关闭）。 |
+| 65 | `class AssembledRun` | 一次 run 独有的运行时对象（**不可序列化**）。 |
+| 90 | `class AssemblyError` | 装配失败（资源解析错误、工具重名、技能缺失等）。 |
+| 94 | `def assemble` | 把定义装配成一次 run 的可执行对象。 |
+
 ## 相关
 
 - [[runtime/resolver]]

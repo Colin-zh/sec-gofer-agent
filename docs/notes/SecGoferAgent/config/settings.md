@@ -139,6 +139,14 @@ memory = Memory(embedder, db, provider)
 
 本设计借鉴 OpenAI 的「密钥走环境变量」和 pi 的「集中配置」，用 dataclass 保持轻量。
 
+## 对应实现
+
+> `src/sec/config/settings.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 47 | `class Settings` | SDK 全局配置（所有可配置参数）。 |
+
 ## 相关
 
 - [[runner]]（消费 settings 构造 provider）

@@ -136,6 +136,15 @@ def _source_repository(source: object, context: ProceduralContext) -> RepoStore 
 | LRU 的 TTL（长时间不用的仓库自动卸载） | ❌ 只有容量上限 |
 | 仓库健康检查（损坏时的修复） | ❌ `RepoStore` 构造时校验，之后不复查 |
 
+## 对应实现
+
+> `src/sec/cognition/procedural/repository.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 21 | `class RepositoryResolver` | 仓库解析：`repository`（固定）与 `repo_factory`（按 `context.user_id`）二选一。 |
+| 82 | `class ScopedRepoStore` | 按 `user_id` 路由到独立用户仓库（LRU 缓存，避免每请求重建）。 |
+
 ## 相关
 
 - [[cognition/procedural/user_profile]]（`USER.md`）

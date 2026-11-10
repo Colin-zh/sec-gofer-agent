@@ -84,6 +84,15 @@ class OpenAICompatibleEmbedder:
 | **OpenAI Embeddings API** | /embeddings 端点协议 |
 | **sentence-transformers** | 本地向量化 |
 
+## 对应实现
+
+> `src/sec/llm/embedding.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 20 | `class Embedder` | 文本向量化协议。 |
+| 28 | `class OpenAICompatibleEmbedder` | OpenAI 兼容 /embeddings 端点实现（覆盖 Ollama / vLLM / 本地服务）。 |
+
 ## 相关
 
 - [[base]]

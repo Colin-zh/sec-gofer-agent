@@ -42,6 +42,14 @@ Guard 类型是「中性」的，不区分输入/输出；`input_guard` / `outpu
 
 `validate` 依次执行 validator，第一个失败的 validator 决定结果（短路），不继续后续检查。
 
+## 对应实现
+
+> `src/sec/guardrails/guard.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 10 | `class Guard` | 护栏门面（对齐 Guardrails AI 的 Guard().use(...)）。 |
+
 ## 相关
 
 - [[validator]]（被组合的 validator）

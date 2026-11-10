@@ -86,6 +86,14 @@ acc["input_tokens"] += call.usage.input_tokens or 0
 | **Langfuse** | 按 `name`（调用名）聚合成本，支持按 session/user 下钻 |
 | **pi** | usage entries 带 kind，聚合在后端查询层 |
 
+## 对应实现
+
+> `src/sec/observability/metering.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 18 | `class UsageLedger` | 收集一次 run 内的全部模型调用，并按 kind / 前缀聚合。 |
+
 ## 相关
 
 - [[calls]]（`ModelCallRecord` / `CallKind` 定义）

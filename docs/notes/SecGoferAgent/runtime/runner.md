@@ -210,6 +210,18 @@ if memory_maintenance_threshold is not None:
 
 **共同点**：都有同步 + 异步两个入口（我们在 `Agent` 层做，`run()` 保持纯异步）。
 
+## 对应实现
+
+> `src/sec/runtime/runner.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 57 | `class RunResult` | 一次运行的最终结果。 |
+| 80 | `async def run` | 组装并执行一次完整运行。 |
+| 469 | `async def approve` | 批准待审批工具调用；arguments 非空时按修改后参数执行（采纳建议）。 |
+| 491 | `async def deny` | 拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。 |
+| 554 | `async def run_definition` | 从**可序列化的 `AgentDefinition`** 直接跑一次（装配 + 执行）。 |
+
 ## 相关
 
 - [[runtime/loop]]（循环细节）

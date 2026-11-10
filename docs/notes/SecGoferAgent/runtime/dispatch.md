@@ -67,6 +67,15 @@ dispatch 只负责「交接」（正常控制流）。
 | 并行 fan-out（一个 tool_use 拆多个） | ❌ 无需求 |
 | 工具级超时 | ❌ 交给工具自己 / 宿主 |
 
+## 对应实现
+
+> `src/sec/runtime/dispatch.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 37 | `class DispatchOutcome` | 一次工具分派的**完整**产物。 |
+| 47 | `async def dispatch_tools` | 执行 assistant 要求的全部工具，返回完整的 tool_result 表。 |
+
 ## 相关
 
 - [[runtime/loop]]（调用方）

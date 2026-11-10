@@ -143,6 +143,19 @@ Semantic/Episodic/Knowledge.embedding 已统一 `_embedding_column()`（SQLite T
 
 本设计在业界共识（sessions+messages 两表 + JSON 序列化）基础上，吸收 sec-main（乐观锁 + 会话树）和 sleuth（usage 汇总）的实战经验。
 
+## 对应实现
+
+> `src/sec/storage/models.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 22 | `class Base` | 所有 ORM 模型的基类。 |
+| 26 | `class SessionRow` | 会话元信息。 |
+| 47 | `class MessageRow` | 消息历史。 |
+| 61 | `class SemanticRow` | 语义记忆（L3）：事实/偏好等。 |
+| 84 | `class EpisodicRow` | 情景记忆（L2）：消息索引。 |
+| 112 | `class KnowledgeRow` | 知识库（静态）：预灌入的 FAQ/文档。 |
+
 ## 相关
 
 - [[engine]]（表建在哪）

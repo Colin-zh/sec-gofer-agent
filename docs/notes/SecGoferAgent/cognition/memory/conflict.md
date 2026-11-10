@@ -149,6 +149,15 @@ Literal["supersede", "upgrade", "mark_conflict"]
 | 传递性冲突（A→B→C） | ❌ | 当前只比较直接相关 |
 | 冲突历史（谁改了什么） | ❌ | 只有 `superseded_id` 单链 |
 
+## 对应实现
+
+> `src/sec/cognition/memory/conflict.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `class ConflictResolution` | 冲突解决结果。 |
+| 20 | `class ConflictResolver` | 冲突检测与解决（独立模块，写入闭环时调用）。 |
+
 ## 相关
 
 - [[cognition/memory/semantic]]（`MemoryEntry`）

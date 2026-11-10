@@ -73,6 +73,19 @@ context 从 refs 统一渲染并去除已可见历史，长文本裁剪保留来
 
 事实整理的 source_entry_ids 在输入范围校验；文件规则/技能仍是独立 ProceduralSnapshot，不作为事实证据。实际注入审计见 [[observability/tracing]]，不预建 InjectionDecision 持久表。
 
+## 对应实现
+
+> `src/sec/cognition/evidence.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 17 | `class EvidenceRef` | 统一证据引用（source_kind 区分来源：semantic/episodic/knowledge）。 |
+| 32 | `class EvidenceBundle` | 检索聚合出的证据分组。 |
+| 48 | `def rerank_by_source` | 按来源加权重排：`score × weight`，降序。 |
+| 59 | `def entry_from_hit` | SearchHit → MemoryEntry（semantic 源的元数据反序列化）。 |
+| 77 | `def record_from_hit` | SearchHit → EpisodicRecord（episodic 源的元数据反序列化）。 |
+| 94 | `def to_bundle` | 把跨源融合的 SearchHit 转成分组证据（knowledge 单独一组，不混进记忆）。 |
+
 ## 相关
 
 - [[cognition/api]]（引用聚合）

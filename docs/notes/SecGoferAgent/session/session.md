@@ -200,7 +200,7 @@ clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话�
 
 ## clone 的现有持久化约束
 
-当前 clone 保留节点 ID，MessageRow.id 是全局主键，因此不能将原 ID 全量写入另一 SQL 会话并宣称已支持持久 clone。身份重映射和整理进度继承不属于本次边界实现；相关约束统一归 [[记忆总览#决策 8：分支与作用域（已确认用户共享）]]，不在此另列待确认项。
+当前 clone 保留节点 ID，MessageRow.id 是全局主键，因此不能将原 ID 全量写入另一 SQL 会话并宣称已支持持久 clone。身份重映射和整理进度继承不在当前实现边界内；相关约束统一归 [[记忆总览#决策 8：分支与作用域（已确认用户共享）]]，不在此另列待确认项。
 
 ## 参考分析（开源框架）
 
@@ -216,6 +216,14 @@ clone(new_id)：复制 entries 到新会话（active_leaf 不变），新会话�
 
 - P2：树 + active_leaf + 线性追加（沿当前分支 append）
 - 后置：fork / clone / summary 节点
+
+## 对应实现
+
+> `src/sec/session/session.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 25 | `class Session` | 一次 Agent 运行的会话树。 |
 
 ## 相关
 

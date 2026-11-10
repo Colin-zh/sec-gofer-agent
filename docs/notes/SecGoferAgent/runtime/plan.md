@@ -116,6 +116,15 @@ while not plan.is_complete(frozenset(completed)):
 
 **结论**：SDK 只提供「依赖图 + ready 判定」，执行与调度留给应用或编排层。
 
+## 对应实现
+
+> `src/sec/runtime/plan.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 15 | `class PlanStep` | 一个计划步骤。 |
+| 25 | `class Plan` | 一组带依赖关系的步骤。 |
+
 ## 相关
 
 - [[编排总览]]（多 Agent 协作的四种模式）

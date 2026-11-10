@@ -98,6 +98,21 @@ class Reranker(Protocol):
 
 - cosine / bm25 / rrf / reranker 不可混比；RRF 融合只看排名，不看原始分数。
 
+## 对应实现
+
+> `src/sec/retrieval/types.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 10 | `class SearchFilters` | 统一过滤字段（必须进召回，SQL WHERE，不是取完再过滤）。 |
+| 43 | `class SearchRequest` | 检索请求：最终 top_k 属于上层语义，candidate_k 属于策略配置。 |
+| 53 | `class SearchHit` | 检索命中（跨源归一化；源特有结构化字段进 metadata）。 |
+| 65 | `class SearchResult` | 检索结果（评估元信息不进证据文本）。 |
+| 73 | `class FusionStrategy` | 融合策略协议（只读）：融合多路召回分支，返回最终 SearchResult。 |
+| 79 | `class Source` | 只读检索源：按过滤取候选。 |
+| 101 | `class KeywordSource` | BM25 关键词召回源（跨源共享的 KeywordIndex，或实现 search 的对象）。 |
+| 107 | `class Reranker` | 重排器协议：融合后精排。 |
+
 ## 相关
 
 - [[api]]（Retriever，消费契约）

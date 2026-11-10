@@ -86,6 +86,14 @@ def split_text(text: str, chunk_size: int) -> list[str]: ...
 | **LlamaIndex `SentenceSplitter`** | 句子级 + 重叠窗口 |
 | **chonkie** | 轻量 chunker，支持 token/句/语义三种 |
 
+## 对应实现
+
+> `src/sec/utils/text.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 8 | `def split_text` | 段落 + 句子级切分。 |
+
 ## 相关
 
 - [[cognition/knowledge/知识总览]]（入库分块）

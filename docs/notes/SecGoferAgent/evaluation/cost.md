@@ -64,6 +64,18 @@ invariance("exact_match", [0.72, 0.48, 0.70]).spread   # 0.24
 | `CostProfile` 自动从 `RunResult` 提取 | ⏸ 现在由调用方构造（`session_totals` 已有数据） |
 | 置信区间（`EvalConfig.samples > 1`） | ⏸ 需要多次采样，见 [[evaluation/bounds]] 决策 3 |
 
+## 对应实现
+
+> `src/sec/evaluation/cost.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 18 | `class CostProfile` | 一次 run 的成本画像（六维，不合并成单一分数）。 |
+| 39 | `def dominates` | `a` 支配 `b`：所有维度都不差，且至少一维严格更好（越小越好）。 |
+| 49 | `def pareto_front` | 返回不被任何其他项支配的标签（`a` 支配 `b` 时保留 `a`）。 |
+| 59 | `class InvarianceResult` | 跨扰动的分数稳定性。 |
+| 77 | `def invariance` | 从同一 case 在 N 种扰动下的分数算稳定性。 |
+
 ## 相关
 
 - [[evaluation/bounds]]（`cost_class` / 阶段门）

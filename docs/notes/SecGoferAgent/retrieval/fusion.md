@@ -82,6 +82,15 @@ class WeightedFusion:
 
 - semantic/episodic/knowledge 的 id 全局唯一，RRF 按 id 合并（同记录在多路命中时分数累加）。
 
+## 对应实现
+
+> `src/sec/retrieval/fusion.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 41 | `class RRFFusion` | 统一 RRF 融合多路召回分支（跨源，默认）。 |
+| 73 | `class WeightedFusion` | 加权融合（可选，评估用）：score = Σ w_i / (k + rank_i)，权重相等时退化为 RRF。 |
+
 ## 相关
 
 - [[types]]（FusionStrategy 协议 + SearchResult）

@@ -237,6 +237,18 @@ prompt 把所有约束写死：
 | 维护的 dry-run | ❌ 直接发布 |
 | 回滚 UI | ❌ 只能 `git revert` |
 
+## 对应实现
+
+> `src/sec/cognition/procedural/maintenance.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 137 | `class ProceduralTarget` | 宿主授权的固定目标；skill 的 path 为自有包目录前缀。 |
+| 176 | `class ProceduralTurnResult` | — |
+| 186 | `class ProceduralMaintenanceResult` | — |
+| 196 | `class ProceduralMaintenanceError` | — |
+| 236 | `class ProceduralMaintainer` | 与读取门面分离；每个来源/授权目标独立发布与确认。 |
+
 ## 相关
 
 - [[cognition/procedural/api]]（`ProceduralStore.maintain` 入口）

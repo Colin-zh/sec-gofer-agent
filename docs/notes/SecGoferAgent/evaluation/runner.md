@@ -221,6 +221,15 @@ if (hint := await self_heal.propose(run)) is not None:
 | 分布式执行（多机） | ❌ 平台侧 |
 | 结果落 DB | ❌ 平台侧 |
 
+## 对应实现
+
+> `src/sec/evaluation/runner.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 44 | `async def run_case` | 跑**一个** case，返回动态结果。 |
+| 131 | `async def evaluate` | 并发跑完整数据集并打分。 |
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）

@@ -59,6 +59,16 @@ class ApprovalPolicy(Protocol):
 - 依赖：[[tool]]、[[state]]、[[errors]]
 - 被调用：[[guard]]（input/output 两个实例）、[[loop]]
 
+## 对应实现
+
+> `src/sec/guardrails/policy.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 12 | `class PolicyDecision` | 审批决策。 |
+| 19 | `class ApprovalPolicy` | 危险操作审批策略。 |
+| 27 | `class ReadOnlyApprovalPolicy` | 默认策略：read_only 工具放行，非 read_only 工具审批（ask）。 |
+
 ## 相关
 
 - [[护栏总览]]

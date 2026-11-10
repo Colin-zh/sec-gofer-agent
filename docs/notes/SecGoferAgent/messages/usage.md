@@ -66,6 +66,15 @@ class Usage:
 
 > 对齐 sec-main 的 `TraceMetricsAccumulator`：不推测未返回的账单数据。
 
+## 对应实现
+
+> `src/sec/messages/usage.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 15 | `class Usage` | 模型调用产生的 token 用量与成本。 |
+| 59 | `class SessionTotals` | 会话累计用量（跨 run 持久化，只汇总 provider 已报告字段）。 |
+
 ## 相关
 
 - [[message]]（AssistantMessage.usage 字段）

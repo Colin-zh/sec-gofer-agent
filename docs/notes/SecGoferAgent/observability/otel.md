@@ -217,17 +217,15 @@ assert "gen_ai.usage.input_tokens" in chat.attributes
 | 自定义 GenAI 语义（如 `gen_ai.agent.description`） | ⏸ 等 OTel 规范稳定 |
 | OTel Logs（替代我们的 `JsonFormatter`） | ❌ 我们的 JSON 日志已经够用 |
 
-## 与 `export.py` 的关系
 
-原设计有 `observability/export.py`（「导出到 OTel / Langfuse / Prometheus」）——
-**这个定位是错的**：
+## 对应实现
 
-| 原定位 | 问题 |
-| --- | --- |
-| 「SDK 导出到 OTel」 | 就要内置 exporter + sdk 依赖（重） |
-| **「SDK 桥接到 OTel api」** | 零依赖，exporter 归用户 |
+> `src/sec/observability/otel.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
 
-所以删掉了 `export.md`，换成本篇（`otel.md`）。
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 39 | `def otel_available` | `opentelemetry-api` 是否可用。 |
+| 44 | `def attach_otel` | 把 hooks 事件桥接到 OTel API。**内部实现**，公开入口是 `attach(bus, otel=)`。 |
 
 ## 相关
 

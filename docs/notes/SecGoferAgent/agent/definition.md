@@ -142,6 +142,18 @@ Runner 先校验调用身份和宿主配置，Resolver 只接收 definition，�
 7. enabled 但缺服务/作用域/维护触发配置时模型调用数为零且报告配置错误。
 8. 同一 Agent 并发服务两个用户，读取和维护的 scope 不串用。
 
+## 对应实现
+
+> `src/sec/agent/definition.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 61 | `class MemoryUsePolicy` | 记忆使用策略：能力请求（enabled）与收窄（disabled），都不授予权限。 |
+| 76 | `class CompactionPolicy` | 上下文压缩策略（`None` = 继承宿主默认）。 |
+| 84 | `class RuntimePolicy` | 运行预算与策略 —— **属于 agent 的属性**，不是每次调用的参数。 |
+| 103 | `class AgentPolicy` | Agent 的能力策略：记忆使用 + 工具面收窄。 |
+| 112 | `class AgentDefinition` | Agent 的可序列化定义：稳定身份 + 指令 + 资源绑定 + 策略。 |
+
 ## 相关
 
 - [[agent/Agent总览]]

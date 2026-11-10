@@ -109,6 +109,18 @@ FTS5 会 clamp 到 0 → 小数据集上所有分数都是 0。这不是 bug，�
 | **Postgres tsvector** | 生产级全文检索 + GIN 索引 |
 | **Hindsight** | 关键词（BM25）作为多路召回的一路 |
 
+## 对应实现
+
+> `src/sec/storage/keyword_store.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 68 | `def tokenize` | 中英混合分词：jieba 预分词（中文按词、英文按空格），过滤标点 + 停用词。 |
+| 83 | `class KeywordIndex` | BM25 关键词索引（写入由 Store.add 同步，读由 BM25Branch 调）。 |
+| 116 | `class SqliteKeywordIndex` | SQLite FTS5（生产）。统一表 keyword_fts，source_kind 区分语义/情景/知识。 |
+| 247 | `class PostgresKeywordIndex` | Postgres tsvector + GIN（生产）。jieba 预分词后 to_tsvector('simple')。 |
+| 402 | `def create_keyword_index` | 工厂：按 backend 创建 BM25 索引。 |
+
 ## 相关
 
 - [[branch]]（BM25Branch 消费本层）

@@ -79,6 +79,21 @@ class RetryableProviderError(SecError):
 
 - 被依赖：所有模块（统一错误出口）
 
+## 对应实现
+
+> `src/sec/exceptions/errors.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 9 | `class SecError` | SDK 基础异常。 |
+| 13 | `class RetryableProviderError` | 可重试的 Provider 错误（连接错误、429、5xx）。 |
+| 28 | `class ProviderProtocolError` | Provider 协议格式错误（不可重试）。 |
+| 32 | `class EmbedderError` | Embedding 调用失败。 |
+| 36 | `class ProceduralError` | 行为资源加载、技能选择或上下文预算失败。 |
+| 40 | `class KeywordSyncError` | BM25 关键词索引同步失败（向量已写入事务，整体回滚）。 |
+| 44 | `class VersionConflictError` | 乐观锁冲突：版本不匹配，并发写被拒。 |
+| 48 | `class StorageError` | 存储层前置条件未满足（如缺表、schema 未就绪）。 |
+
 ## 相关
 
 - [[Sec-Gofer-Agent架构]]

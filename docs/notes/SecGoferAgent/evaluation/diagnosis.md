@@ -141,6 +141,20 @@ Message.user("上一轮回答有问题：合同有效期为三年 找不到依�
 | 诊断的**自动归类**（把任意 reason 归类成 category，给自定义指标用） | ❌ 决定不做——需要 LLM，且自定义指标自己最懂怎么归类 |
 | 诊断置信度（`diagnosis.confidence`） | ❌ 过度设计：分数本身就是置信度信号 |
 
+## 对应实现
+
+> `src/sec/evaluation/metric.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 35 | `class Diagnosis` | 「为什么没通过」的机读版本 —— 三段各有一个消费者。 |
+| 51 | `class MetricResult` | 一个指标在一个用例上的判定。 |
+| 70 | `class Metric` | 指标协议：结构化满足即可，不必继承。 |
+| 85 | `class ExactMatch` | 输出 == 期望（可选归一化空白与大小写）。 |
+| 117 | `class Contains` | 输出包含**全部**关键片段。 |
+| 151 | `class Regex` | 输出匹配正则（`search`，不要求整串匹配）。 |
+| 173 | `class ToolCall` | 工具调用集合是否符合期望。 |
+
 ## 相关
 
 - [[evaluation/metric]]（`MetricResult` 的宿主）

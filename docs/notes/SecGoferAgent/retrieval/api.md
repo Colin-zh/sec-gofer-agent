@@ -96,6 +96,14 @@ class Retriever:
 - `candidate_k=50` 构造时定（策略实例配置）；`top_k=5` 每次调用传（上层语义）。
 - 上层（Memory/Loop）只关心 top_k，不感知召回候选数（[[检索总览]] 决策 6）。
 
+## 对应实现
+
+> `src/sec/retrieval/api.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 20 | `class Retriever` | 唯一检索入口（持源 + 策略 + 重排器）+ preset 工厂。 |
+
 ## 相关
 
 - [[types]]（FusionStrategy/Source/SearchRequest 契约）

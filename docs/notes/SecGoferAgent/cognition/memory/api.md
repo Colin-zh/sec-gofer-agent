@@ -225,6 +225,14 @@ if store.database is not self._db:
 | 记忆的「遗忘」策略 | ❌ 只有 supersede，无时间衰减 |
 | 跨用户的「公共记忆」 | ❌ 只有 knowledge 有 `public` |
 
+## 对应实现
+
+> `src/sec/cognition/memory/api.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 42 | `class Memory` | 记忆统一门面：事实记忆（检索/整理/维护）+ 程序记忆（可选）。 |
+
 ## 相关
 
 - [[cognition/memory/semantic]] / [[cognition/memory/episodic]]（两个存储）

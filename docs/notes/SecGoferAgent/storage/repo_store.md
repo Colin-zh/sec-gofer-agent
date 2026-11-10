@@ -79,3 +79,12 @@ restored = store.restore(
 ## 验证
 
 使用临时真实 Git 仓库验证初始化、用户绑定、读取/删除、来源幂等、空变更、并发 HEAD 冲突、引用发布失败、非法路径/ref 以及非破坏性恢复。不会提交项目仓库。
+
+## 对应实现
+
+> `src/sec/storage/repo_store.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 26 | `class RepoStore` | Local Git-as-memory storage; only a successful HEAD CAS publishes a write. |
+

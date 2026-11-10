@@ -112,6 +112,22 @@ message_from_dict(d) -> AnyMessage  # 反序列化，逐字段类型断言
 
 本设计采用「独立角色类 + 统一门面」：既保留类型精确（LangChain 式子类），又提供便捷入口（门面工厂）。
 
+## 对应实现
+
+> `src/sec/messages/message.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+
+| 行 | 符号 | 说明 |
+| --- | --- | --- |
+| 69 | `class SystemMessage` | 系统指令消息。 |
+| 94 | `class UserMessage` | 用户输入消息。 |
+| 119 | `class AssistantMessage` | 助手响应消息，携带内容块、用量与结束原因。 |
+| 146 | `class ToolResultMessage` | 工具执行结果消息。 |
+| 179 | `class SummaryMessage` | 历史对话摘要消息（context 压缩产物）。 |
+| 204 | `class EvidenceMessage` | 检索证据消息（检索注入的证据，临时上下文，不落盘）。 |
+| 238 | `class Message` | 统一消息入口，工厂方法返回独立的角色类型。 |
+| 305 | `def message_to_dict` | 将消息序列化为可 JSON 编码的字典。 |
+| 320 | `def message_from_dict` | 按角色还原消息，并对每个字段做严格类型校验。 |
+
 ## 相关
 
 - [[content]]（content 块类型）
