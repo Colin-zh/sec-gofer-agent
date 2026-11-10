@@ -31,13 +31,21 @@ def attach(
     *,
     metrics: MetricsRegistry | None | Any = _UNSET,
     tracing: TraceRecorder | None | Any = _UNSET,
+    otel: bool | None = None,
+    tracer_name: str = "sec",
 ) -> None:
-    """挂载观测消费者（不传则自动创建，挂到 bus 上）。
+    """挂载**全部**观测消费者（本地 + OTel），一个函数管完。
 
-    - `attach(bus)`：metrics + tracing 全开
-    - `attach(bus, tracing=None)`：只开指标
-    - `attach(bus, metrics=None)`：只开追踪
-    - `attach(bus, metrics=实例)`：使用给定的实例（同时挂到 `bus.metrics`）
+    | 调用 | 效果 |
+    | --- | --- |
+    | `attach(bus)` | metrics + tracing + OTel（装了 `opentelemetry-api` 时） |
+    | `attach(bus, otel=False)` | 只要本地（metrics + tracing） |
+    | `attach(bus, tracing=None)` | 只开 metrics |
+    | `attach(bus, metrics=None)` | 只开 tracing |
+    | `attach(bus, metrics=实例)` | 用给定实例（同时挂到 `bus.metrics`） |
+
+    **`otel=None` 是「自动」**：装了 `opentelemetry-api` 就桥接，没装就静默跳过。
+    OTel api 层在没有 `TracerProvider` 时是 no-op，所以默认开启不产生实际开销。
 
     同一消费者重复挂载会抛 `ValueError`；不同消费者可以分段挂载。
     """
@@ -59,3 +67,9 @@ def attach(
             raise ValueError("tracing already attached to this bus")
         _attach_tracing(bus, tracing)
         bus.tracing = tracing
+
+    if otel is not False and getattr(bus, "_otel_attached", False) is False:
+        from sec.observability.otel import attach_otel
+
+        if attach_otel(bus, tracer_name=tracer_name):
+            bus._otel_attached = True  # type: ignore[attr-defined]

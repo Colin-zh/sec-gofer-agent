@@ -9,6 +9,7 @@ from sec.observability.metrics import (
     HistogramValue,
     MetricsRegistry,
 )
+from sec.observability.otel import otel_available
 from sec.observability.tracing import (
     Span,
     TraceRecorder,
@@ -22,6 +23,7 @@ __all__ = [
     "CounterValue",
     "HistogramValue",
     "attach",
+    "otel_available",
     "TraceRecorder",
     "Span",
     "span",
