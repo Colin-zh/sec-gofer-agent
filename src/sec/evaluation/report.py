@@ -1,4 +1,171 @@
-"""评估报告。
+"""评估报告：把一批 `MetricResult` 汇总成「一眼看出哪里变差了」的结构。
 
-汇总通过率、耗时、用量与失败明细，支持文本与结构化输出。
+两套口径（见 docs/notes/SecGoferAgent/evaluation/report.md）：
+
+| 看什么 | 回答 |
+| --- | --- |
+| `passed / total` | 「这批还有多少没过」——回归门禁看的 |
+| `score_by_metric` | 「哪个维度退化了」——调优看的 |
 """
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from sec.evaluation.metric import MetricResult
+
+__all__ = ["Candidate", "CaseEvaluation", "EvaluationReport", "ReportDiff", "diff"]
+
+
+@dataclass(frozen=True, slots=True)
+class CaseEvaluation:
+    """一个用例的全部指标判定。"""
+
+    case_id: str
+    output: str = ""
+    metrics: tuple[MetricResult, ...] = ()
+    error: str | None = None
+    tokens: int = 0
+    duration_ms: float = 0.0
+
+    @property
+    def passed(self) -> bool:
+        """**所有** metric 都过才算过（不是均分过）。"""
+        if self.error is not None:
+            return False
+        return all(m.passed for m in self.metrics)
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationReport:
+    """一次评估的完整结果。"""
+
+    dataset: str
+    results: tuple[CaseEvaluation, ...] = ()
+    duration_ms: float = 0.0
+
+    # ── 聚合 ──
+    @property
+    def total(self) -> int:
+        return len(self.results)
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for r in self.results if r.passed)
+
+    @property
+    def pass_rate(self) -> float:
+        return self.passed / self.total if self.total else 0.0
+
+    @property
+    def score_by_metric(self) -> dict[str, float]:
+        """每个指标的**均分**（只看有该指标的用例）。"""
+        buckets: dict[str, list[float]] = {}
+        for result in self.results:
+            for m in result.metrics:
+                buckets.setdefault(m.metric, []).append(m.score)
+        return {name: sum(scores) / len(scores) for name, scores in buckets.items()}
+
+    @property
+    def failures(self) -> tuple[tuple[str, str, str], ...]:
+        """`(case_id, metric, reason)`；运行失败用 `metric="<run>"`。"""
+        out: list[tuple[str, str, str]] = []
+        for result in self.results:
+            if result.error is not None:
+                out.append((result.case_id, "<run>", result.error))
+                continue
+            for m in result.metrics:
+                if not m.passed:
+                    out.append((result.case_id, m.metric, m.reason))
+        return tuple(out)
+
+    @property
+    def total_tokens(self) -> int:
+        return sum(r.tokens for r in self.results)
+
+    # ── 渲染 ──
+    def render(self) -> str:
+        """纯文本报告（对齐 `bus.metrics.render_text()` 的风格）。"""
+        lines = [
+            f"dataset: {self.dataset}   passed {self.passed}/{self.total}   "
+            f"tokens {self.total_tokens}   {self.duration_ms / 1000:.1f}s"
+        ]
+        if not self.results:
+            return "\n".join(lines)
+
+        scores = self.score_by_metric
+        width = max((len(n) for n in scores), default=6)
+        lines.append("")
+        lines.append(f"{'metric':<{width}}   {'mean':>6}  {'min':>6}  {'fail':>4}")
+        for name in sorted(scores):
+            values = [m.score for r in self.results for m in r.metrics if m.metric == name]
+            fails = sum(
+                1 for r in self.results for m in r.metrics if m.metric == name and not m.passed
+            )
+            lines.append(f"{name:<{width}}   {scores[name]:>6.2f}  {min(values):>6.2f}  {fails:>4}")
+
+        if self.failures:
+            lines.append("")
+            lines.append("失败明细:")
+            for case_id, metric, reason in self.failures:
+                lines.append(f"  {case_id}  {metric}={reason}")
+        return "\n".join(lines)
+
+    def __str__(self) -> str:
+        return self.render()
+
+
+# ── P3：两版对比 ────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """一版配置 + 它的评估结果（可序列化 → 能存能比）。"""
+
+    label: str
+    report: EvaluationReport
+    definition: object | None = None
+    """`AgentDefinition`（用 `object` 避免 evaluation → agent 的 import）。"""
+
+
+@dataclass(frozen=True, slots=True)
+class ReportDiff:
+    """两版报告的差异。"""
+
+    per_metric: dict[str, float] = field(default_factory=dict)
+    """`candidate - baseline`（正 = 变好）。"""
+
+    @property
+    def regressed(self) -> dict[str, float]:
+        return {k: v for k, v in self.per_metric.items() if v < 0}
+
+    @property
+    def improved(self) -> dict[str, float]:
+        return {k: v for k, v in self.per_metric.items() if v > 0}
+
+    @property
+    def accepted(self) -> bool:
+        """有改善且**无回退**——RSI 采纳候选的判据。
+
+        「全过」而非「均分过」：通过率 +2% 但 faithfulness -20% 不算变好。
+        """
+        return bool(self.improved) and not self.regressed
+
+    def render(self) -> str:
+        if not self.per_metric:
+            return "(无可比指标)"
+        lines = [f"{'metric':<24} {'delta':>8}"]
+        for name in sorted(self.per_metric):
+            delta = self.per_metric[name]
+            mark = "+" if delta > 0 else ("" if delta == 0 else "")
+            lines.append(f"{name:<24} {mark}{delta:>7.3f}")
+        verdict = "ACCEPTED" if self.accepted else "REJECTED"
+        lines.append("")
+        lines.append(f"verdict: {verdict}")
+        return "\n".join(lines)
+
+
+def diff(baseline: EvaluationReport, candidate: EvaluationReport) -> ReportDiff:
+    """比较两份报告（只看两版都有的指标）。"""
+    a, b = baseline.score_by_metric, candidate.score_by_metric
+    return ReportDiff(per_metric={k: b[k] - a[k] for k in a if k in b})
