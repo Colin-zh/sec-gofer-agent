@@ -13,7 +13,7 @@ embedding 默认用固定向量（演示流程，保证检索命中）；
 import asyncio
 
 from sec import Event, EventBus, OpenAIProvider, Settings, ToolRegistry, run
-from sec.cognition import Memory, MemoryEntry, SemanticStore
+from sec.cognition import Cognition, Memory, MemoryEntry, SemanticStore
 from sec.storage import Database
 from sec.storage.models import SemanticRow
 from sec.storage.vector_store import create_vector_store
@@ -83,7 +83,7 @@ async def main() -> None:
         task="客户A喜欢什么回复风格？",
         provider=provider,
         bus=bus,
-        memory=memory,
+        cognition=Cognition(memory=memory),
     )
 
     # ⑤ 输出：检索证据已注入给模型，但未落盘到 session 树

@@ -25,9 +25,13 @@
 阶段 4：能运维 + 能持久化
 ├── 第 11 课 观测与成本            metrics / tracing / model_calls
 └── 第 12 课 Agent 可持久化        AgentDefinition / bindings / run_definition
+────────────────────────────────────────────────────────────
+阶段 5：能编排 + 能接生态
+├── 第 13 课 多 Agent               as_tool（委托）/ handoffs（交接）
+└── 第 14 课 接入 MCP               McpClient / list_tools / 三类失败
 ```
 
-**阶段 1–2 是做 Demo，3 是上线，4 是长期运维。**
+**阶段 1–2 是做 Demo，3 是上线，4 是长期运维，5 是多 Agent + 生态。**
 
 ## 前置条件
 
@@ -189,6 +193,8 @@ store = SessionStore("database", Database("sqlite+aiosqlite:///sec.db"))  # 显�
 | 10 | 10-interrupt.md | 用户能喊停 | `cancel` / `CANCELLED` | 可控运行 |
 | 11 | 11-observability.md | 知道钱花在哪 | `bus.metrics` / `result.model_calls` | 能运维 |
 | 12 | 12-persistence.md | Agent 存进数据库 | `AgentDefinition` / `run_definition` | 能重启 |
+| 13 | [13-orchestration.md](13-orchestration.md) | 多个 Agent 协作 | `as_tool` / `handoffs` | 能编排 |
+| 14 | [14-mcp.md](14-mcp.md) | 接外部 MCP 工具（**stdio / SSE / streamable-http 三种传输**） | `McpClient.stdio/sse/http` | 能用生态 |
 
 ## 每课的统一结构
 

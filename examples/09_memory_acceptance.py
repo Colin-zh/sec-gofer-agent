@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from tempfile import TemporaryDirectory
 
 from sec import Settings, ToolRegistry, run
-from sec.cognition import Memory
+from sec.cognition import Cognition, Memory
 from sec.exceptions.errors import EmbedderError
 from sec.llm.anthropic_provider import AnthropicProvider
 from sec.llm.base import ModelProvider
@@ -92,7 +92,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             FACT,
             provider=provider,
             store=store,
-            memory=memory,
+            cognition=Cognition(memory=memory),
             user_id=USER,
             memory_maintenance_threshold=2,
         )
@@ -106,7 +106,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             provider=provider,
             store=store,
             session_id=first.session_id,
-            memory=memory,
+            cognition=Cognition(memory=memory),
             user_id=USER,
             memory_maintenance_threshold=2,
         )
@@ -147,7 +147,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             QUERY,
             provider=provider,
             store=store,
-            memory=memory,
+            cognition=Cognition(memory=memory),
             user_id=USER,
         )
         check(
@@ -170,7 +170,7 @@ async def accept(settings: Settings, provider: ModelProvider, url: str) -> None:
             "我养了一只猫，名字叫雪球。",
             provider=provider,
             store=store,
-            memory=retry_memory,
+            cognition=Cognition(memory=retry_memory),
             user_id=USER,
             memory_maintenance_threshold=1,
             bus=failing_bus,
