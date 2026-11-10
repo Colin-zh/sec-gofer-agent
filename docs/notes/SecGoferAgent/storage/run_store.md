@@ -1,6 +1,6 @@
 ---
-tags: [storage, design, target]
-所属模块: src/sec/storage/run_store.py
+tags: [storage, design, target, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 
@@ -9,7 +9,7 @@ status: rejected; decided not to implement (see architecture §2.7)
 > ❌ **已决定不实现**（理由见 [[Sec-Gofer-Agent架构]] §2.7「不迁移决策」）。
 > 本文只保留设计讨论，**不会被实现**；不要据此以为 SDK 有这些能力。
 
-> **目标接口，尚未实现；下列代码是示意，不可直接运行。** 当前源码只有 `SessionStore`；本设计是已确认 SDK 架构的后续契约，不表示已有运行记录表或恢复能力。现状见 [[session_store]] 与 [[state]]、[[agent/runner]]。
+> **目标接口，尚未实现；下列代码是示意，不可直接运行。** 当前源码只有 `SessionStore`；本设计是已确认 SDK 架构的后续契约，不表示已有运行记录表或恢复能力。现状见 [[session_store]] 与 [[state]]、[[runtime/runner]]。
 
 ## 职责
 

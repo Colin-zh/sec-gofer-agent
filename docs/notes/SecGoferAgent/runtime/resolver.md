@@ -1,13 +1,13 @@
 ---
 tags: [runtime, design, resolver]
 所属模块: 目标 src/sec/runtime/resolver.py
-status: partial; DefaultToolResolver implemented (no version resolution)
+status: implemented; 版本选择显式拒绝（未实现索引，不静默忽略）
 ---
 
 # RuntimeResolver（目标契约）
 
 > 🟡 **部分实现**：`DefaultToolResolver`（4 个 namespace）已可用；
-> **目标契约**里的 version/revision 解析尚未实现。 Agent 领域声明和绑定格式见 [[agent/definition]]、[[agent/bindings]]。
+> `ResourceRef.version` **不是死字段**：非默认值会被 `ResolveError` 拒绝（见正文）。目标契约里的版本索引尚未实现。 Agent 领域声明和绑定格式见 [[agent/definition]]、[[agent/bindings]]。
 >
 > 以下代码片段仅用于解释目标类型边界；不可直接运行，也不代表当前 SDK 导出。
 

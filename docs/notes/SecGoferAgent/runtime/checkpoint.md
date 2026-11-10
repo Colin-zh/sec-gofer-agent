@@ -1,6 +1,6 @@
 ---
-tags: [runtime, design, checkpoint]
-所属模块: 目标 src/sec/runtime/checkpoint.py
+tags: [runtime, design, checkpoint, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 
@@ -9,7 +9,7 @@ status: rejected; decided not to implement (see architecture §2.7)
 > ❌ **已决定不实现**（理由见 [[Sec-Gofer-Agent架构]] §2.7「不迁移决策」）。
 > 本文只保留设计讨论，**不会被实现**；不要据此以为 SDK 有这些能力。
 
-> **目标接口，尚未实现。** 当前 Session 快照与失败续跑不等同于此处的可恢复执行快照；当前行为见 [[agent/runner]]、[[session/session]]。
+> **目标接口，尚未实现。** 当前 Session 快照与失败续跑不等同于此处的可恢复执行快照；当前行为见 [[runtime/runner]]、[[session/session]]。
 >
 > 以下代码片段仅用于解释目标类型边界；不可直接运行，也不代表当前 SDK 导出。
 

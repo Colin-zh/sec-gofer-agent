@@ -1,145 +1,205 @@
 ---
 tags: [orchestration, design, subagent]
 所属模块: src/sec/orchestration/subagent.py
+status: implemented
 ---
 
-# 子代理（Subagent）
+# 子 Agent 当工具（subagent）
 
-> 对应源码：`src/sec/orchestration/subagent.py`（🔨 P4 待实现）。
+> 对应源码：`src/sec/orchestration/subagent.py`（P4-3a 已实现）
+> 上游：[[agent/agent]]（`Agent.registry()`）、[[runtime/runner]]（`run()`）
+> 姊妹篇：[[runtime/handoff]]（控制权转移，本质相反）
 
-## 目标接口与代码讲解
+## 职责
 
-以下为目标契约，不代表当前可调用：
-
-```python
-from dataclasses import dataclass
-from typing import Literal
-
-@dataclass(frozen=True, slots=True)
-class SubagentInvocation:
-    parent_run_id: str
-    parent_action_id: str
-    child_run_id: str
-    target_agent_revision: str
-    task: str
-
-@dataclass(frozen=True, slots=True)
-class SubagentOutcome:
-    child_run_id: str
-    status: Literal["succeeded", "failed", "cancelled", "waiting_approval"]
-    output: str | None
-    error_code: str | None
-```
-
-父动作先保存确定的 `child_run_id`，重放时读取同一子任务，而不是再创建一份。目标版本在启动前解析，子任务以独立历史执行；共享 store 可承载不同 session，隔离靠身份和状态边界，不靠强制复制数据库。
-
-子任务预算受父级授权和剩余预算限制；配置 `read_only=True` 必须有能力约束，不能用一个标签掩盖子 Agent 的写工具。取消向子任务传播，已完成外部副作用不因取消而自动撤销。子任务待审批不是成功的空输出，应让父动作进入等待状态。
-
-### 错误与验证
-
-工具适配可将可预期任务失败转换为明确的 `is_error` 结果；身份错误、存储损坏和恢复冲突不能用 broad catch 转成普通文本。用量以子 run 为来源记账，父聚合去重，不重复计入父消息累计。
-
-验证：父进程崩溃后不重复启动子任务、共享 store 下双子会话隔离、取消传播、审批等待与恢复、子预算耗尽、输出错误结构、跨 run 用量不重复。恢复契约见 [[runtime/运行总览]]。
-
-## 职责（先看这个）
-
-把 Agent 包装成**工具**（agent as tool）：主 agent 调用 → 子 agent 独立执行 → 返回结果。**控制权不转移**。
+把另一个 `Agent` 包成一个 `Tool`，**控制权留在父 Agent**：父调用、拿结果、继续推理。
 
 ```python
-researcher = Agent(name="researcher", instructions="研究市场数据", tools=(web_search,))
+from sec.orchestration import as_tool
 
-supervisor = Agent(
-    name="supervisor",
-    instructions="分派任务给专家并汇总",
-    tools=[as_tool(researcher, settings=settings, read_only=True)],
+researcher = Agent(name="researcher", instructions="查资料，返回要点。", read_only=True)
+
+writer = Agent(
+    name="writer",
+    instructions="需要资料时调 researcher。",
+    tools=(as_tool(researcher, settings=settings, max_turns=5),),
 )
 ```
 
-### 执行语义
+工具名默认 `agent.name`，description 默认 `agent.description`。
 
-```
-主 agent 调用 researcher(task="研究 X 市场")
-  → 新建独立 session
-  → await researcher.run(settings, task)
-  → 返回 result.final.text 作为 ToolResultContent
-  → 主 agent 继续（控制权没变，模型以为只是调了个工具）
-```
+## 和 `handoff` 的本质区别
 
-## 核心抽象（重点代码 + 说明）
+两者从**模型视角**都是「一次工具调用」（都是 `ToolSpec`），但**执行语义相反**：
+
+| | `as_tool` | `handoff` |
+| --- | --- | --- |
+| 工具**返回**什么 | 子 Agent 的最终回答（文本） | **交接信号**，不是业务内容 |
+| 谁继续干活 | **父 Agent**（拿到结果继续想） | **子 Agent**（父退出） |
+| 控制流 | 函数调用 `call → return` | 状态转移 `goto` |
+| 循环结构 | 嵌套（父 loop 里嵌子 `run`） | 同一个 loop 换 owner |
+| session | **独立** | **共享**（历史延续） |
+| system prompt | 父的不变 | 换成子的 |
+| 子能看到父历史吗 | ❌ | ✅（全部） |
+| 最终回答是谁的 | **父的**（它会总结子结果） | **子的**（父没机会总结） |
+| LLM 调用 | 父 N 次 + 子 M 次 + 父再 K 次 | 父 1 次决策 + 子 M 次 |
+
+**一个可检验的判据**：把父的 `max_steps` 设为 1 ——
+`as_tool` 下父被截断（没有最终回答）；`handoff` 下有（子的回答）。
+
+## 关键决策
+
+### 决策 1：子 Agent 用**独立 session**
+
+| 方案 | 优点 | 缺点 |
+| --- | --- | --- |
+| **A. 独立 session** | 上下文窗口隔离；子历史不污染父 | 父看不到子的推理过程 |
+| B. 共享父 session | 上下文连续 | 两套 system prompt 冲突；子历史进父的会话树 |
+| C. 独立 + 输入摘要 | 隔离 + 必要上下文 | 多一次 LLM 调用 |
+
+**选 A**。这是三个主流框架的共识：
+
+| 框架 | 原话 |
+| --- | --- |
+| LangChain | 「subagents are **stateless**... each invocation works in a **clean context window**, preventing context bloat」 |
+| Claude Agent SDK | 「a subagent returns **only its final response**... grows by a summary, not by the subtask's transcript」 |
+| OpenAI Agents SDK | 「Nested `agent.asTool()` runs may attach a **different context**」 |
+
+### 决策 2：默认**不共享父的 cognition**
 
 ```python
-def as_tool(
-    agent: Agent,
-    *,
-    settings: Settings,
-    name: str | None = None,             # 默认 agent.name
-    description: str | None = None,      # 默认 agent.instructions 摘要
-    read_only: bool = False,             # True → 并行 + 免审批
-    progress: ProgressSink | None = None,  # 实时进度
-    store: SessionStore | None = None,   # 默认 in_memory（隔离 + 无锁竞争）
-) -> Tool: ...
+as_tool(agent, settings=s)                        # 子 Agent 无记忆/知识
+as_tool(agent, settings=s, cognition=cognition)   # 显式共享
 ```
 
-## 关键决策（含方案对比）
+**为什么不默认共享**：共享后「谁写的这条记忆」变模糊。子 Agent 的职责是「做一件被委托的事」，
+不是「学习」；长期记忆该由父（或调用方）显式决定。
 
-### 决策 1：子 agent 用独立 session，store 可共享
+### 决策 3：**不继承**父的工具
 
-| 方案 | 问题 |
+子 Agent 用 `agent.registry()`（内置工具 + 它自己声明的 + 它的 skills），
+**不继承父的 `tools`**。
+
+理由：权限边界要能一眼看出来——「子 Agent 能做什么」等于「它的名片上写的」。
+若继承父的工具，子能做的事就取决于「谁调用了它」。
+
+### 决策 4：异常转成 `is_error` 的工具结果
+
+| 情况 | 行为 |
 | --- | --- |
-| 共享 session | 子 agent 的历史污染主子对话；上下文爆炸 |
-| 共享 store、独立 session/run | 可以隔离；数据库写并发由后端管理，不是必然乐观锁冲突 |
-| 独立 in_memory store | 适合本地临时任务，不满足持久父子任务恢复 |
+| 子 run 抛异常 | 工具结果 `is_error=True` + 异常摘要（父可决定重试/换策略） |
+| 子 run 被取消 | 同上（`cancelled` 也当错误） |
+| 父被取消 | 子的 `cancel` 共享父的 cancel（必须传下去，否则父停了子还在跑） |
 
-原先“每子任务独立 store”的倾向由目标替代：隔离历史与状态，但允许共享基础设施。平台恢复任务必须使用持久 store。
+**为什么不抛穿**：子 Agent 的一次失败不该让整个 run 失败。父 Agent 有更多信息决定怎么办。
 
-### 决策 2：子 agent 用独立 EventBus（独立 trace）
-
-| 方案 | 结果 |
-| --- | --- |
-| 共享 bus | 子 agent 的 turn/span 混入父 trace 树，层级错乱 |
-| **独立 bus** | 父只看到「工具调用」这一层；子内部通过 `progress` 转发 |
-
-### 决策 3：`read_only` 必须显式暴露，默认 False
-
-loop 的并行判定是 `tool.annotations.read_only`（`loop.py:428`），`ToolAnnotations.read_only` 默认 False。
-
-| `as_tool` 默认 | 后果 |
-| --- | --- |
-| `read_only=False`（**选**） | 串行 + 需审批（保守、安全） |
-| `read_only=True` | 并行 + 免审批（只对**纯分析型**专家安全） |
-
-> 默认 False 是「默认安全」：专家内部可能有写操作。纯分析专家由调用方显式设 True 换取并行。
-
-### 决策 4：失败返回 `is_error=True` 的工具结果
-
-不抛异常——让模型看到错误并自行恢复（与普通工具一致）。
-
-### 决策 5：用量不进父 `session_totals`
-
-子 agent 独立 session，其 `usage` 记在子 session。跨 agent 汇总属后续「非消息用量 entry」范畴。
-
-## 进度可见性
+### 决策 5：`max_turns` 独立于父的 `max_steps`
 
 ```python
-async def on_progress(p: AgentProgress):
-    print(f"[{p.agent}] {p.kind} {p.detail}")
-
-tool = as_tool(researcher, settings=settings, progress=on_progress)
+as_tool(researcher, settings=s, max_turns=5)   # 子最多 5 步
 ```
 
-实现：子 `EventBus` + [[progress]] 的 `attach_progress` 转发。见 [[progress]]。
+**默认值**：`None` → 用 `settings.max_steps`。
 
-## 参考分析（只引开源框架）
+**为什么不共用父的剩余步数**：子 Agent 的复杂度与父无关。父用 3 步就找到了子，
+不代表子只需要 3 步。
 
-| 框架 | 借鉴点 |
-| --- | --- |
-| **OpenAI Agents SDK** | Agent as tool：`agent.as_tool()`，返回子 agent 的最终输出 |
-| **LangGraph** | 子图（subgraph）作为节点；状态隔离 + 结果合并 |
-| **Microsoft Agent Framework** | Agent 节点可嵌在 Workflow 中，输入输出约定共享 |
+### 决策 6：`output_extractor` —— 子结果怎么压成文本
+
+```python
+as_tool(agent, settings=s)                              # 默认：result.final.text
+as_tool(agent, settings=s, output_extractor=my_extract) # 自定义
+```
+
+默认取 `final.text`。但有时想要更多：
+
+```python
+def extract(result: RunResult) -> str:
+    tools = [c.name for m in result.messages for c in m.tool_uses]
+    return f"调用了 {tools}。结论：{result.final.text if result.final else '（无）'}"
+```
+
+**为什么按需**：父 Agent 看到的「子结果」应该只包含**决策所需的信息**，
+不是子的完整轨迹（那会撑爆父的上下文）。
+
+### 决策 7：`provider` —— 父和子可以用不同模型
+
+```python
+as_tool(researcher, settings=s, provider=cheap_provider)   # 检索用便宜模型
+```
+
+**为什么需要**：「查一下」这类子任务用小模型就够，父的推理用大模型。
+不给这个参数的话，测试也只能打真网络（`Agent.run` 的 `provider` 无法从外部注入）。
+
+**生命周期**：传了 `provider` 时调用方负责 `aclose()`（`run()` 的 `owns_provider` 只关自己建的）。
+
+### 决策 8：`read_only` —— 让 loop 并行执行
+
+```python
+as_tool(researcher, settings=s, read_only=True)   # 多个只读委托会 asyncio.gather
+```
+
+父一次调多个 `read_only=True` 的子 Agent 时，`loop.py` 会并发执行（[[]] 的「并行」模式②）。
+默认 `False`（子可能写文件）。
+
+## 与主流框架的对应
+
+| 框架 | 等价 API | 关键参数 |
+| --- | --- | --- |
+| **OpenAI Agents SDK** | `agent.as_tool(tool_name=, tool_description=, max_turns=, custom_output_extractor=, is_enabled=)` | 我们抄 `max_turns` / `output_extractor` |
+| **Google ADK** | `AgentTool(agent=...)` | 完成后**自动返回父**（和我们一致） |
+| **LangGraph** | subgraph 作为 `ToolNode` | 需要显式包装 |
+| **Claude Agent SDK** | `Task` 工具（subagent） | 工具集可收窄（我们用 `Agent.registry()` 天然满足） |
+| **CrewAI** | `allow_delegation=True`（manager 委派） | 只有这一种，**没有 handoff** |
+| **AutoGen** | 普通工具函数 + `GroupChat` 调度 | 无内置 as_tool |
+
+**共识**：子 Agent 独立上下文、只回摘要。
+
+## 与 A2A 的关系
+
+`as_tool` 是 **A2A「delegate a subtask and wait」模式的单进程版**。
+
+| | `as_tool` | A2A（跨进程） |
+| --- | --- | --- |
+| 边界 | 进程内，共享内存 | HTTP + JSON-RPC |
+| 发现 | 代码里直接引用 `Agent` | **Agent Card**（`/.well-known/agent.json`） |
+| 生命周期 | 一次 `run()` 阻塞返回 | **Task 状态机**（`submitted → working → input-required → completed`） |
+| 认证 | 无 | OAuth2 / API Key / mTLS |
+
+**留缝**：远程 Agent 也返回 `Tool`（`ResourceRef("http", "https://...")` +
+`DefaultToolResolver(http=...)` 已支持），父 Agent 无感知。
+
+见 [[orchestration/编排总览]] 的「与 MCP / A2A 的分层」。
+
+## 已知限制
+
+| 限制 | 影响 | 解决阶段 |
+| --- | --- | --- |
+| 子 run 用**独立 `UsageLedger`**，父 `RunResult.model_calls` 不含子调用 | 成本归因不完整（`bus.metrics` 能看到计数） | 后续（需改 `run()` 允许注入 ledger） |
+| 子 run 会**嵌套 trace**（run 里套 run） | trace 树变深，排查稍复杂 | 接受（OpenAI 也有同样问题，见其 issue #2348） |
+| 子 Agent 之间**不能互相调用**（无环形检测） | 递归 `as_tool` 会无限嵌套 | 后续（成本低，但收益也低） |
+
+## 分期
+
+| 期 | 内容 | 状态 |
+| --- | --- | --- |
+| **P4-3a-1** | `as_tool()` + spec 生成 + 独立 session | ✅ 已实现 |
+| **P4-3a-2** | `max_turns` / `output_extractor` / `is_enabled` / `provider` / `read_only` | ✅ 已实现 |
+| **P4-3a-3** | 15 个测试（`tests/test_subagent.py`） | ✅ 15 passed |
+| **P4-3a-4** | 教程第 13 课（委托 vs 交接） | ✅ 已写（`tutorial/13-orchestration.md`） |
+
+### 实现备注
+
+- `max_turns` 走 `replace(settings, max_steps=max_turns)`——`Settings` 是 frozen
+  dataclass，`Agent.run()` 不单独收 `max_steps`。父的 settings 对象不被改动（有测试）。
+- 延迟 import `Agent`（`orchestration` → `agent`）：P4-3b 让 `Agent.registry()` 生成
+  handoff 工具时会反向 import `orchestration.handoff`，顶层引入会成环。
+- `is_enabled` 与上游一致：**只拦执行、不从 schema 移除**（有测试断言「schema 里仍可见」）。
 
 ## 相关
 
-- [[agent]]（Agent 配置对象）
-- [[handoff]]（控制权转移，与 subagent 语义不同）
-- [[progress]]（子 agent 进度）
-- [[编排总览]]（四种模式对照）
+- [[runtime/handoff]]（控制权转移，本质相反）
+- [[orchestration/编排总览]]（多 Agent 全景 + MCP/A2A 分层）
+- [[agent/agent]]（`registry()` / `Agent` 字段）
+- [[runtime/runner]]（`run()` 的组件入口）
+- [[cognition/api]]（`cognition=` 是否共享）

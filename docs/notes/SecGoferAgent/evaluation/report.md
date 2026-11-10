@@ -1,44 +1,213 @@
 ---
 tags: [evaluation, design]
 所属模块: src/sec/evaluation/report.py
+status: implemented; render + diff + Candidate
 ---
 
-# 评估报告
+# 评估报告（report）
 
-> 对应源码：`src/sec/evaluation/report.py`（占位，未实现）。
+> 对应源码：`src/sec/evaluation/report.py`（`CaseEvaluation` / `EvaluationReport` / `render`）
+> 上游：[[evaluation/runner]]（`evaluate()` 产出）
 
-## 职责（先看这个）
+## 职责
 
-把一批 `Score` + 运行产物汇总成报告。
-
-## 设计要点
+把一批 `MetricResult` + 运行产物汇总成**能一眼看出「哪里变差了」**的结构。
 
 ```python
 @dataclass(frozen=True, slots=True)
-class Report:
+class CaseEvaluation:
+    case_id: str
+    output: str = ""
+    metrics: tuple[MetricResult, ...] = ()
+    error: str | None = None
+    tokens: int = 0
+    duration_ms: float = 0.0
+
+    @property
+    def passed(self) -> bool:
+        """**所有** metric 都过才算过（不是均分过）。"""
+        if self.error is not None:
+            return False
+        return all(m.passed for m in self.metrics)
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationReport:
     dataset: str
-    total: int
-    passed: int
-    failed_cases: tuple[str, ...]      # 失败 case id
-    total_tokens: int
-    total_cost_usd: float
-    duration_ms: float
-    scores: tuple[Score, ...]
+    results: tuple[CaseEvaluation, ...] = ()
+    duration_ms: float = 0.0
 ```
 
-输出两种形态：
+## 三个聚合口径
 
-- `render_text()`：人读（CI 日志）
-- `to_dict()`：结构化（前端 / 趋势对比）
+```python
+report.total           # 用例数
+report.passed          # 全部 metric 都过的用例数
+report.score_by_metric # {"exact_match": 0.8, "tool_call": 1.0}  ← 每个指标的均分
+report.failures        # 失败用例的 (case_id, metric, reason)
+report.total_tokens    # 全部 model_calls 求和
+```
+
+**为什么要两套口径**（`passed` vs `score_by_metric`）：
+
+| 看什么 | 回答 |
+| --- | --- |
+| `passed / total` | 「这批还有多少没过」——回归门禁看的 |
+| `score_by_metric` | 「哪个维度退化了」——调优看的 |
+
+**例**：通过率从 90% → 85%，但 `faithfulness` 从 0.95 → 0.70 —— 后者告诉你去查检索。
+
+## `render()` 的输出
+
+```text
+dataset: aml-smoke   passed 8/10   tokens 12403   12.4s
+
+metric               mean    min    fail
+exact_match          0.80    0.00   2
+tool_call            1.00    1.00   0
+
+失败明细:
+  c3  exact_match=0.00  期望「中风险」，实际「低风险」
+  c7  exact_match=0.00  Agent 跑挂：TimeoutError
+```
+
+**对齐 `bus.metrics.render_text()` 的风格**（对齐宽度、按列），这样两类输出放一起不刺眼。
 
 ## 关键决策
 
-| 决策 | 选择 | 理由 |
+### 决策 1：`passed` 用「全过」，不用「均分过」
+
+| 方案 | 问题 |
+| --- | --- |
+| 均分 ≥ 阈值算过 | 一个 0 分被其他高分救回来——真实的回归会被掩盖 |
+| **全部 metric 都过** | 严格；但符合「门禁」语义：任何一项退化都要拦 |
+
+**例外**：调用方想看「综合分」时自己算 `score_by_metric` 的均值，报告不替你决定权重。
+
+### 决策 2：`error` 不为空时 `passed=False`，但 metric 仍然跑
+
+```python
+if self.error is not None:
+    return False          # 跑挂了不可能「通过」
+```
+
+但 `runner` 仍会对出错的 case 跑 metric（见 [[evaluation/runner]] 决策 3）——
+因为「出错」本身可能是**期望行为**（例如「必须触发护栏拦截」的用例）。
+
+所以 `render()` 的失败明细会同时显示 `metric` 与 `error`，让读者判断哪个是主因。
+
+### 决策 3：不做历史对比
+
+```python
+# 想比两次运行，自己存
+report1 = await evaluate(...)
+report2 = await evaluate(...)
+print(regressions(report1, report2))     # 用户自己写 15 行
+```
+
+**理由**：「历史趋势」需要存储 + 时间轴 + 基线管理——那是平台（LangSmith / Confident AI）的事。
+
+**但提供最小帮助**：`score_by_metric` 是 dict，两次相减就能看差异。
+
+### 决策 4：`render()` 返回 `str`，不自己 print
+
+和 `bus.metrics.render_text()` / `bus.tracing.render_tree()` 一致。
+
+**理由**：调用方可能写日志、可能断言内容、可能插到报告里。`print` 是副作用，库不该有。
+
+## 一个产出示例
+
+```python
+report = await evaluate(...)
+
+# CI 门禁
+if report.passed / report.total < 0.9:
+    raise SystemExit(f"通过率 {report.passed}/{report.total} 低于 90%")
+
+# 调优：看哪个指标退化
+for metric, mean in report.score_by_metric.items():
+    if mean < 0.8:
+        print(f"⚠️ {metric} 均分只有 {mean:.2f}")
+
+# 失败明细
+for case_id, metric, reason in report.failures:
+    print(f"  {case_id} {metric}: {reason}")
+```
+
+## 版本对比（RSI 的基础，P3）
+
+```python
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """一版配置 + 它的评估结果。"""
+    label: str                                  # "baseline" / "hint-v2"
+    definition: AgentDefinition | None = None   # 可序列化 → 能存能比
+    report: EvaluationReport
+
+@dataclass(frozen=True, slots=True)
+class ReportDiff:
+    per_metric: dict[str, float]     # b - a（正 = 变好）
+    regressed: dict[str, float]      # 变差的指标（负值）
+    improved: dict[str, float]       # 变好的指标
+
+    @property
+    def accepted(self) -> bool:
+        """有改善且无回退——RSI 采纳候选的判据。"""
+        return bool(self.improved) and not self.regressed
+
+def diff(baseline: EvaluationReport, candidate: EvaluationReport) -> ReportDiff: ...
+```
+
+**`accepted` 的口径**：任一指标退化就拒绝。
+
+**为什么**：通过率 +2% 但 `faithfulness` -20%，不能算「变好了」——
+RSI 最怕「为了指标好看而牺牲别的维度」。
+
+### `diff` 的第三态：归因不清（P3.5）
+
+上面只是「报告层」的比较。到 P3.5 引入 [[evaluation/bounds]] 后，`diff` 还要判断
+**「两版之间到底改了什么」**——否则指标涨了也不知道能归功于谁：
+
+| 改动类型 | 判定 | 理由 |
 | --- | --- | --- |
-| 是否做基线对比 | ⏸ | 需要存储历史报告；先做单次报告 |
-| 是否阻塞 CI | ✅ 提供 `passed == total` 判定 | 最直接的回归门禁 |
+| 只有 `mutable` 字段变 | `accepted`（进搜索） | 正常候选 |
+| 只有 `pinned` 字段变 | **`rejected`** | 不是优化目标 |
+| `mutable` + `pinned` 混改 | **`rejected`** | 归因不清 |
+| 碰到 `MetaBounds` | **`rejected`** | 改考卷 / 关护栏 |
+
+所以 `ReportDiff` 在 P3.5 会多一个字段：
+
+```python
+def judge(a: Harness, b: Harness, *, bounds: HarnessBounds) -> DiffVerdict:
+    """`DiffVerdict(accepted, reason)`——三态判定的入口。"""
+```
+
+**关键**：`pinned` 字段也要 `diff`，但要 **`rejected` 而不是忽略**。如果直接「不比较」，
+就会出现「B 版同时改了 prompt 和 temperature，指标涨了，以为是 prompt 的功劳」。
+
+完整样例见 [[evaluation/bounds]] 的「样例 4」。
+
+**SDK 只给 `diff`**：`propose()`（从诊断生成改进提案）、promote、回滚都是调用方/平台的事
+（见 [[evaluation/评估总览]] 的边界表）。
+
+## 未实现
+
+| 能力 | 状态 |
+| --- | --- |
+| `CaseEvaluation` / `EvaluationReport` | ⏸ P0 |
+| `render()` | ⏸ P0 |
+| HTML / Markdown 报告导出 | ❌ 决定不做（`render()` 的文本能直接贴进 PR） |
+| `ReportDiff` / `diff()` / `Candidate` | ✅ 已实现 |
+| `DiffVerdict` 三态判定（`judge()`） | ⏸ P3.5（依赖 [[evaluation/bounds]]） |
+| `CostProfile` 进报告（Pareto 多候选） | ⏸ P3.5 |
+| 历史趋势 / 基线管理 | ❌ 平台侧（`diff` 只比两份报告） |
+| 按 `metadata` 分组统计（category / tag） | ⏸ P1（`metadata` 已经是 dict，实现成本低） |
 
 ## 相关
 
-- [[评估总览]]
-- [[scorer]]
+- [[evaluation/评估总览]]（MOC）
+- [[evaluation/bounds]]（`diff` 三态判定的边界来源）
+- [[evaluation/harness]]（`Candidate.definition` 的磁盘形态）
+- [[evaluation/runner]]（产出 `CaseEvaluation`）
+- [[evaluation/metric]]（`MetricResult`）
+- [[observability/metrics]]（`render_text()` 的风格基准）

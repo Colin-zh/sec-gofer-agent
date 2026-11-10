@@ -1,15 +1,96 @@
 ---
 tags: [tools, design, mcp]
 所属模块: src/sec/tools/mcp/client.py
+status: implemented
 ---
 
 # MCP 客户端
 
-> 对应源码：`src/sec/tools/mcp/client.py`（占位，未实现）。
+> 对应源码：`src/sec/tools/mcp/client.py`（P0 已实现，仅 stdio）
+>
+> **已实现**：三种传输（stdio / sse / streamable-http）、超时、
+> 目录 revision 漂移检测、惰性重连、三类错误区分。
+> 下文「目标接口与代码映射」段是设计初衷的完整契约，实现与它对齐；
+> 未覆盖的部分在文末「未实现」列出。
 
 ## 职责（先看这个）
 
 维护与 MCP server 的连接，提供「发现工具 / 调用工具」两类操作。
+
+## 实际 API
+
+```python
+from sec.tools.mcp import McpClient
+
+# 三种传输
+async with McpClient.stdio(command="npx", args=[...], name="fs") as client: ...
+async with McpClient.sse("http://host:8000/sse", name="remote") as client: ...
+async with McpClient.http("http://host:8000/mcp", name="remote") as client: ...
+
+# 用法（三种一样）
+tools = await client.list_tools()                 # tuple[Tool]，绑定当次 revision
+tools = await client.list_tools(prefix="")        # 不加前缀
+result = await client.call("read_file", {"path": "/tmp/a"})
+resolver = client.resolver()                       # 给 DefaultToolResolver(mcp=)
+client.catalog.revision                            # 目录指纹
+server.generation                                  # 连接代次（每次重连 +1）
+```
+
+**`http()` 的自定义 header**：传 `http_client=httpx.AsyncClient(headers=...)`，
+**该 client 的生命周期由调用方负责**（SDK 不 close 外部资源）。
+
+### 为什么是 `async with`
+
+| 方案 | 问题 |
+| --- | --- |
+| 懒连接（首次调工具时连） | 隐藏状态：连接何时断开不可见 |
+| 进程级单例池 | 生命周期与 `run()` 不对齐；跨事件循环复用会炸 |
+| **`async with`** | 显式、可预测，和 sec 其他资源一致 |
+
+**代价**：不能配 `Agent.run_sync()`（它内部新建 loop，与连接绑定的 loop 不匹配）。
+
+### 超时语义
+
+`asyncio.wait_for` 只限制**本地等待**，超时抛 `OutcomeUnknownError`：
+
+```
+MCP tool 'slow' timed out after 0.5s; remote side effects unknown — verify before retrying
+```
+
+**不自动重试**——MCP 没有幂等保证，请求可能已经在远端执行了。
+
+**注意**：超时后连接被标记为 `needs_reconnect`，**下一次调用会先重连**
+（惰性），而不是在失败的那次调用里重试。
+
+## 三类失败
+
+| 错误 | 触发 | 处置 |
+| --- | --- | --- |
+| `McpError` | 未连接 / server 返回 `isError` | 可重试 |
+| `CatalogDriftError` | 用旧目录的 `Tool` 调新连接 | 重新 `list_tools()` |
+| **`OutcomeUnknownError`** | 超时 / 传输中断（请求可能已执行） | **核对远端状态，别重放** |
+
+## 目录 revision
+
+`ToolCatalog.revision` = `sha256(name + description + inputSchema)` 前 12 位。
+
+- **不含 annotations**：hint 变化不影响调用参数
+- `list_tools()` 返回的 `Tool` 绑定当次 revision
+- 调用时比对 → 不一致抛 `CatalogDriftError`（而不是把旧参数发给新定义）
+
+## 惰性重连
+
+```python
+async with McpClient.stdio(..., max_reconnects=3, reconnect_backoff=0.2) as client:
+    await client.call("crash", {})     # OutcomeUnknownError（server 崩溃）
+    await client.call("echo", {...})   # 自动重连成功，generation +1
+```
+
+**为什么是「下一次」而不是「本次重试」**：本次请求可能已在远端执行，
+重放有副作用风险。重连只保证「下一次调用能通」。
+
+退避：`backoff × attempt`（0.2s / 0.4s / 0.6s），不做抖动——
+SDK 场景下重连次数很少，抖动收益低于复杂度成本。
 
 ## 设计要点
 
@@ -31,7 +112,7 @@ tags: [tools, design, mcp]
 
 ## 目标接口与状态（未实现）
 
-当前 `src/sec/tools/mcp/client.py` 只有模块说明，没有 client、transport 或错误类型实现；安装 `mcp` extra 也不代表此 SDK adapter 已实现。以下代码是目标边界示意，不是当前可运行 API。协议 SDK 的具体 session/transport 类型应在实现时由 adapter 封装，不向上层泄漏。
+当前 `src/sec/tools/mcp/client.py` 只有模块说明，没有 client、transport 或错误类型实现；安装 `mcp`（主依赖） 也不代表此 SDK adapter 已实现。以下代码是目标边界示意，不是当前可运行 API。协议 SDK 的具体 session/transport 类型应在实现时由 adapter 封装，不向上层泄漏。
 
 ```python
 from dataclasses import dataclass

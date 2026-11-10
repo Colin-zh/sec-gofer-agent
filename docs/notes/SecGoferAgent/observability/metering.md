@@ -17,8 +17,8 @@ tags: [observability, design, metering]
 
 ```python
 ledger = UsageLedger()
-ledger.record(ModelCallRecord(kind="chat", usage=Usage(input_tokens=88, output_tokens=47), ...))
-ledger.record(ModelCallRecord(kind="memory.extract", usage=Usage(input_tokens=900, output_tokens=120), ...))
+ledger.record(ModelCallRecord(kind="chat", usage=Usage(input_tokens=88, output_tokens=47)))
+ledger.record(ModelCallRecord(kind="memory.extract", usage=Usage(input_tokens=900, output_tokens=120)))
 
 len(ledger.aux_calls)   # 1（排除 chat）
 ledger.summary()        # {"chat": {...}, "memory.extract": {...}}

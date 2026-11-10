@@ -1,15 +1,32 @@
 ---
 tags: [runtime, design, assembly]
 所属模块: 目标 src/sec/runtime/assembly.py
-status: partial; assemble() implemented (no RunManifest)
+status: implemented; RunManifest 已决策不做（见 runtime/manifest）
 ---
 
 # RuntimeAssembly（目标契约）
 
 > 🟡 **部分实现**：`assemble()` + `HostResources` + `AssembledRun` 已可用；
-> **目标契约**里的 `RunManifest` / `ResolvedDependencies` 未实现（见 §2.7 不迁移决策）。 当前工具注册表的职责见 [[tools/registry]]；当前 Agent 的 builtin 装配见 [[agent/agent]]。
+> `RunManifest` / `ResolvedDependencies` **已决策不实现**（见 [[runtime/manifest]]）；当前 manifest 语义由 [[session/session]] 的 entry 树承担。 当前工具注册表的职责见 [[tools/registry]]；当前 Agent 的 builtin 装配见 [[agent/agent]]。
 >
 > 以下代码片段仅用于解释目标类型边界；不可直接运行，也不代表当前 SDK 导出。
+
+## `bindings.handoffs` → 交接工具
+
+```python
+HostResources(agents={"billing": billing_agent})   # key = ResourceRef.resource_id
+```
+
+`assemble()` 为每个 `HandoffBinding` 生成 `transfer_to_<alias>` 工具（复用
+[[runtime/handoff]] 的 `handoff_tool`）。
+
+| 情况 | 行为 |
+| 宿主没给 `agents` | `AssemblyError`（带提示 `HostResources(agents={...})`），不静默跳过 |
+| `alias` 带 `transfer_to_` 前缀 | `AssemblyError`（会双重前缀） |
+| `binding.description` 有值 | 覆盖默认描述（模型靠它决定转不转） |
+
+**为什么给运行时 `Agent` 而不是 `AgentDefinition`**：交接目标的工具集/技能是权限边界，
+由宿主决定——目标可能本身是另一个 definition，宿主自己 `assemble` 过。
 
 ## 职责 / 不负责
 

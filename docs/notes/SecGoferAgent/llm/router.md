@@ -1,11 +1,14 @@
 ---
 tags: [llm, design, router]
-所属模块: src/sec/llm/router.py
+所属模块: —（规划中，代码未建）
+status: planned
 ---
 
 # 模型路由设计
 
-> 对应源码：`src/sec/llm/router.py`（P3 实现）
+> **⏸ 规划中，代码未建。** 为避免空占位文件（只有 docstring 的 `.py`），源码位置暂不建文件；实现时按本文契约落地。
+
+> 对应源码：`src/sec/llm/router.py`（**未建**）
 
 ## 职责（先看这个）
 

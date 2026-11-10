@@ -1,6 +1,6 @@
 ---
-tags: [session, design, target]
-所属模块: src/sec/session/turns.py
+tags: [session, design, target, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 

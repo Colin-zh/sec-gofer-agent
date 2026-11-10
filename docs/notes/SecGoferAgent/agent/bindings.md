@@ -58,7 +58,6 @@ class HandoffBinding:
     ref: ResourceRef
     alias: str
     description: str
-    context_mode: Literal["summary", "selected", "full"]
 
 @dataclass(frozen=True, slots=True)
 class AgentBindings:
@@ -80,7 +79,9 @@ class AgentBindings:
 
 `load_mode` 仅控制技能使用方式，不赋予其工具依赖权限。`top_k` 是知识检索输出数量，必须是正整数且受宿主上限约束；重排、阈值等高级策略归知识检索配置，不在第一步随意加入未定义字段。
 
-Handoff 的 description 说明何时转交，context_mode 请求传递方式；二者不是业务条件执行器或授权依据。selected 模式的具体上下文投影契约须在 [[orchestration/handoff]] 实现前确认，不能用未定义的字符串条件替代校验。
+Handoff 的 `description` 说明何时转交，不是业务条件执行器或授权依据。
+
+**已移除 `context_mode`**（原 `summary` / `selected` / `full`）：声明了但没有任何读取方——`_assemble_handoffs()` 创建交接工具时完全忽略它。当前交接**总是传全量历史**（session 是同一条链）。需要「交接带多少上下文」时再实现，而不是留一个无效字段。
 
 ### 结构校验与资源校验分离
 

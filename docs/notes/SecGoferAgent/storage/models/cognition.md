@@ -1,6 +1,6 @@
 ---
-tags: [storage, design, orm, target]
-所属模块: src/sec/storage/models/cognition.py
+tags: [storage, design, orm, target, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 

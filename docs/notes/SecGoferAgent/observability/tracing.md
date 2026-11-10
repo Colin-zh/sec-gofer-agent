@@ -253,7 +253,7 @@ async def span(
     *,
     bus: EventBus | None = None,   # 缺省用 current_bus()
     **attrs: Any,                  # 任意业务属性（进 Span.attrs）
-) -> AsyncIterator[str | None]     # yield span_id；降级时 None
+) -> AsyncIterator[str | None]: ...   # yield span_id（无 bus 时 yield None）d；降级时 None
 ```
 
 ## 未来演进

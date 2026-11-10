@@ -59,19 +59,25 @@ flowchart TB
 | 会话    | `session/`              | [[会话总览]]                        | 会话树 + 状态机                  |
 | 存储    | `storage/`              | [[存储总览]]                        | 关系型 + 向量两种存储               |
 | 检索    | `retrieval/`            | [[检索总览]]                        | 重排 / 关键词 / 混合检索            |
-| 工具    | `tools/`                | [[工具总览]]                        | 工具定义、注册、MCP                |
+| 工具    | `tools/`                | [[工具总览]]                        | 工具定义、注册、MCP 适配            |
 | 认知    | `cognition/`            | [[cognition/记忆总览]]              | CoALA 分类与可组合 Cognition 门面  |
 | 动态记忆  | `cognition/memory/`     | [[cognition/memory/记忆总览]]       | Semantic、Episodic、提取、冲突与维护 |
 | 知识    | `cognition/knowledge/`  | [[cognition/knowledge/知识总览]]    | 文档、版本、录入、索引与知识检索           |
 | 技能    | `cognition/procedural/skills/`     | [[cognition/procedural/skills/技能总览]]       | 方法包、依赖、目录、版本与加载            |
 | 程序记忆  | `cognition/procedural/` | [[cognition/procedural/程序记忆总览]] | 已采纳规则、适用范围、技能激活与行为快照       |
 | 护栏    | `guardrails/`           | [[护栏总览]]                        | 输入输出过滤 + 审批                |
-| 观测    | `observability/`        | [[观测总览]]                        | 日志、指标、追踪、计量                |
+| 观测    | `observability/`        | [[observability/观测总览]]          | 日志、指标、追踪、计量 + OTel 桥接     |
 | 编排    | `orchestration/`        | [[编排总览]]                        | 子代理、交接、工作流                 |
-| 评估    | `evaluation/`           | [[评估总览]]                        | 数据集、执行、评分、报告（骨架）           |
+| 评估    | `evaluation/`           | [[evaluation/评估总览]]             | 用例 + 指标（DeepEval 为主 / RAGAS 为辅）+ 报告 |
+| Harness | `harness/`              | [[evaluation/harness]]（**唯一例外**） | 目录化的 Agent 配置：load / save / diff |
 | 配置    | `config/`               | [[settings]]                    | 集中配置                       |
 | 异常    | `exceptions/`           | [[errors]]                      | 统一异常                       |
 | 工具函数  | `utils/`                | [[通用函数总览]]                      | 通用函数                       |
+
+> **唯一的「有包无文档目录」例外**：`src/sec/harness/` 是独立包（不依赖 `evaluation`），
+> 但它的文档放在 [[evaluation/harness]]——因为 Harness 的价值只在「可评估 / 可 diff」
+> （RSI）语境下成立，单独成目录会重复 `bounds` / `report` 的内容。
+> 其余 16 个包都是一包一目录。
 
 ### 2.1 已确认的目标目录
 
@@ -174,37 +180,43 @@ src/sec/
 
 ### 2.1.1 当前源码目录（迁移基线）
 
-> ✅ 已实现 · 🔨 P4 进行中 · ⏸ 后置/占位
+> ✅ 已实现 · ⏸ 规划中（**占位**：代码未建，但目录位置已锁定）
 
 ```text
 src/sec/
 ├── __init__.py              顶层 API（Agent / run / Tool / Message …）
 │
 ├── agent/                   Agent 名片（纯声明）
-│   ├── agent.py             ✅ Agent + run()/run_sync()（skills= 渐进式披露）
-│   ├── definition.py        ✅ AgentDefinition（可序列化）
+│   ├── agent.py             ✅ Agent + run()/run_sync()（skills= 渐进式披露 / runtime= 预算）
+│   ├── definition.py        ✅ AgentDefinition（可序列化）+ AgentPolicy / RuntimePolicy
 │   └── bindings.py          ✅ AgentBindings / ResourceRef / 4 种 Binding
 │
 ├── runtime/                 运行时
 │   ├── runner.py            ✅ run / run_definition / approve / deny / RunResult
-│   ├── loop.py              ✅ run_loop（模型—工具闭环）
+│   ├── loop.py              ✅ run_loop（双层循环：turn / step）
+│   ├── dispatch.py          ✅ dispatch_tools → DispatchOutcome（tool_result 表完整）
+│   ├── signals.py           ✅ HandoffRequest / HandoffRecord / HandoffSignal（纯数据）
+│   ├── handoff_tools.py     ✅ handoff_tool / handoff_tools（transfer_to_* 生成器）
+│   ├── turn.py              ✅ Turn（一次 run_loop 的运行时投影）
 │   ├── context.py           ✅ ContextManager / Summarizer / TokenEstimator
 │   ├── hooks.py             ✅ Event / EventBus / HookContext（横切事件）
 │   ├── plan.py              ✅ Plan / PlanStep（纯数据，无策略）
 │   ├── progress.py          ✅ AgentProgress / ProgressSink / attach_progress
-│   ├── resolver.py          ✅ ToolResolver（引用 → Tool）
-│   └── assembly.py          ✅ assemble()（定义 → 可执行）
+│   ├── resolver.py          ✅ ToolResolver（引用 → Tool；版本选择显式拒绝）
+│   └── assembly.py          ✅ assemble() → AssembledRun / HostResources
 │
-├── orchestration/           多 Agent 编排
-│   ├── subagent.py          🔨 as_tool（agent as tool，控制权不转移）
-│   ├── handoff.py           🔨 控制权转移（transfer_to_<name>）
-│   └── workflow.py          ⏸ 显式流程（DAG / 状态图）
+├── orchestration/           多 Agent 编排（**只剩「委托」一个原语**）
+│   ├── subagent.py          ✅ as_tool（Agent 当工具，控制权不转移）
+│   └── workflow.py          ⏸ 显式流程（DAG / 状态图）—— 已决策不做
+│
+│   ※ 交接（handoff）的实现全部在 runtime/（signals / handoff_tools / dispatch /
+│     turn / runner）——交接要求 loop 能中断换 agent，属执行机制，不是编排策略。
 │
 ├── cognition/               认知层（三组件平级 + 门面）
 │   ├── api.py               ✅ Cognition 门面（跨源融合 + can_retrieve）
 │   ├── evidence.py          ✅ EvidenceBundle / to_bundle / rerank_by_source
 │   ├── store.py             ✅ 向量支援的 store 基类
-│   ├── block.py             ✅ 共享原语（ProceduralBlock / PLATFORM_SCOPE）
+│   ├── block.py             ✅ 共享原语（ProceduralBlock / PLATFORM_SCOPE / PUBLIC_SCOPE）
 │   ├── memory/              ✅ 事实记忆（api/semantic/episodic/gate/conflict/
 │   │                           consolidation/maintenance — 7 文件）
 │   ├── knowledge/           ✅ 外部语料（models/ingestion/publication/api — 4 文件）
@@ -222,16 +234,16 @@ src/sec/
 │   ├── validator.py         ✅ Validator 基类 + OnFailAction
 │   ├── guard.py             ✅ Guard 执行器
 │   ├── policy.py            ✅ policy 组合
-│   └── builtins/            ✅ 内置 validator 集合（34 个文件，清单见 [[builtins]]）
+│   └── builtins/            ✅ 内置 validator 集合（34 个，清单见 [[builtins]]）
 │
 ├── llm/                     模型
 │   ├── base.py              ✅ ModelProvider 协议 + StreamEvent
 │   ├── openai_provider.py   ✅ OpenAI 兼容
 │   ├── anthropic_provider.py ✅ Anthropic
 │   ├── embedding.py         ✅ Embedder
-│   ├── calls.py             ✅ CallKind + ModelCallRecord
+│   ├── calls.py             ✅ CallKind（10 类）+ ModelCallRecord
 │   ├── retry.py             ✅ 显式重试
-│   └── router.py            ⏸ main/small 路由
+│   └── router.py            ⏸ main/small 路由 —— 规划中（占位）
 │
 ├── messages/                消息与内容
 │   ├── message.py           ✅ Message / AssistantMessage / ToolResultMessage
@@ -239,27 +251,28 @@ src/sec/
 │   └── usage.py             ✅ Usage + SessionTotals
 │
 ├── observability/           可观测（事件消费者）
-│   ├── attach.py            ✅ attach(bus) — metrics + tracing 一行装配
+│   ├── attach.py            ✅ attach(bus) — metrics + tracing + OTel 一行装配
 │   ├── metrics.py           ✅ counter / histogram
 │   ├── tracing.py           ✅ span 树
 │   ├── metering.py          ✅ 调用账本
-│   └── export.py            ⏸ OTel / Langfuse 导出（P2-9）
+│   └── otel.py              ✅ 桥接到 OpenTelemetry（gen_ai.* 语义约定，no-op 降级）
 │
 ├── retrieval/               检索
 │   ├── api.py               ✅ Retriever（唯一入口 + preset）
 │   ├── types.py             ✅ 协议与类型
 │   ├── branch.py            ✅ Vector / BM25 / Time 三路
 │   ├── fusion.py            ✅ RRF / 加权
-│   └── reranker.py          ✅ 重排
+│   ├── reranker.py          ✅ 重排
+│   └── graph.py             ⏸ 图检索 —— 规划中（占位）
 │
 ├── session/                 会话领域模型
-│   ├── session.py           ✅ Session（树 + 实时建树）
+│   ├── session.py           ✅ Session（树 + 实时建树 + append_and_persist）
 │   └── state.py             ✅ 状态机 + PendingApproval
 │
 ├── storage/                 持久化后端
-│   ├── engine.py            ✅ 异步 DB 引擎
+│   ├── engine.py            ✅ 异步 DB 引擎（sqlite / postgres / opengauss）
 │   ├── models.py            ✅ ORM
-│   ├── session_store.py     ✅ 会话存储（树）
+│   ├── session_store.py     ✅ 会话存储（树，惰性建表）
 │   ├── vector_store.py      ✅ 向量
 │   ├── keyword_store.py     ✅ BM25（FTS5 / tsvector）
 │   ├── repo_store.py        ✅ Git 仓库（procedural 资源）
@@ -267,18 +280,31 @@ src/sec/
 │
 ├── tools/                   工具
 │   ├── tool.py              ✅ Tool / ToolSpec / ToolContext / ToolAnnotations
-│   ├── executor.py          ✅ 执行器（Local 同进程 / Isolated 子进程可硬停）
+│   ├── executor.py          ✅ ToolExecutor 协议 + ToolContext
+│   ├── local.py             ✅ LocalExecutor（同进程）
+│   ├── isolated.py          ✅ IsolatedExecutor（子进程，可硬停）
 │   ├── registry.py          ✅ ToolRegistry
-│   ├── builtins/            ✅ 7 个内置工具（清单见 [[builtins]]）
-│   └── mcp/                 ⏸ MCP 工具来源
-│       ├── client.py        ⏸ stdio / SSE / HTTP 连接
-│       └── bridge.py        ⏸ MCP tool → sec.tools.Tool
+│   ├── builtins/            ✅ 7 个内置工具 + skill.py（清单见 [[builtins]]）
+│   └── mcp/                 ✅ MCP 工具来源（stdio / sse / streamable-http）
+│       ├── client.py        ✅ McpClient（async with + revision 漂移 + 惰性重连）
+│       └── bridge.py        ✅ MCP tool → sec.tools.Tool（schema + 注解映射）
 │
 ├── evaluation/              评估（生态能力）
-│   ├── dataset.py           ✅ Case / Dataset（骨架）
-│   ├── runner.py            ⏸ 批量运行
-│   ├── scorer.py            ⏸ 规则 / LLM-as-judge
-│   └── report.py            ⏸ 报告
+│   ├── dataset.py           ✅ Case / CaseRun / Dataset
+│   ├── metric.py            ✅ Metric 协议 + MetricResult + Diagnosis + 4 离线指标
+│   ├── judges.py            ✅ GEval / Faithfulness / AnswerRelevancy /
+│   │                           ContextPrecision / ContextRecall
+│   ├── cost.py              ✅ CostProfile + Pareto / Invariance
+│   ├── bounds.py            ✅ HarnessBounds / EvalConfig / Perturbation / check_diff
+│   ├── remedy.py            ✅ Remedy 协议 + RetryWithHint / ReRetrieve / Escalate
+│   ├── runner.py            ✅ run_case() + evaluate()（并发 + 证据采集 + 自愈）
+│   └── report.py            ✅ EvaluationReport + render() + diff() / Candidate
+│
+├── harness/                 目录化的 Agent 配置（可版本化 / 可 diff）
+│   ├── loader.py            ✅ load_all / load_agent / save（yaml + md → AgentDefinition）
+│   ├── diff.py              ✅ 字段级差异（路径与 bounds.mutable 键一致）
+│   ├── code-reviewer/       ✅ 示例：只读审查 agent（含 skills/ + handoff）
+│   └── fixer/               ✅ 示例：有写权限的修复 agent
 │
 ├── config/                  ✅ 配置
 │   └── settings.py          ✅ Settings（from_env / 默认值）
@@ -290,10 +316,39 @@ src/sec/
 │   ├── id.py                ✅ UUIDv7 / trace(v4) / span(v4[:16])
 │   ├── logging.py           ✅ 结构化日志 + 脱敏（零依赖基础设施）
 │   ├── redact.py            ✅ 脱敏（密钥 + PII，logging 与 guardrails 共用）
+│   ├── paths.py             ✅ checked_path / PathEscapeError（技能包边界）
 │   └── text.py              ✅ split_text（段落 + 句尾 + 聚合 + 硬切）
 │
 └── py.typed
 ```
+
+**规划中（占位）的 3 处**：`orchestration/workflow.py` · `llm/router.py` · `retrieval/graph.py`。
+位置已锁定，代码未建；对应文档 `status: planned`。**不要因为「没实现」就从目录树里删掉**——
+它们是未来扩展的锚点，删了下次要从零想位置。
+
+#### 已知分层取舍（8 类，CI 强制登记）
+
+`scripts/check_deps.py` 检查「模块级循环」和「包级分层倒挂」。前者必须为 0；
+后者有 8 类**刻意接受**的取舍，登记在脚本的 `KNOWN_LAYER_EXCEPTIONS` 里，
+新增未登记倒挂会让 CI 失败。
+
+| 倒挂 | 根因 | 为什么不下沉 |
+| --- | --- | --- |
+| `cognition` → `runtime` | `TokenEstimator` 实现住在 runtime | 已用**函数内延迟 import**；改不了「需要一个默认估算器」 |
+| `guardrails` → `runtime` | 只用 `Event` 常量 | `Event` 是 25 个常量 + 32 个工厂方法的同一个类，拆开会破坏 `Event.INPUT` 与 `Event.handoff(...)` 的统一 |
+| `tools` → `runtime` | `isolated` executor 发 `tool_execution` 事件 | 子进程观测必须发事件，事件定义在 runtime |
+| `tools` → `observability` | `isolated` executor 用 `span()` | 同上；`span()` 是零依赖的 contextvar 工具，但住在 observability |
+| `llm` → `tools` | `ToolSpec` 是「模型看到的工具描述」 | `ToolSpec` 下沉到 `messages/` 要改 40+ 处，收益是「分层好看」而非功能 |
+| `runtime` → `agent` | `AgentDefinition` / `ResourceRef` 是**数据契约** | 数据契约本该在更底层，但拆出 `spec/` 包会让 `agent/` 只剩一个文件 |
+| `runtime` → `observability` | `runner` 用 `metering` / `tracing` | `observability/` 混了「基础工具」（metering/tracing）和「上层装配」（attach） |
+| `storage` → `session` | `SessionStatus` 枚举住在 `session` | 下沉到 `storage/models/` 是可选优化，未做 |
+
+**判断标准**：如果倒挂的是**数据/常量**（不是行为），且下沉成本大于收益，就登记为取舍；
+如果是**行为依赖**（下层调用上层的执行逻辑），必须修。
+
+**已修过的真倒挂**（不该再出现）：
+- `runtime` → `orchestration`（`HandoffSignal` 那次）→ 类型搬到 `runtime/signals.py`
+- `tools/executor` ↔ `tools/{local,isolated}`（末尾再导出造成的模块级环）→ 再导出移到 `tools/__init__.py`
 
 ### 2.2 分层关系
 
@@ -426,7 +481,7 @@ apps/web → apps/server → SDK 公共 API
 | `cognition/procedural.py`（`SkillSource` 440 行） | `cognition/procedural/skills/{models,package,source}.py` | ✅ 已拆 |
 | （共享原语） | `cognition/block.py`（`ProceduralBlock` / `PLATFORM_SCOPE` / 正文加载） | ✅ 新增（解 skills ↔ procedural 循环） |
 | `cognition/knowledge.py` | `cognition/knowledge/{models,ingestion,publication,api}.py` | ✅ 已拆 |
-| `cognition/procedural.py`（其余 1135 行） | `cognition/procedural/{api,sources,selection,snapshot,maintenance}.py` | ✅ 已拆（5 文件） |
+| `cognition/procedural.py`（其余 1135 行） | `cognition/procedural/{api,contract,maintenance,repository,user_profile,execution_rules}.py` | ✅ 已拆（6 文件；`selection`+`snapshot` 合并成 `contract`，`sources` 拆成 `repository`/`user_profile`/`execution_rules`） |
 | `cognition/{api,semantic,episodic,gate,conflict,consolidation}.py` | `cognition/memory/{api,semantic,episodic,gate,conflict,consolidation,maintenance}.py` | ✅ 已拆（7 文件） |
 | （旧 `Memory` 兼作门面） | `cognition/api.py`（`Cognition` 门面） | ✅ 新增：`Memory` 删掉 `knowledge=` / `procedural=`，组合职责上移 |
 | `cognition/store.py` | 迁入存储/检索适配 | ⏸ 过渡实现（`VectorStoreBacked` 基类） |
@@ -449,6 +504,36 @@ apps/web → apps/server → SDK 公共 API
 | — | `storage/checkpoint_store.py` | ❌ **不做** |
 | `session/session.py` | `session/session.py` | ✅ 保留 |
 | — | `session/turns.py` | ❌ **不做**（纯语义描述，已并入 `session/session.md`） |
+
+#### P4 新增模块（交接 / MCP / 评估 / Harness）
+
+迁移表只记录「旧 → 新」；这些是**净新增**，没有旧路径。
+
+| 新增 | 内容 |
+| --- | --- |
+| `runtime/dispatch.py` | `dispatch_tools` → `DispatchOutcome`（保证 tool_result 表完整） |
+| `runtime/signals.py` | `HandoffRequest` / `HandoffRecord` / `HandoffSignal`（纯数据） |
+| `runtime/handoff_tools.py` | `handoff_tool` / `handoff_tools`（`transfer_to_*` 生成器） |
+| `runtime/turn.py` | `Turn`（一次 `run_loop` 的运行时投影） |
+| `tools/mcp/client.py` | `McpClient`：stdio / sse / streamable-http + revision 漂移 + 惰性重连 |
+| `tools/mcp/bridge.py` | `tool_from_mcp`：MCP tool → `sec.tools.Tool` |
+| `harness/loader.py` | `load_all` / `load_agent` / `save`（目录 → `AgentDefinition`） |
+| `harness/diff.py` | 字段级差异（路径与 `bounds.mutable` 键一致） |
+| `harness/{code-reviewer,fixer}/` | 内置示例（含 handoff 连线） |
+| `evaluation/dataset.py` | `Case` / `CaseRun` / `Dataset` |
+| `evaluation/metric.py` | `Metric` 协议 + `MetricResult` + `Diagnosis` + 4 个离线指标 |
+| `evaluation/judges.py` | `GEval` / `Faithfulness` / `AnswerRelevancy` / `ContextPrecision` / `ContextRecall` |
+| `evaluation/cost.py` | `CostProfile` + Pareto 前沿 / `Invariance` |
+| `evaluation/bounds.py` | `HarnessBounds` / `EvalConfig` / `check_diff` |
+| `evaluation/remedy.py` | `Remedy` 协议 + `RetryWithHint` / `ReRetrieve` / `Escalate` |
+| `evaluation/runner.py` | `run_case` / `evaluate`（并发 + 证据采集 + 自愈） |
+| `evaluation/report.py` | `EvaluationReport` / `render` / `ReportDiff` / `Candidate` |
+| `observability/otel.py` | `attach_otel`（`gen_ai.*` 语义约定，no-op 降级） |
+| `utils/paths.py` | `checked_path` / `PathEscapeError`（技能包边界） |
+
+**删除**：`orchestration/handoff.py`（41 行纯 re-export + 过期 docstring）——
+交接的实质早已在 `runtime/`；`from sec.orchestration import HandoffRequest` 由
+`orchestration/__init__.py` 从 runtime 再导出，保持兼容。
 
 #### 不迁移决策（附理由）
 
@@ -486,7 +571,7 @@ apps/web → apps/server → SDK 公共 API
 
 - `from sec import ...`：**零变化** ✅
 - `from sec.agent import Event, run, RunResult, ...`：**仍可用**（`agent/__init__.py` 从 `runtime` 再导出）✅
-- `from sec.tools.executor import LocalExecutor`：**仍可用**（executor 再导出）✅
+- `from sec.tools.executor import LocalExecutor`：**已移除**（会造成 `executor ↔ local` 模块级环）；改从 `sec.tools` 导入 ✅
 - `from sec.cognition.procedural import SkillSource`：**仍可用**（procedural 再导出）✅
 - `from sec.cognition.knowledge import Knowledge, Document`：**仍可用**（包 `__init__` 再导出）✅
 
@@ -578,7 +663,7 @@ flowchart LR
     F -- 是 --> G["产出结果"]
 ```
 
-双层循环：外层 turn（用户消息→完整响应），内层 step（模型↔工具）。目标详见 [[runtime/运行总览]]，当前实现见 [[agent/运行总览]]。
+双层循环：外层 turn（用户消息→完整响应），内层 step（模型↔工具）。目标详见 [[runtime/运行总览]]，当前实现见 [[runtime/运行总览]]。
 
 ### 2. 会话恢复与执行恢复
 

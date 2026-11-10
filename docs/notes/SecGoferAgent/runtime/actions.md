@@ -1,6 +1,6 @@
 ---
-tags: [runtime, design, actions]
-所属模块: 目标 src/sec/runtime/actions.py
+tags: [runtime, design, actions, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 
@@ -9,7 +9,7 @@ status: rejected; decided not to implement (see architecture §2.7)
 > ❌ **已决定不实现**（理由见 [[Sec-Gofer-Agent架构]] §2.7「不迁移决策」）。
 > 本文只保留设计讨论，**不会被实现**；不要据此以为 SDK 有这些能力。
 
-> **目标接口，尚未实现。** 当前 loop 的 tool call/result 时序见 [[agent/loop]]；本契约补足跨崩溃副作用语义。
+> **目标接口，尚未实现。** 当前 loop 的 tool call/result 时序见 [[runtime/loop]]；本契约补足跨崩溃副作用语义。
 >
 > 以下代码片段仅用于解释目标类型边界；不可直接运行，也不代表当前 SDK 导出。
 
@@ -64,4 +64,4 @@ Lease + fencing 防止旧 worker 写入新的本地结果；它本身不能撤�
 - [[runtime/checkpoint]]
 - [[runtime/manifest]]
 - [[tools/executor]]
-- [[agent/loop]]（当前行为）
+- [[runtime/loop]]（当前行为）

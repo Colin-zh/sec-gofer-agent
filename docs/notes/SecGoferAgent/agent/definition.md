@@ -66,6 +66,61 @@ Memory 服务由宿主构造并通过 Cognition 注入 Runtime，生命周期归
 
 工具能力限制与行为资源维护各自使用独立策略，不共用 `access_mode`。本轮不新增未确认的全局工具策略字段，旧 read_only 的兼容和目标完整工具限制见 [[agent/agent]]。
 
+## `RuntimePolicy`（已落地）
+
+### 现状
+
+运行时策略目前是 `run()` 的参数，不是 agent 的属性：
+
+```python
+# 现在
+run(..., max_steps=10, max_handoffs=3)
+```
+
+**问题**：同一个 `AgentDefinition` 在不同调用点可以传不同的 `max_steps`——那它就不是同一个 agent。定义不完整，版本化就没有意义（同一份定义对应多个可执行形态）。
+
+### 目标契约
+
+```python
+@dataclass(frozen=True, slots=True)
+class CompactionPolicy:
+    threshold: int | None = None        # None = 继承宿主
+
+@dataclass(frozen=True, slots=True)
+class RuntimePolicy:
+    """运行时策略——**属于 agent 的属性**，不是本次调用参数。"""
+    max_steps: int | None = None        # None = 继承宿主
+    max_handoffs: int | None = None
+    compaction: CompactionPolicy = field(default_factory=CompactionPolicy)
+
+@dataclass(frozen=True, slots=True)
+class AgentDefinition:
+    ...
+    runtime: RuntimePolicy = field(default_factory=RuntimePolicy)
+```
+
+`None` = 继承宿主默认，与 `MemoryUsePolicy` 的 `inherit` 同构：
+
+| 值 | 解析行为 |
+| --- | --- |
+| `None` | 采用宿主默认；宿主也没配则用 SDK 默认 |
+| 整数 | 本 Agent 的硬上限 |
+
+### 与调用的关系
+
+`run(max_steps=)` **不应被删除**——它是「本次调用临时覆盖」，用于调试。优先级：
+
+```
+run(max_steps=)  >  AgentDefinition.runtime.max_steps  >  宿主默认  >  SDK 默认
+```
+
+但要注意：**临时覆盖会破坏版本化对比**（同一个 harness 跑出不同结果）。所以 [[evaluation/bounds]] 把 `max_steps` 列为 `cost_class="budget"`，评估时必须锁定。
+
+### 状态
+
+✅ **已实现**：`AgentDefinition.runtime` / `Agent.runtime` / `AgentPolicy.read_only`。
+`Agent.run()` 与 `run_definition()` 自动读取，优先级 `显式参数 > policy > 宿主默认 > SDK 默认`。
+
 ## 依赖与调用流
 
 应用加载/校验定义 → runtime 接收 definition 与 invocation scope → [[runtime/resolver]] 将 bindings 解析为精确的授权资源 → [[runtime/assembly]] 创建本次运行对象。定义不反向依赖 `runtime`、`storage`、平台 API 或 provider。
@@ -91,6 +146,8 @@ Runner 先校验调用身份和宿主配置，Resolver 只接收 definition，�
 
 - [[agent/Agent总览]]
 - [[agent/bindings]]
+- [[evaluation/harness]]（定义的磁盘形态）
+- [[evaluation/bounds]]（`runtime` 的哪些字段可被自动搜索）
 - [[runtime/resolver]]
 - [[runtime/manifest]]
 - [[agent/agent]]（当前实现）

@@ -6,7 +6,7 @@ status: partial; definition/bindings 已实现
 
 # Agent 领域总览（目标 MOC）
 
-> **目标接口，尚未实现。** 当前 Agent 对象与执行路径见 [[agent/运行总览]] 和 [[agent/agent]]。本文只导航目标 Agent 领域。
+> **目标接口，尚未实现。** 当前 Agent 对象与执行路径见 [[runtime/运行总览]] 和 [[agent/agent]]。本文只导航目标 Agent 领域。
 >
 > 以下代码片段仅用于解释目标类型边界；不可直接运行，也不代表当前 SDK 导出。
 
@@ -63,7 +63,7 @@ RuntimeRunner 接收 AgentDefinition 或代码 Agent，以及宿主服务与身�
 
 ## 相关
 
-- [[agent/运行总览]]（当前源码路径）
+- [[runtime/运行总览]]（当前源码路径）
 - [[agent/definition]]
 - [[agent/bindings]]
 - [[runtime/运行总览]]

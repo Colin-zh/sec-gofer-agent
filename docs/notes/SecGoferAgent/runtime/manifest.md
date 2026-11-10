@@ -1,6 +1,6 @@
 ---
-tags: [runtime, design, manifest]
-所属模块: 目标 src/sec/runtime/manifest.py
+tags: [runtime, design, manifest, decided-not-to-implement]
+所属模块: —（决定不做，代码未建）
 status: rejected; decided not to implement (see architecture §2.7)
 ---
 

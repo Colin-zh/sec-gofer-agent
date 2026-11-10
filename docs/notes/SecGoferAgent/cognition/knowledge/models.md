@@ -166,4 +166,4 @@ Document（输入）→ Knowledge.ingest() 切分成多个 chunk
 - [[cognition/knowledge/ingestion]]（`content_hash` 怎么用）
 - [[cognition/knowledge/publication]]（`valid_until` 怎么设）
 - [[cognition/knowledge/api]]（`Knowledge` 门面）
-- [[messages/context]]（`EvidenceRef` 的定义）
+- [[runtime/context]]（`EvidenceRef` 的定义）

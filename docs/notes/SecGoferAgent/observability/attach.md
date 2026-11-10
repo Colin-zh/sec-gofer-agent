@@ -34,7 +34,7 @@ def attach(
     *,
     metrics: MetricsRegistry | None | Any = _UNSET,
     tracing: TraceRecorder | None | Any = _UNSET,
-) -> None:
+) -> None: ...
 ```
 
 ### `_UNSET` 的三态语义

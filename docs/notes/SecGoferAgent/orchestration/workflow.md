@@ -1,9 +1,12 @@
 ---
 tags: [orchestration, design, workflow]
-所属模块: src/sec/orchestration/workflow.py
+所属模块: —（规划中，代码未建）
+status: planned
 ---
 
 # 工作流编排设计
+
+> **⏸ 规划中，代码未建。** 为避免空占位文件（只有 docstring 的 `.py`），源码位置暂不建文件；实现时按本文契约落地。
 
 > 对应源码：`src/sec/orchestration/workflow.py`
 

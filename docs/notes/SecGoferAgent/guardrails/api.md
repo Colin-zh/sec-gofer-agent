@@ -34,7 +34,7 @@ tags: [guardrails, design, api, loop]
 
 ```python
 # validator.py
-from sec.agent.hooks import Event  # 直接复用 hooks.py 的 Event 门面（无环，见决策 2）
+from sec.runtime.hooks import Event  # 复用 runtime/hooks.py 的 Event 门面（无环，见决策 2）
 
 OnFailAction = Literal["reject", "fix", "refrain", "noop", "ask"]  # 加 ask
 
@@ -215,10 +215,10 @@ class ToolCallApproval(Validator):
 - 方案 B：`on = (Event.INPUT,)`，值就是事件名，路由即 `on` 本身 → 零映射，扩展新挂载点只需加事件常量。
 - **选 B**：对齐 hook 事件系统，避免维护「语义层 ↔ 事件层」映射表。
 
-### 决策 2：validator 直接复用 `agent/hooks.py` 的 `Event`（不抽常量文件）
+### 决策 2：validator 直接复用 `runtime/hooks.py` 的 `Event`（不抽常量文件）
 
 - 方案 A：抽 `sec/events.py`（零依赖常量）→ 多一个文件，为「解环」而设。
-- 方案 B：`validator.py` 直接 `from sec.agent.hooks import Event` → **无环**，因为 Guardrails 走「用户侧 bus 注入」，runner 不 import guardrails，依赖单向（`guardrails → agent.hooks`）。
+- 方案 B：`validator.py` 直接 `from sec.runtime.hooks import Event` → **无环**，因为 Guardrails 走「用户侧 bus 注入」，runner 不 import guardrails，依赖单向（`guardrails → runtime.hooks`）。
 - **选 B**：`on = (Event.INPUT,)` 类型安全保留；代价是「runner 不默认开启 guardrails」（对齐 OpenAI Agents SDK 的 guardrails 参数由用户传）。未来若 runner 默认开启，再改为「runner 延迟 import」或抽常量。
 
 ### 决策 3：policy 建模为 `ToolCallApproval`（on=tool_call 的 validator）

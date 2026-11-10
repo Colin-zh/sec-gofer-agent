@@ -68,7 +68,9 @@ def check(path: str) -> str:
 
 ## 向后兼容
 
-`from sec.tools.executor import LocalExecutor, IsolatedExecutor` 仍可用（本文件末尾再导出）。
+**导入路径**：`from sec.tools import LocalExecutor, IsolatedExecutor`（包级导出）。
+`from sec.tools.executor import LocalExecutor` **已不再支持**——那会在
+`executor.py` 末尾 import 实现模块，形成 `executor ↔ local/isolated` 的模块级环。
 
 ## 相关
 

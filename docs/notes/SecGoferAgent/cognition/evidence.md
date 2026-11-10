@@ -41,7 +41,7 @@ class EvidenceRef:
 
 - [[cognition/api]] 将 MemoryHit / EpisodicHit 转为引用，放进 EvidenceBundle.refs；content 当前直接使用命中内容，没有额外摘要步骤。
 - [[cognition/knowledge/知识总览]] 的 KnowledgeHit.to_ref() 单独生成 knowledge 引用，携带版本与定位。
-- [[agent/loop]] 当前仍从 EvidenceBundle 的分层命中组装 EvidenceMessage 和检索事件，不从 refs 统一渲染所有来源。
+- [[runtime/loop]] 当前仍从 EvidenceBundle 的分层命中组装 EvidenceMessage 和检索事件，不从 refs 统一渲染所有来源。
 - 本对象不自行落盘，也不负责按引用获取原文。完整来源保留在原存储中。
 
 ## 关键决策与边界
