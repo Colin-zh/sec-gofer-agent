@@ -155,12 +155,19 @@ class RetrieveStartedEvent:
 class RetrieveCompletedEvent:
     type: Literal["retrieve_completed"] = field(default="retrieve_completed", init=False)
     status: str  # ok / empty / failed
-    result_ids: tuple[str, ...]  # 命中的记录 ID（不存内容）
+    result_ids: tuple[str, ...]  # 命中的记录 ID
     scores: tuple[float, ...]  # 对应分数
     latency: float  # 检索耗时（秒）
     result_count: int  # 命中总数
     source: Literal["memory", "knowledge"] = "memory"  # 检索来源（记忆/知识）
     scopes: tuple[str, ...] = ()  # 本次检索的归属范围（审计用）
+    documents: tuple[str, ...] = ()
+    """命中的**文本内容**（与 `result_ids` 同序）。
+
+    默认空：不是所有来源都带正文（`Memory` 只回 ID）。
+    RAG 类评估指标（`Faithfulness` / `ContextPrecision`）需要它，
+    由检索侧或 `attach` 侧填充。
+    """
     timestamp: float = field(default_factory=time.time)
 
 
@@ -274,6 +281,29 @@ class AgentBeforeSettleEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class HandoffEvent:
+    """控制权转移（agent A → agent B）。
+
+    订阅者可用来做审计（谁转给了谁）、或按目标 agent 过滤 trace。
+    `task` 是转交说明，不是用户原始输入。
+    """
+
+    type: Literal["handoff"] = field(default="handoff", init=False)
+    from_agent: str = ""
+    to_agent: str = ""
+    task: str = ""
+
+    @classmethod
+    def from_request(cls, request: Any) -> HandoffEvent:
+        """从唯一真相（`HandoffRequest`）派生，避免字段漂移。"""
+        return cls(
+            from_agent=request.from_agent,
+            to_agent=request.to_agent,
+            task=request.task,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class BeforeCompactEvent:
     type: Literal["session_before_compact"] = field(default="session_before_compact", init=False)
     messages: tuple[Any, ...]
@@ -313,6 +343,7 @@ class Event:
     TOOL_RESULT = "tool_result"
     TURN_END = "turn_end"
     AGENT_BEFORE_SETTLE = "agent_before_settle"
+    HANDOFF = "handoff"
 
     # notify 型工厂
     @classmethod
@@ -398,6 +429,10 @@ class Event:
         )
 
     # actionable 型工厂
+    @classmethod
+    def handoff(cls, from_agent: str, to_agent: str, task: str) -> HandoffEvent:
+        return HandoffEvent(from_agent=from_agent, to_agent=to_agent, task=task)
+
     @classmethod
     def input(cls, text: str) -> InputEvent:
         return InputEvent(text=text)

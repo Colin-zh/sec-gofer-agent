@@ -33,6 +33,28 @@ class ToolResolver(Protocol):
     def resolve(self, ref: ResourceRef) -> Tool: ...
 
 
+def _reject_version_selection(ref: ResourceRef) -> None:
+    """`ResourceRef.version` 目前只有默认值合法。
+
+    **不能静默忽略**：声明了「我要 `exact@v2`」却拿到最新版，是比报错更糟的
+    静默失真。当前 SDK 没有版本索引，所以显式拒绝：
+
+    - 内置/代码资源：版本由部署决定，SDK 无权选
+    - MCP/HTTP：用 provider 侧的 catalog revision，不是 `ResourceRef.version`
+
+    未来实现版本索引时，把这里换成真解析即可。
+    """
+    version = ref.version
+    if version.mode == "latest_published" and version.revision is None:
+        return
+    raise ResolveError(
+        f"version selection is not supported yet ({ref} @ {version.mode}"
+        f"{f'={version.revision}' if version.revision else ''}); "
+        f"builtin/python versions are fixed by deployment, "
+        f"and MCP tools use the server catalog revision instead"
+    )
+
+
 def _parse_python_target(target: str) -> tuple[str, str]:
     """`myapp.tools:review_file` → (模块, 属性名)。"""
     if ":" not in target:
@@ -66,12 +88,14 @@ class DefaultToolResolver:
         self._builtins = dict(builtins if builtins is not None else BUILTIN_TOOLS)
         self._mcp = mcp
         self._http = http
-        self._cache: dict[tuple[str, str], Tool] = {}
+        self._cache: dict[tuple[str, str, str, str | None], Tool] = {}
         self._use_cache = cache
 
     def resolve(self, ref: ResourceRef) -> Tool:
         """按 namespace 解析；未知或不可用时抛 `ResolveError`。"""
-        key = (ref.namespace, ref.resource_id)
+        # 缓存 key 必须含版本：否则 `builtin:read` 先被解析一次后，带
+        # `exact@v2` 的引用会命中同一 key 直接返回旧结果——版本选择被静默忽略。
+        key = (ref.namespace, ref.resource_id, ref.version.mode, ref.version.revision)
         if self._use_cache and key in self._cache:
             return self._cache[key]
 
@@ -85,6 +109,7 @@ class DefaultToolResolver:
 
     def _resolve_uncached(self, ref: ResourceRef) -> Tool:
         ns, target = ref.namespace, ref.resource_id
+        _reject_version_selection(ref)
 
         if ns == "builtin":
             tool = self._builtins.get(target)

@@ -14,26 +14,41 @@ import asyncio
 import hashlib
 import time
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sec.cognition.api import Cognition
 from sec.cognition.procedural import Procedural, ProceduralContext, ProceduralStore
 from sec.llm.base import Completed, ModelProvider, ReasoningDelta, TextDelta
-from sec.messages.content import ToolUseContent
 from sec.messages.message import (
     AnyMessage,
     AssistantMessage,
     EvidenceMessage,
     Message,
-    ToolResultMessage,
+    UserMessage,
 )
 from sec.runtime.context import ContextManager
-from sec.runtime.hooks import Block, Event, EventBus, bind_current_tool
+from sec.runtime.dispatch import dispatch_tools
+from sec.runtime.hooks import Block, Event, EventBus
+from sec.runtime.signals import HandoffRequest
 from sec.session.session import Session
 from sec.storage.session_store import SessionStore
 from sec.tools.registry import ToolRegistry
-from sec.tools.tool import Tool, ToolContext
+
+
+@dataclass(frozen=True, slots=True)
+class LoopResult:
+    """`run_loop` 的结果：消息历史 + 可能的交接请求。
+
+    为什么不用异常传交接：异常会跳过 loop 的收尾（session 状态、补 `tool_result`），
+    而「补 `tool_result`」是硬要求——否则 session 树上 `assistant.tool_calls`
+    没有对应的 `tool` 消息，下一次请求 provider 直接 400。
+    """
+
+    messages: list[AnyMessage]
+    handoff: HandoffRequest | None = None
+    steps_used: int = 0
+    """本次 run_loop 内层循环用掉的步数（跨 turn 累加）——交接编排扣减全局预算用。"""
 
 
 async def run_loop(
@@ -47,14 +62,14 @@ async def run_loop(
     store: SessionStore,
     user_messages: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
-    resume_turn: bool = False,
+    user_message_appended: bool = False,
     cognition: Cognition | None = None,
     procedural: Procedural | ProceduralStore | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
     cancel: Any = None,
-) -> list[AnyMessage]:
+) -> LoopResult:
     """双层循环（实时建树）。
 
     外层：用户消息（初始 task + user_messages 提供的 steering / follow-up）。
@@ -67,13 +82,15 @@ async def run_loop(
         raise ValueError("procedural_context requires a Procedural instance")
     turn_prompt = task
     turn = 0
+    handoff_request: HandoffRequest | None = None
+    total_steps = 0
     compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
 
     def _cancelled() -> bool:
         return cancel is not None and cancel.is_set()
 
     while True:  # 外层：用户消息循环
-        if resume_turn:
+        if user_message_appended:
             start_entry = session.pending_turn_start()
             if start_entry is None:
                 raise ValueError("cannot resume without a pending turn start")
@@ -89,6 +106,9 @@ async def run_loop(
                     ),
                     "related_paths": [str(p) for p in procedural_context.related_paths],
                 }
+                # `start_turn()` 的语义保证 message 是 UserMessage；收窄类型
+                # 让静态检查（Pylance strict / pyright）能通过 `dataclasses.replace`。
+                assert isinstance(start_entry.message, UserMessage)
                 start_entry = replace(
                     start_entry,
                     message=replace(
@@ -100,7 +120,7 @@ async def run_loop(
             session.version = await store.append(
                 session.id, session.version, (start_entry,), start_entry.id
             )
-        resume_turn = False  # 只跳过第一次（断点续跑：user 已在树上）
+        user_message_appended = False  # 只跳过第一次
 
         turn += 1
         await bus.dispatch(Event.turn_start(turn=turn))
@@ -261,47 +281,25 @@ async def run_loop(
             # assistant 落盘
             await _append_and_persist(session, store, assistant)
 
-            # 工具派发（read_only 并行，其余串行），结果落盘
+            # 工具派发：`dispatch_tools` 保证 results 数量 == tool_uses 数量，
+            # 所以这里不需要任何「补齐 tool_result」的分支。
             if assistant.tool_uses:
                 if _cancelled():
-                    # 中断：为每个未完成的 tool_use 补一条 cancelled 结果
-                    # （否则 session 树上 assistant.tool_calls 无对应 tool 消息，
-                    #   下次请求 provider 会 400）
-                    for tool_use in assistant.tool_uses:
-                        cancelled_result = Message.tool(tool_use.id, "cancelled", is_error=True)
-                        await _append_and_persist(session, store, cancelled_result)
-                        await bus.dispatch(
-                            Event.tool_execution_end(
-                                tool_use_id=tool_use.id,
-                                is_error=True,
-                                name=tool_use.name,
-                                result_preview="cancelled",
-                            )
-                        )
+                    await _persist_cancelled_tools(session, store, bus, assistant, "cancelled")
                     end_reason = "cancelled"
                     break
                 try:
-                    results = await _dispatch_tools(bus, registry, assistant, cancel)
+                    outcome = await dispatch_tools(bus, registry, assistant, cancel=cancel)
                 except asyncio.CancelledError:
-                    # 强制中断（task.cancel）：工具结果丢失，必须补 cancelled 结果
-                    # 否则 session 树上 tool_calls 无对应 tool 消息 → 下次请求 400
-                    for tool_use in assistant.tool_uses:
-                        await _append_and_persist(
-                            session,
-                            store,
-                            Message.tool(tool_use.id, "cancelled", is_error=True),
-                        )
-                        await bus.dispatch(
-                            Event.tool_execution_end(
-                                tool_use_id=tool_use.id,
-                                is_error=True,
-                                name=tool_use.name,
-                                result_preview="cancelled",
-                            )
-                        )
+                    # 强制中断：结果未知 → 全部标 cancelled，再让取消继续传播
+                    await _persist_cancelled_tools(session, store, bus, assistant, "cancelled")
                     raise
-                for r in results:
+                for r in outcome.results:
                     await _append_and_persist(session, store, r)
+                if outcome.handoff is not None:
+                    handoff_request = outcome.handoff
+                    end_reason = "handoff"
+                    break
 
             # steering：当前迭代后检查，若有则作为新用户消息继续内层
             steering = await _drain(user_messages)
@@ -312,6 +310,8 @@ async def run_loop(
             if assistant.stop_reason != "tool_use":
                 end_reason = assistant.stop_reason
                 break  # 内层结束（模型不再调用工具）
+
+        total_steps += steps
 
         # 外层 turn 收尾；工具步骤和 steering 不单独派发。
         if end_reason == "stop" and assistant is not None and not assistant.tool_uses:
@@ -332,7 +332,7 @@ async def run_loop(
             break  # run 结束
         turn_prompt = follow_up
 
-    return session.history()
+    return LoopResult(messages=session.history(), handoff=handoff_request, steps_used=total_steps)
 
 
 # 传给记忆门控的对话条数（含当前输入）。够判断「上文是否已够答」，又不至于推高
@@ -442,13 +442,8 @@ async def _append_and_persist(
     store: SessionStore,
     message: AnyMessage,
 ) -> None:
-    """append 到 session 树（内存）+ store（落盘），更新乐观锁版本。"""
-    if "sec.turn" in message.metadata:
-        raise ValueError("sec.turn metadata is reserved for framework turn boundaries")
-    entry = session.append(message)
-    session.version = await store.append(
-        session.id, session.version, (entry,), session.active_leaf_id
-    )
+    """兼容包装：真正实现已下沉到 `Session.append_and_persist`。"""
+    await session.append_and_persist(store, message)
 
 
 async def _drain(source: AsyncIterator[str] | None) -> str | None:
@@ -461,88 +456,25 @@ async def _drain(source: AsyncIterator[str] | None) -> str | None:
         return None
 
 
-async def _dispatch_tools(
+async def _persist_cancelled_tools(
+    session: Session,
+    store: SessionStore,
     bus: EventBus,
-    registry: ToolRegistry,
     assistant: AssistantMessage,
-    cancel: Any = None,
-) -> list[AnyMessage]:
-    """并行 batch 执行工具调用，按原顺序回填结果。"""
-    ordered_ids: list[str] = []
-    blocked: dict[str, AnyMessage] = {}
-    prepared: list[tuple[ToolUseContent, Tool, dict[str, Any]]] = []
+    reason: str,
+) -> None:
+    """为每个 `tool_use` 补一条 cancelled 结果（取消路径的**唯一**实现）。
 
-    # 1. 准备阶段：派发 ToolCall（block / 替换参数）
+    session 树上 `assistant.tool_calls` 必须每条都有对应的 tool 消息，
+    否则下一次请求 provider 直接 400。
+    """
     for tool_use in assistant.tool_uses:
-        ordered_ids.append(tool_use.id)
-        tool = registry.get(tool_use.name)
-        decision = await bus.dispatch(
-            Event.tool_call(
-                tool_use_id=tool_use.id,
-                name=tool_use.name,
-                arguments=tool_use.arguments,
-                annotations=tool.annotations if tool else None,
-            )
-        )
-        if isinstance(decision, Block):
-            blocked[tool_use.id] = Message.tool(
-                tool_use.id, f"[blocked] {decision.reason}", is_error=True
-            )
-            continue
-        arguments = tool_use.arguments if decision is None else decision
-        if tool is None:
-            blocked[tool_use.id] = Message.tool(
-                tool_use.id, f"tool not found: {tool_use.name}", is_error=True
-            )
-            continue
-        prepared.append((tool_use, tool, arguments))
-
-    # 2. 执行阶段：read_only 并行，其余串行
-    async def run_one(
-        tool_use: ToolUseContent, tool: Tool, arguments: dict[str, Any]
-    ) -> tuple[str, Any]:
-        await bus.dispatch(
-            Event.tool_execution_start(
-                tool_use_id=tool_use.id,
-                name=tool_use.name,
-                arguments=arguments,
-            )
-        )
-        context = ToolContext(tool_use_id=tool_use.id, cancel=cancel, bus=bus)
-        with bind_current_tool(tool_use.id):
-            result = await tool.run(arguments, context)
+        await _append_and_persist(session, store, Message.tool(tool_use.id, reason, is_error=True))
         await bus.dispatch(
             Event.tool_execution_end(
                 tool_use_id=tool_use.id,
-                is_error=result.is_error,
+                is_error=True,
                 name=tool_use.name,
-                result_preview=(result.content or "")[:300],
+                result_preview=reason,
             )
         )
-        decision = await bus.dispatch(Event.tool_result(result=result))
-        if decision is not None:
-            result = decision
-        return tool_use.id, result
-
-    parallel_items = [x for x in prepared if x[1].annotations.read_only]
-    serial_items = [x for x in prepared if not x[1].annotations.read_only]
-
-    executed: dict[str, Any] = {}
-    if parallel_items:
-        pairs = await asyncio.gather(
-            *[run_one(tu, tool, args) for tu, tool, args in parallel_items]
-        )
-        for tu_id, result in pairs:
-            executed[tu_id] = result
-    for tu, tool, args in serial_items:
-        tu_id, result = await run_one(tu, tool, args)
-        executed[tu_id] = result
-
-    # 3. 按原顺序回填
-    results: list[AnyMessage] = []
-    for tu_id in ordered_ids:
-        if tu_id in blocked:
-            results.append(blocked[tu_id])
-        else:
-            results.append(ToolResultMessage(content=(executed[tu_id],)))
-    return results

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from sec.cognition.block import (
     ProceduralBlock,
@@ -24,10 +25,12 @@ from sec.cognition.procedural.skills import Skill, SkillSource
 from sec.exceptions.errors import ProceduralError
 from sec.llm.base import ModelProvider
 from sec.messages.message import Message
-from sec.runtime.context import CharCountEstimator, TokenEstimator
 from sec.session.session import Session
 from sec.storage.repo_store import RepoStore
 from sec.storage.session_store import SessionStore
+
+if TYPE_CHECKING:
+    from sec.runtime.context import TokenEstimator
 
 
 class Procedural:
@@ -60,7 +63,14 @@ class Procedural:
         self._sources = tuple(sources)
         self._skills = skills
         self._budget = token_budget
-        self._estimator = estimator or CharCountEstimator()
+        if estimator is None:
+            # 延迟 import：`TokenEstimator` 的标准实现在 runtime（更上层）。
+            # 模块级 import 会形成 cognition(L4) → runtime(L5) 的层级倒挂。
+            from sec.runtime.context import CharCountEstimator
+
+            estimator = CharCountEstimator()
+        self._estimator = estimator
+        assert self._estimator is not None
 
     @property
     def skills(self) -> SkillSource | None:

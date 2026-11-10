@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sec.agent.definition import RuntimePolicy
 from sec.cognition.api import Cognition
 from sec.cognition.procedural import Procedural, ProceduralContext, SkillSource
 from sec.config.settings import Settings
@@ -40,10 +42,24 @@ def _validate_name(name: str) -> None:
         raise ValueError(f"agent name must match ^[a-zA-Z0-9_-]{{1,64}}$, got {name!r}")
 
 
-def _validate_unique_handoff_names(agent: Agent) -> None:
-    """只查重名（不查环）：重名会让 `transfer_to_<name>` 有歧义。"""
+def _validate_handoffs(agent: Agent) -> None:
+    """校验 handoff 目标：必须是 `Agent`（不是鸭子类型的包装）+ 名字不重复。
+
+    **类型校验放在构造期**：`LoadedAgent` 有 `.name` 属性，鸭子类型能混进
+    `handoffs`，直到 `registry()` 才因为缺 `.description` 崩——错误信息还指向
+    `handoff_tool`，误导排查。
+    """
     seen = {agent.name}
     for target in agent.handoffs:
+        if not isinstance(target, Agent):
+            hint = (
+                "；从目录加载的请传 `loaded.agent`，不是 `loaded`"
+                if type(target).__name__ == "LoadedAgent"
+                else ""
+            )
+            raise TypeError(
+                f"handoffs must contain Agent instances, got {type(target).__name__}{hint}"
+            )
         if target.name in seen:
             raise ValueError(f"duplicate agent name in handoffs: {target.name!r}")
         seen.add(target.name)
@@ -74,14 +90,16 @@ class Agent:
     # 技能目录（渐进式披露）：传路径就自动注册 load_skill / read_skill_file，
     # 并把技能目录注入 system prompt。不用再手写 make_skill_tool。
     skills: str | Path | SkillSource | None = None
+    # 运行预算与策略。`run()` 没显式传 max_steps / max_handoffs 时用它。
+    # 这是「agent 的完整定义」的一部分——同一个 Agent 在不同调用点不该有不同预算。
+    runtime: RuntimePolicy = field(default_factory=RuntimePolicy)
 
     def __post_init__(self) -> None:
         _validate_name(self.name)
         if self.skills is not None and not isinstance(self.skills, SkillSource):
             object.__setattr__(self, "skills", SkillSource(directories=[Path(self.skills)]))
-        _validate_unique_handoff_names(self)
-        if self.handoffs:
-            raise NotImplementedError("handoffs 待 P4-3 实现（loop 路由）")
+        _validate_handoffs(self)
+        # handoffs 由 `registry()` 生成 transfer_to_<name> 工具（见 orchestration/handoff.py）
 
     def registry(self, extra_tools: tuple[Tool, ...] = ()) -> ToolRegistry:
         """组装 registry：内置工具 + `tools` + `extra_tools`（重名报错）。
@@ -102,8 +120,21 @@ class Agent:
                 make_skill_tool(self.skills),
                 make_skill_resource_tool(self.skills),
             )
+        # 交接工具：每个 handoffs 目标一个 transfer_to_<name>
+        handoff_tools_tuple: tuple[Tool, ...] = ()
+        if self.handoffs:
+            from sec.runtime.handoff_tools import handoff_tools
+
+            handoff_tools_tuple = handoff_tools(self)
+
         built = ToolRegistry()
-        for tool in (*resolve_builtins(names), *self.tools, *skill_tools, *extra_tools):
+        for tool in (
+            *resolve_builtins(names),
+            *self.tools,
+            *skill_tools,
+            *handoff_tools_tuple,
+            *extra_tools,
+        ):
             built.register(tool)
         return built
 
@@ -129,6 +160,8 @@ class Agent:
         *,
         # ---- 运行时：怎么跑（不属于名片）----
         settings: Settings,
+        max_steps: int | None = None,
+        max_handoffs: int | None = None,
         cognition: Cognition | None = None,
         bus: EventBus | None = None,
         user_id: str = "local",
@@ -138,6 +171,7 @@ class Agent:
         context_manager: ContextManager | None = None,
         provider: ModelProvider | None = None,
         extra_tools: tuple[Tool, ...] = (),
+        user_messages: AsyncIterator[str] | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
         procedural_maintenance_threshold: int | None = None,
@@ -152,17 +186,25 @@ class Agent:
         **续跑要点**：`session_id=` 只在**复用同一个 `store`** 时才有历史。
         不传 `store` 时每次 run 都会新建一个 `in_memory` 存储，上次的会话读不到。
         """
+        # 显式参数 > agent.runtime > SDK 默认（None 交给 runner）
+        resolved_max_steps = max_steps if max_steps is not None else self.runtime.max_steps
+        resolved_max_handoffs = (
+            max_handoffs if max_handoffs is not None else self.runtime.max_handoffs
+        )
         return await runner_run(
             settings,
             self.registry(extra_tools),
             self.instructions,
             task,
+            max_steps=resolved_max_steps,
+            max_handoffs=(resolved_max_handoffs if resolved_max_handoffs is not None else 3),
             bus=bus,
             provider=provider,
             session_id=session_id,
             store=store,
             context_manager=context_manager,
             cognition=self._compose(cognition),
+            user_messages=user_messages,
             procedural_context=procedural_context,
             user_id=user_id,
             corpora=corpora,
@@ -185,6 +227,7 @@ class Agent:
         context_manager: ContextManager | None = None,
         provider: ModelProvider | None = None,
         extra_tools: tuple[Tool, ...] = (),
+        user_messages: AsyncIterator[str] | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
         procedural_maintenance_threshold: int | None = None,

@@ -17,7 +17,7 @@ from sec.messages.message import (
     UserMessage,
 )
 from sec.session.state import PendingApproval, SessionStatus, can_transition
-from sec.storage.session_store import SessionEntry, SessionSnapshot
+from sec.storage.session_store import SessionEntry, SessionSnapshot, SessionStore
 from sec.utils.id import new_id
 
 
@@ -95,6 +95,22 @@ class Session:
         entry = SessionEntry(id=new_id(), parent_id=pid, message=message)
         self.entries[entry.id] = entry
         self.active_leaf_id = entry.id
+        return entry
+
+    async def append_and_persist(
+        self,
+        store: SessionStore,
+        message: AnyMessage,
+        parent_id: str | None = None,
+    ) -> SessionEntry:
+        """append 到树（内存）+ 落盘，并推进乐观锁版本。
+
+        **唯一入口**：漏更新 `version` 会让下一次 append 撞乐观锁（静默失败）。
+        """
+        if "sec.turn" in message.metadata:
+            raise ValueError("sec.turn metadata is reserved for framework turn boundaries")
+        entry = self.append(message, parent_id)
+        self.version = await store.append(self.id, self.version, (entry,), self.active_leaf_id)
         return entry
 
     def append_summary(self, summary: SummaryMessage, first_kept_id: str | None) -> SessionEntry:

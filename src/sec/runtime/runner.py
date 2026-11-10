@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from typing import Any
@@ -38,16 +39,18 @@ from sec.runtime.context import (
     ContextManager,
     LlmSummarizer,
 )
-from sec.runtime.hooks import Block, Event, EventBus, HookContext, TurnEndEvent
+from sec.runtime.hooks import Block, Event, EventBus, HandoffEvent, HookContext, TurnEndEvent
 from sec.runtime.loop import run_loop
 from sec.runtime.resolver import ToolResolver
+from sec.runtime.signals import HandoffRecord
+from sec.runtime.turn import Turn
 from sec.session.session import Session
 from sec.session.state import PendingApproval, SessionStatus
 from sec.storage.session_store import SessionStore, SessionTotals
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import Tool, ToolContext
 from sec.utils.id import new_id
-from sec.utils.logging import bind, configure
+from sec.utils.logging import bind, configure, get_logger
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,11 +66,15 @@ class RunResult:
     model_calls: tuple[ModelCallRecord, ...] = ()  # 全部 LLM 调用记录（含主对话）
     session_totals: SessionTotals | None = None  # 会话累计用量（跨 run 持久化）
     cancelled: bool = False  # 是否被外部中断（session = CANCELLED）
+    handoffs: tuple[HandoffRecord, ...] = ()  # 本次 run 的交接链（审计用，可序列化）
 
     @property
     def aux_usage(self) -> tuple[ModelCallRecord, ...]:
         """辅助调用记录（排除主对话 chat）。"""
         return tuple(c for c in self.model_calls if c.kind != "chat")
+
+
+logger = get_logger(__name__)
 
 
 async def run(
@@ -87,6 +94,8 @@ async def run(
     corpora: tuple[str, ...] | None = None,
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
+    max_handoffs: int = 3,
+    user_messages: AsyncIterator[str] | None = None,
     cancel: Any = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
@@ -282,24 +291,78 @@ async def run(
     try:
         # 绑定 bus 到 contextvar：业务代码（含工具内部）可直接 span("name")
         with bind_bus(bus):
-            messages = await run_loop(
-                bus,
-                provider,
-                registry,
-                system_prompt,
-                task,
-                actual_max_steps,
-                session=session,
-                store=store,
-                context_manager=context_manager,
-                resume_turn=resume_turn,
-                cognition=cognition,
-                procedural=procedural,
-                procedural_context=procedural_context,
-                user_id=user_id,
-                corpora=corpora,
-                cancel=cancel,
+            # 交接编排：每个 agent 跑一次 run_loop，交接后换 registry/system_prompt 重入。
+            # session 不变（历史延续），`max_steps` 是**全局预算**（交接也消耗）。
+            turn = Turn(
+                registry=registry,
+                prompt=system_prompt,
+                task=task,
+                user_appended=resume_turn,
+                corpora=corpora or (),
             )
+            handoff_records: list[HandoffRecord] = []
+            handoff_rejections = 0
+            budget = actual_max_steps
+            while True:
+                loop_result = await run_loop(
+                    bus,
+                    provider,
+                    turn.registry,
+                    turn.prompt,
+                    turn.task,
+                    budget,
+                    session=session,
+                    store=store,
+                    context_manager=context_manager,
+                    # runner 已经 append 过 user 消息（交接说明 / 拒绝说明）时，
+                    # 不能再让 loop 追加（否则同一个请求进会话两次）
+                    user_message_appended=turn.user_appended,
+                    cognition=cognition,
+                    procedural=procedural,
+                    procedural_context=procedural_context,
+                    user_id=user_id,
+                    corpora=corpora,
+                    user_messages=user_messages,
+                    cancel=cancel,
+                )
+                messages = loop_result.messages
+                # 全局步数预算：扣掉**这个 agent 实际用掉的步数**
+                # （不是「交接一次扣 1」——那会让 3 个 agent 各跑满 max_steps）
+                budget = max(1, budget - max(0, loop_result.steps_used))
+                if loop_result.handoff is None:
+                    break
+                request = loop_result.handoff
+                if len(handoff_records) >= max_handoffs:
+                    # 超限：**不换 agent**。session 里已经有「[handoff to X]」的
+                    # tool_result，直接结束会让续跑的模型以为交接完成，所以先追加
+                    # 一条说明让当前 agent 自己处理。
+                    #
+                    # **只提醒一次**：`budget` 有 `max(1, ...)` 保底，如果模型坚持
+                    # 要转，`continue` 会无限循环（每次空转一整轮对话）。第二次
+                    # 还来就直接结束。
+                    if handoff_rejections >= 1:
+                        logger.warning(
+                            "handoff rejected twice, ending run",
+                            extra={"agent": request.from_agent, "target": request.to_agent},
+                        )
+                        break
+                    handoff_rejections += 1
+                    rejection = Message.user(
+                        f"[交接被拒绝] 已达 max_handoffs={max_handoffs}，"
+                        f"请直接处理，不要再转交给 {request.to_agent}。"
+                    )
+                    await session.append_and_persist(store, rejection)
+                    turn = turn.reject(rejection.text)
+                    continue
+                handoff_records.append(request.to_record())
+                # 交接说明进会话（role=user：下一个 agent 的视角是「有人请求我处理」）
+                notice = replace(
+                    Message.user(request.task),
+                    metadata={"sec.handoff": {"from": request.from_agent, "to": request.to_agent}},
+                )
+                await session.append_and_persist(store, notice)
+                await bus.dispatch(HandoffEvent.from_request(request))
+                turn = turn.hand_off(request)
     except asyncio.CancelledError:
         # CancelledError 继承 BaseException，必须单独捕（except Exception 抓不到）
         session.transition(SessionStatus.CANCELLED)
@@ -338,6 +401,7 @@ async def run(
         model_calls=ledger.calls,
         session_totals=await store.load_totals(session.id, user_id=user_id),
         cancelled=was_cancelled,
+        handoffs=tuple(handoff_records),
     )
     if owns_provider:
         await provider.aclose()
@@ -420,8 +484,7 @@ async def approve(
     else:
         result = await tool.run(args, ToolContext(tool_use_id=tool_use_id))
         result_message = ToolResultMessage(content=(result,))
-    entry = session.append(result_message)
-    session.version = await store.append(session.id, session.version, (entry,), entry.id)
+    await session.append_and_persist(store, result_message)
     await _finish_approval(store, session, tool_use_id)
 
 
@@ -435,8 +498,7 @@ async def deny(
     """拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。"""
     session, target = await _resolve_pending(store, session_id, tool_use_id, user_id)
     result_message = Message.tool(tool_use_id, f"[denied] {target.name} 审批未通过", is_error=True)
-    entry = session.append(result_message)
-    session.version = await store.append(session.id, session.version, (entry,), entry.id)
+    await session.append_and_persist(store, result_message)
     await _finish_approval(store, session, tool_use_id)
 
 
@@ -509,6 +571,8 @@ async def run_definition(
     context_manager: ContextManager | None = None,
     memory_maintenance_threshold: int | None = None,
     procedural_maintenance_threshold: int | None = None,
+    max_steps: int | None = None,
+    max_handoffs: int | None = None,
     cancel: Any = None,
 ) -> RunResult:
     """从**可序列化的 `AgentDefinition`** 直接跑一次（装配 + 执行）。
@@ -556,14 +620,20 @@ async def run_definition(
             procedural_context or ProceduralContext(),
             selected_skills=resolved.selected_skills,
         )
-    # 定义绑定的知识库 → 检索范围（未绑定则沿用调用方传的）
-    effective_corpora = resolved.corpora or corpora
+    # 装配结果 → 运行时 harness 投影（`Turn`）；字段对齐处只在这里
+    turn = Turn.from_assembled(resolved, task, corpora=resolved.corpora or corpora or ())
+
+    # 预算：显式参数 > definition.runtime > SDK 默认
+    budget_steps = max_steps if max_steps is not None else definition.runtime.max_steps
+    budget_handoffs = max_handoffs if max_handoffs is not None else definition.runtime.max_handoffs
 
     return await run(
         settings,
-        resolved.registry,
-        resolved.instructions,
-        task,
+        turn.registry,
+        turn.prompt,
+        turn.task,
+        max_steps=budget_steps,
+        max_handoffs=budget_handoffs if budget_handoffs is not None else 3,
         bus=bus,
         provider=provider,
         session_id=session_id,
@@ -572,7 +642,7 @@ async def run_definition(
         cognition=cognition,
         procedural_context=procedural_context,
         user_id=user_id,
-        corpora=effective_corpora,
+        corpora=turn.corpora,
         memory_maintenance_threshold=memory_maintenance_threshold,
         procedural_maintenance_threshold=procedural_maintenance_threshold,
         cancel=cancel,

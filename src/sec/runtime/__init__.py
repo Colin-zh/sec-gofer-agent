@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         ToolResolver,
     )
     from sec.runtime.runner import RunResult, approve, deny, run, run_definition
+    from sec.runtime.turn import Turn
 
 _LAZY: dict[str, str] = {
     # 运行编排（重：llm / sqlalchemy）
@@ -63,6 +64,7 @@ _LAZY: dict[str, str] = {
     # 装配与解析
     "assemble": "sec.runtime.assembly",
     "AssembledRun": "sec.runtime.assembly",
+    "Turn": "sec.runtime.turn",
     "AssemblyError": "sec.runtime.assembly",
     "HostResources": "sec.runtime.assembly",
     "ToolResolver": "sec.runtime.resolver",

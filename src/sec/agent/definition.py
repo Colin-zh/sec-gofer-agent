@@ -73,10 +73,39 @@ class MemoryUsePolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class CompactionPolicy:
+    """上下文压缩策略（`None` = 继承宿主默认）。"""
+
+    threshold: int | None = None
+    """估算 token 超过它就开始压缩。"""
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimePolicy:
+    """运行预算与策略 —— **属于 agent 的属性**，不是每次调用的参数。
+
+    `None` = 继承宿主默认，与 `MemoryUsePolicy` 的 `inherit` 同构。
+
+    优先级：`run(max_steps=)`（临时覆盖） > 本策略 > 宿主默认 > SDK 默认。
+    """
+
+    max_steps: int | None = None
+    max_handoffs: int | None = None
+    compaction: CompactionPolicy = field(default_factory=CompactionPolicy)
+
+    def __post_init__(self) -> None:
+        for name, value in (("max_steps", self.max_steps), ("max_handoffs", self.max_handoffs)):
+            if value is not None and value < 0:
+                raise ValueError(f"RuntimePolicy.{name} must be >= 0, got {value}")
+
+
+@dataclass(frozen=True, slots=True)
 class AgentPolicy:
-    """Agent 的能力策略（目前只有记忆）。"""
+    """Agent 的能力策略：记忆使用 + 工具面收窄。"""
 
     memory: MemoryUsePolicy = field(default_factory=MemoryUsePolicy)
+    read_only: bool = False
+    """只加载只读内置工具（read / ls / grep / find）。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +121,7 @@ class AgentDefinition:
     description: str = ""
     bindings: AgentBindings = field(default_factory=AgentBindings)
     policy: AgentPolicy = field(default_factory=AgentPolicy)
+    runtime: RuntimePolicy = field(default_factory=RuntimePolicy)
     schema_version: int = 1
 
     def __post_init__(self) -> None:

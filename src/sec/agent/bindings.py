@@ -32,7 +32,6 @@ from typing import Literal
 
 RevisionMode = Literal["exact", "latest_published"]
 SkillLoadMode = Literal["on_demand", "preload"]
-HandoffContextMode = Literal["summary", "selected", "full"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,13 +141,10 @@ class HandoffBinding:
     ref: ResourceRef
     alias: str
     description: str = ""
-    context_mode: HandoffContextMode = "summary"
 
     def __post_init__(self) -> None:
         _validate_binding_id(self.binding_id)
         _validate_alias(self.alias)
-        if self.context_mode not in ("summary", "selected", "full"):
-            raise ValueError(f"unsupported handoff context_mode: {self.context_mode!r}")
 
 
 @dataclass(frozen=True, slots=True)

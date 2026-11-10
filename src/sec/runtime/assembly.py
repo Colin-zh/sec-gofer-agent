@@ -29,6 +29,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from sec.agent.bindings import AgentBindings, SkillBinding
 from sec.agent.definition import AgentDefinition
+from sec.runtime.handoff_tools import handoff_tool
 from sec.runtime.resolver import ResolveError, ToolResolver
 from sec.tools.builtins import make_skill_tool
 from sec.tools.registry import ToolRegistry
@@ -51,6 +52,13 @@ class HostResources:
     skills: Any = None  # SkillSource（Procedural 的技能来源）
     memory: Any = None
     """预留：Cognition 门面。当前装配不消费它，记忆由 `run(cognition=)` 注入。"""
+    agents: Any = None
+    """交接目标：`Mapping[str, Agent]`（key = `ResourceRef.resource_id`）。
+
+    **为什么给运行时 `Agent` 而不是 `AgentDefinition`**：交接目标的工具集/技能由
+    宿主决定（它可能是另一个 definition，宿主自己 `assemble` 过）。SDK 不替宿主
+    决定「目标的 registry 长什么样」——那是权限边界。
+    """
 
 
 @dataclass(slots=True)
@@ -133,7 +141,11 @@ def assemble(
         skill_tool, selected = _assemble_skills(bindings, host)
         _register(registry, skill_tool)
 
-    # ⑤ 知识库过滤（→ SearchFilters.corpora）
+    # ⑤ 交接工具（每个 binding 生成一个 transfer_to_*）
+    if bindings.handoffs:
+        _assemble_handoffs(definition, bindings, host, registry)
+
+    # ⑥ 知识库过滤（→ SearchFilters.corpora）
     corpora = tuple(binding.ref.resource_id for binding in bindings.knowledge)
     top_k = bindings.knowledge[0].top_k if bindings.knowledge else 5
 
@@ -152,6 +164,35 @@ def _register(registry: ToolRegistry, tool: Tool) -> None:
         registry.register(tool)
     except ValueError as exc:
         raise AssemblyError(str(exc)) from exc
+
+
+def _assemble_handoffs(
+    definition: AgentDefinition,
+    bindings: Any,
+    host: HostResources,
+    registry: ToolRegistry,
+) -> None:
+    """按 `bindings.handoffs` 生成交接工具（`transfer_to_<alias>`）。"""
+
+    agents = host.agents or {}
+    for binding in bindings.handoffs:
+        target = agents.get(binding.ref.resource_id)
+        if target is None:
+            raise AssemblyError(
+                f"handoff binding {binding.binding_id!r} references unknown agent "
+                f"{binding.ref.resource_id!r}; pass HostResources(agents={{...}})"
+            )
+        if binding.alias.startswith("transfer_to_"):
+            raise AssemblyError(
+                f"handoff alias {binding.alias!r} must not include the 'transfer_to_' prefix"
+            )
+        tool = handoff_tool(
+            definition.name,
+            target,
+            name=f"transfer_to_{binding.alias}",
+            description=binding.description or None,
+        )
+        _register(registry, tool)
 
 
 def _with_alias(tool: Tool, alias: str) -> Tool:
