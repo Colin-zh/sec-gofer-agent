@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────
+# code-reviewer：只读代码审查 agent
+#
+# 目录规范见 docs/notes/SecGoferAgent/evaluation/harness.md
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: code-reviewer
+name: code-reviewer
+description: 审查代码质量与安全问题的专家，需要修改时转交 fixer
+instructions: instructions.md
+runtime: runtime.yaml
+
+# 模型可见的工具。只能从宿主已授权的 namespace 里选：
+#   builtin:<name>         SDK 内置（read / grep / ls / find / bash / write / edit）
+#   python:<mod>:<qual>    宿主自己的 @tool
+#   mcp:<server>__<tool>   宿主注入的 MCP 工具
+#   http:<endpoint>        宿主注入的 HTTP 工具
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+
+# 技能目录（渐进式披露：元数据进 prompt，正文按需 load_skill）
+skills:
+  - dir: skills
+
+# 交接目标：只能引用同一父目录下已存在的 agent 目录。
+# alias 会成为模型可见的 transfer_to_<alias> 工具名。
+handoffs:
+  - target: fixer
+    alias: fixer
+    description: 需要实际修改代码时转给它（它有写权限）

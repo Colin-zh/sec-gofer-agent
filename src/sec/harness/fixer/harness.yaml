@@ -1,0 +1,27 @@
+# ─────────────────────────────────────────────────────────────
+# fixer：有写权限的修复 agent（由 code-reviewer 通过 handoff 调用）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: fixer
+name: fixer
+description: 按审查意见修改代码，最小化改动
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:edit
+    alias: edit
+  - ref: builtin:write
+    alias: write
+  - ref: builtin:bash
+    alias: bash
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+
+# 没有 handoffs：修完就结束，不再转交（避免 A→B→A 的回环）
