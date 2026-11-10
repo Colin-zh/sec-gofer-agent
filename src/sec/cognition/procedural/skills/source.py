@@ -76,6 +76,11 @@ class SkillSource:
         self._cache_lock = threading.Lock()
         self._cache: tuple[tuple[Any, ...], dict[str, _CatalogEntry], str | None] | None = None
 
+    @property
+    def directories(self) -> tuple[Path, ...]:
+        """配置的技能目录（只读视图，供序列化 / 诊断用）。"""
+        return self._directories
+
     def _directory_skills(self) -> tuple[Skill, ...]:
         discovered: list[Skill] = []
         for configured in self._directories:

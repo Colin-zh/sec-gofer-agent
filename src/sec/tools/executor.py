@@ -98,14 +98,8 @@ def _is_picklable(function: Callable[..., Any]) -> bool:
     return True
 
 
-# ---- 实现再导出（向后兼容：`from sec.tools.executor import LocalExecutor` 仍可用）----
-from sec.tools.isolated import IsolatedExecutor  # noqa: E402
-from sec.tools.local import LocalExecutor  # noqa: E402
-
 __all__ = [
     "ToolContext",
     "current_tool_context",
     "ToolExecutor",
-    "LocalExecutor",
-    "IsolatedExecutor",
 ]

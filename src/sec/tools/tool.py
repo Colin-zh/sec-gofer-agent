@@ -15,13 +15,9 @@ from typing import Any, Literal, get_args, get_origin, get_type_hints, overload
 import jsonschema
 
 from sec.messages.content import ToolResultContent
-from sec.tools.executor import (
-    IsolatedExecutor,
-    LocalExecutor,
-    ToolContext,
-    ToolExecutor,
-    current_tool_context,
-)
+from sec.tools.executor import ToolContext, ToolExecutor, current_tool_context
+from sec.tools.isolated import IsolatedExecutor
+from sec.tools.local import LocalExecutor
 
 __all__ = [
     "Tool",
@@ -61,7 +57,23 @@ type ToolExposure = Literal["direct", "model_only", "codemode", "deferred", "hid
 
 @dataclass(frozen=True, slots=True)
 class Tool:
-    """工具：规范 + 执行器 + 注解 + 暴露方式。"""
+    """工具：规范 + 执行器 + 注解 + 暴露方式。
+
+    ## 「把 X 变成 Tool」的所有入口
+
+    | 来源 | 用法 | 位置 |
+    | --- | --- | --- |
+    | Python 函数 | `@tool` / `Tool.from_callable(fn)` | **本模块**（零依赖） |
+    | 现成的 spec + 执行器 | `Tool(spec=..., executor=...)` | **本模块** |
+    | MCP 工具 | `tool_from_mcp(remote, call=...)` | `sec.tools.mcp` |
+    | 子 Agent | `as_tool(agent, settings=...)` | `sec.orchestration` |
+
+    **为什么不都做成 `Tool.from_*` 类方法**：工厂的依赖重量不同。
+    `tool_from_mcp` 需要 MCP 的 `RemoteTool` 概念（会污染本模块），
+    `as_tool` 要 import `Agent` → `runtime` → 整个执行链
+    （`tools`(L2) → `agent`(L6) 是严重倒挂）。
+    所以只在**零依赖**时才挂到类上，其余留在各自的包，靠这张表统一心智模型。
+    """
 
     spec: ToolSpec
     executor: ToolExecutor
@@ -144,39 +156,6 @@ class Tool:
             exposure=exposure,
         )
 
-    @classmethod
-    def from_mcp(
-        cls,
-        *,
-        name: str,
-        description: str,
-        parameters: dict[str, Any],
-        connection: Any,
-        read_only: bool = False,
-        destructive: bool = True,
-        idempotent: bool = False,
-        open_world: bool = True,
-        exposure: ToolExposure = "direct",
-    ) -> Tool:
-        """从 MCP 工具现成 schema 绑定（P4 实现 McpExecutor）。"""
-        raise NotImplementedError("from_mcp is not implemented yet (P4)")
-
-    @classmethod
-    def from_subagent(
-        cls,
-        *,
-        name: str,
-        description: str,
-        agent: Any,
-        read_only: bool = False,
-        destructive: bool = True,
-        idempotent: bool = False,
-        open_world: bool = True,
-        exposure: ToolExposure = "direct",
-    ) -> Tool:
-        """从子 agent 绑定（P3 实现 SubagentExecutor）。"""
-        raise NotImplementedError("from_subagent is not implemented yet (P3)")
-
 
 def _schema_for(annotation: Any) -> dict[str, Any]:
     """从类型注解生成 JSON Schema 片段。"""
@@ -202,7 +181,8 @@ def _schema_for(annotation: Any) -> dict[str, Any]:
         return {"type": "object"}
     raise TypeError(
         f"unsupported tool parameter annotation: {annotation!r}; "
-        "use Tool.from_mcp with an explicit schema for complex types"
+        "use Tool(spec=ToolSpec(...), executor=...) with an explicit JSON Schema "
+        "for complex types"
     )
 
 
