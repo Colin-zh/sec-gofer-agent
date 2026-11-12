@@ -1,22 +1,9 @@
-/** 六个占位页面。数据接口待接（见 SecGoferServer/api.md）。 */
+/** 还没接数据源的页面（P5 定时任务）。
+
+其余 `/tools` `/trace` `/memory` `/knowledge` `/commands` 已经有真实数据源了。
+*/
 
 import { PlaceholderPage } from "./placeholder";
-
-export function CommandsPage() {
-  return (
-    <PlaceholderPage
-      title="快捷指令"
-      icon="instructions"
-      source="GET /api/commands（静态清单，暂未建）"
-      desktop="commands_page.py"
-      features={[
-        "列出所有 / 斜杠命令及其说明（desktop 的 commands_page.py 是搜索式参考）",
-        "点击命令 → 填进输入框（而不是直接发送）",
-        "数据可来自 SDK 的 CommandRegistry，或 server 侧硬编码清单",
-      ]}
-    />
-  );
-}
 
 export function TasksPage() {
   return (

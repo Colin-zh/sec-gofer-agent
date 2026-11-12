@@ -89,6 +89,19 @@ class VectorStoreBacked:
             for h in hits
         ]
 
+    async def list_rows(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        **filters: object,
+    ) -> list[dict[str, object]]:
+        """浏览（管理界面）：转给底层 `VectorStore.list_rows`。"""
+        return await self._store.list_rows(limit=limit, offset=offset, **filters)  # type: ignore[arg-type]
+
+    async def count_rows(self, **filters: object) -> int:
+        return await self._store.count_rows(**filters)  # type: ignore[arg-type]
+
     def as_source(self) -> VectorStoreBacked:
         """只读检索源句柄（不含 add/delete，写入仍走本对象）。"""
         return self

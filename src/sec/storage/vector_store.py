@@ -104,6 +104,38 @@ class VectorStore(Protocol):
 
     async def delete(self, vector_id: str, transaction: AsyncSession | None = None) -> None: ...
 
+    async def list_rows(
+        self,
+        *,
+        type: str | None = None,
+        scopes: tuple[str, ...] | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpora: tuple[str, ...] | None = None,
+        document_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        transaction: AsyncSession | None = None,
+    ) -> list[dict[str, Any]]:
+        """**浏览**（不是检索）：按 `updated_at` 倒序分页。
+
+        和 `recent()` 的区别：`recent` 是「时间召回」（算 score、有 top_k 语义），
+        这个是「管理界面翻页」（要 offset 和总数）。
+        """
+        ...
+
+    async def count_rows(
+        self,
+        *,
+        type: str | None = None,
+        scopes: tuple[str, ...] | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpora: tuple[str, ...] | None = None,
+        document_id: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> int: ...
+
     async def update(
         self, vector_id: str, *, transaction: AsyncSession | None = None, **fields: Any
     ) -> None: ...
@@ -281,6 +313,56 @@ class SqliteVectorStore:
             await s.execute(stmt)
             await s.commit()
 
+    async def list_rows(
+        self,
+        *,
+        type: str | None = None,
+        scopes: tuple[str, ...] | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpora: tuple[str, ...] | None = None,
+        document_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        transaction: AsyncSession | None = None,
+    ) -> list[dict[str, Any]]:
+        """浏览用分页（`ORDER BY updated_at DESC`），返回原始列。"""
+        return await self._load_rows(
+            type=type,
+            scopes=scopes,
+            source=source,
+            session_id=session_id,
+            corpora=corpora,
+            document_id=document_id,
+            transaction=transaction,
+            order_by="updated_at DESC",
+            limit=limit,
+            offset=offset,
+        )
+
+    async def count_rows(
+        self,
+        *,
+        type: str | None = None,
+        scopes: tuple[str, ...] | None = None,
+        source: str | None = None,
+        session_id: str | None = None,
+        corpora: tuple[str, ...] | None = None,
+        document_id: str | None = None,
+        transaction: AsyncSession | None = None,
+    ) -> int:
+        """同上，只数总数（管理界面的 `total`）。"""
+        rows = await self._load_rows(
+            type=type,
+            scopes=scopes,
+            source=source,
+            session_id=session_id,
+            corpora=corpora,
+            document_id=document_id,
+            transaction=transaction,
+        )
+        return len(rows)
+
     async def recent(
         self,
         top_k: int = 5,
@@ -371,6 +453,7 @@ class SqliteVectorStore:
         transaction: AsyncSession | None = None,
         order_by: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
     ) -> list[dict[str, Any]]:
         stmt = select(self._table)
         if type is not None:
@@ -407,6 +490,8 @@ class SqliteVectorStore:
             stmt = stmt.order_by(text(order_by))
         if limit is not None:
             stmt = stmt.limit(limit)
+        if offset:
+            stmt = stmt.offset(offset)
         if transaction is not None:
             await _validate_transaction(self._db, transaction)
             result = await transaction.execute(stmt)

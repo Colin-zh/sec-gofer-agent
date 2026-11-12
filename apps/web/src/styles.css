@@ -1093,7 +1093,9 @@ button:disabled {
   flex-direction: column;
   gap: 6px;
 }
-.composer:focus-within { border-color: #cbd2dc; }
+.composer:focus-within {
+  border-color: #cbd2dc;
+}
 
 .composer-input {
   width: 100%;
@@ -1110,7 +1112,9 @@ button:disabled {
   resize: none;
   outline: none;
 }
-.composer-input::placeholder { color: var(--text-muted); }
+.composer-input::placeholder {
+  color: var(--text-muted);
+}
 
 .composer-toolbar {
   display: flex;
@@ -1133,7 +1137,10 @@ button:disabled {
   cursor: pointer;
   white-space: nowrap;
 }
-.composer-chip:hover { background: var(--hover); color: var(--text); }
+.composer-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 
 /* 发送组合按钮：左主操作 + 右下拉（desktop 的 send_group） */
 .send-group {
@@ -1156,8 +1163,13 @@ button:disabled {
   font-weight: 500;
   cursor: pointer;
 }
-.send-main:hover:not(:disabled) { background: #333b48; }
-.send-main:disabled { opacity: 0.45; cursor: default; }
+.send-main:hover:not(:disabled) {
+  background: #333b48;
+}
+.send-main:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 /* 下拉**不跟随**主按钮的禁用态：它任何时候都能点（没输入内容也能换模式），
    所以保持深色。「停止」态才跟着一起变白 —— 那是 desktop 的 `[stopping="true"]`。 */
 .send-toggle {
@@ -1172,9 +1184,15 @@ button:disabled {
   cursor: pointer;
 }
 /* 展开时箭头翻转，让人知道「再点一下会收起」 */
-.send-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
-.send-toggle .icon { transition: transform 0.15s; }
-.send-toggle:hover { background: #333b48; }
+.send-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.send-toggle .icon {
+  transition: transform 0.15s;
+}
+.send-toggle:hover {
+  background: #333b48;
+}
 /* 停止态：白底 + 灰边 + 深灰字（desktop 的 `QPushButton#primary[stopping="true"]`）。
    **不用红色**：停止是普通动作，不是危险操作。 */
 .send-group.stopping .send-main,
@@ -1183,9 +1201,13 @@ button:disabled {
   border-color: #d9dde3;
   color: #414854;
 }
-.send-group.stopping .send-toggle { border-left-color: #d9dde3; }
+.send-group.stopping .send-toggle {
+  border-left-color: #d9dde3;
+}
 .send-group.stopping .send-main:hover,
-.send-group.stopping .send-toggle:hover { background: #f0f1f3; }
+.send-group.stopping .send-toggle:hover {
+  background: #f0f1f3;
+}
 
 .send-menu {
   position: absolute;
@@ -1212,8 +1234,13 @@ button:disabled {
   text-align: left;
   cursor: pointer;
 }
-.send-menu button:hover { background: #edf2fa; }
-.send-menu button.active { background: var(--accent-soft); color: var(--accent); }
+.send-menu button:hover {
+  background: #edf2fa;
+}
+.send-menu button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 
 /* ── 规则页 ───────────────────────────────────────── */
 .rules-page {
@@ -1335,6 +1362,106 @@ button:disabled {
   animation: toast-in 0.16s ease-out;
 }
 @keyframes toast-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
+
+/* ── 管理类页面（Panel）────────────────────────────── */
+
+.panel-page { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.panel-page .placeholder-head { margin: 0; padding: 16px 28px 14px; }
+.panel-body { padding: 18px 28px 28px; display: flex; flex-direction: column; gap: 18px; }
+.panel-body h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.panel-hint { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.7; }
+.panel-error {
+  margin: 0; padding: 10px 12px; border-radius: 8px;
+  background: #fdf2f2; color: var(--danger); font-size: 13px;
+}
+.panel-hint code, .panel-error code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+
+/* 分类 tab */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 0; }
+.tabs button {
+  padding: 7px 14px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* 卡片 */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.card {
+  padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); display: flex; flex-direction: column; gap: 8px;
+}
+.card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.card-desc { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.6; }
+.card-desc code { font-size: 11.5px; word-break: break-all; }
+.card-meta { margin: 0; display: flex; gap: 16px; font-size: 12px; }
+.card-meta div { display: flex; flex-direction: column; gap: 2px; }
+.card-meta dt { color: var(--text-muted); font-size: 11px; }
+.card-meta dd { margin: 0; font-weight: 600; }
+.card-path { font-size: 11px; color: var(--text-muted); word-break: break-all; }
+
+/* 表格 */
+.panel-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.panel-table th, .panel-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.panel-table th { color: var(--text-muted); font-weight: 600; font-size: 12px; }
+.panel-table td.wrap { max-width: 460px; white-space: normal; line-height: 1.6; }
+.panel-table code { background: var(--hover); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+/* 小标签 */
+.tag {
+  display: inline-block; padding: 1px 7px; margin-right: 4px;
+  border-radius: 999px; background: var(--hover);
+  color: var(--text-secondary); font-size: 11px;
+}
+.tag.ok { background: var(--accent-soft); color: var(--accent); }
+.tag.warn { background: #fff5e6; color: #b45309; }
+.tag.danger { background: #fdf2f2; color: var(--danger); }
+
+/* trace */
+.trace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.trace-list button {
+  display: grid; grid-template-columns: 120px 1fr 90px 90px; gap: 10px; align-items: center;
+  width: 100%; padding: 9px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer;
+}
+.trace-list button:hover { background: var(--hover); }
+.span-tree { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.span-tree li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.span-name { flex: 1; }
+.span-ms { color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+/* memory / hits */
+.memory-list, .hit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.memory-list li, .hit-list li {
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+}
+.memory-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11.5px; color: var(--text-muted); }
+.memory-list p, .hit-list p { margin: 0; font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+
+/* 表单 */
+.inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inline-form input[type="text"], .inline-form input:not([type]) {
+  flex: 1; min-width: 200px; padding: 7px 10px;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--card); color: var(--text); font: inherit; font-size: 13px;
+}
+.inline-form input:focus { outline: none; border-color: var(--accent); }
+.checkbox { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.panel-textarea {
+  width: 100%; margin: 8px 0; padding: 10px 12px;
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--card); color: var(--text); font: inherit; font-size: 13px; line-height: 1.7;
+  resize: vertical;
+}
+.panel-textarea:focus { outline: none; border-color: var(--accent); }

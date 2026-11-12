@@ -36,6 +36,26 @@ async def get_rules(request: Request):  # noqa: ANN202
     return request.app.state.approval_rules
 
 
+async def get_agents(request: Request):  # noqa: ANN202
+    """harness 目录的注册表（`AgentRegistry`，可 `reload()`）。"""
+    return request.app.state.agents
+
+
+async def get_trace_store(request: Request):  # noqa: ANN202
+    """trace 落库（server 自建，见 `trace_store.py`）。"""
+    return getattr(request.app.state, "trace_store", None)
+
+
+async def get_mcp(request: Request):  # noqa: ANN202
+    """已连接的 MCP server 池（`McpManager`）。"""
+    return request.app.state.mcp
+
+
+async def get_cognition(request: Request):  # noqa: ANN202
+    """共享的 `Cognition`（记忆 / 知识库）；没配 embedding 时为 None。"""
+    return getattr(request.app.state, "cognition", None)
+
+
 async def current_user(x_sec_user: Annotated[str | None, Header()] = None) -> str:
     """身份从反代注入的 `X-Sec-User` 取；缺省 `local`。
 
@@ -46,7 +66,11 @@ async def current_user(x_sec_user: Annotated[str | None, Header()] = None) -> st
 
 SettingsDep = Annotated["ServerSettings", Depends(get_settings)]
 StoreDep = Annotated[_Store, Depends(get_store)]
+ProviderDep = Annotated[Any, Depends(get_provider)]
 RunsDep = Annotated["RunManager", Depends(get_runs)]
-UserDep = Annotated[str, Depends(current_user)]
-ProviderDep = Annotated["ModelProvider | None", Depends(get_provider)]
 RulesDep = Annotated[Any, Depends(get_rules)]
+AgentsDep = Annotated[Any, Depends(get_agents)]
+TraceStoreDep = Annotated[Any, Depends(get_trace_store)]
+McpDep = Annotated[Any, Depends(get_mcp)]
+CognitionDep = Annotated[Any, Depends(get_cognition)]
+UserDep = Annotated[str, Depends(current_user)]

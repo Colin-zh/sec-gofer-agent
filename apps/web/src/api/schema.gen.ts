@@ -4,6 +4,314 @@
  */
 
 export interface paths {
+    "/api/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Agents */
+        get: operations["list_agents_api_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent */
+        get: operations["get_agent_api_agents__agent_id__get"];
+        /**
+         * Put Agent
+         * @description 改声明并写回目录。
+         *
+         *     只改 `harness.yaml` / `instructions.md` 里那几个字段 —— 绑定关系
+         *     （工具 / 技能 / handoff）不从 REST 改：那是目录结构的表达，改了要重解析。
+         */
+        put: operations["put_agent_api_agents__agent_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff Agent
+         * @description 和另一份目录里的同名 agent 比较（`against` = 目录路径）。
+         *
+         *     `against` 走的是「另一个 harness 目录」，不是版本号 —— git 已经管版本了，
+         *     这里只要「两个目录有什么不同」。
+         */
+        get: operations["diff_agent_api_agents__agent_id__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Commands */
+        get: operations["list_commands_api_commands_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tools */
+        get: operations["list_tools_api_tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tool */
+        get: operations["get_tool_api_tools__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mcp */
+        get: operations["list_mcp_api_mcp_servers_get"];
+        put?: never;
+        /** Connect Mcp */
+        post: operations["connect_mcp_api_mcp_servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/servers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect Mcp */
+        delete: operations["disconnect_mcp_api_mcp_servers__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/servers/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Mcp
+         * @description 重新拉目录（server 端换了工具集时用）。
+         */
+        post: operations["refresh_mcp_api_mcp_servers__name__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Memories */
+        get: operations["list_memories_api_memories_get"];
+        put?: never;
+        /** Remember */
+        post: operations["remember_api_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_api_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/corpora": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Corpora */
+        get: operations["list_corpora_api_knowledge_corpora_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest */
+        post: operations["ingest_api_knowledge_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search */
+        get: operations["search_api_knowledge_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Document */
+        delete: operations["delete_document_api_knowledge_documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Traces */
+        get: operations["list_traces_api_traces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces/{trace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Trace */
+        get: operations["get_trace_api_traces__trace_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Trace */
+        delete: operations["delete_trace_api_traces__trace_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions": {
         parameters: {
             query?: never;
@@ -271,6 +579,78 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentDetailOut */
+        AgentDetailOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Root */
+            root: string;
+            /** Tools */
+            tools: components["schemas"]["ResourceOut"][];
+            /** Skills */
+            skills: components["schemas"]["ResourceOut"][];
+            /** Handoffs */
+            handoffs: components["schemas"]["ResourceOut"][];
+            runtime: components["schemas"]["RuntimeOut"];
+            /** Instructions */
+            instructions: string;
+        };
+        /**
+         * AgentPatch
+         * @description 只允许改这三样 —— 绑定关系和 id 由目录决定，不从 REST 改。
+         */
+        AgentPatch: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Max Steps */
+            max_steps?: number | null;
+            /** Max Handoffs */
+            max_handoffs?: number | null;
+        };
+        /** AgentSummaryOut */
+        AgentSummaryOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Root */
+            root: string;
+            /** Tools */
+            tools: components["schemas"]["ResourceOut"][];
+            /** Skills */
+            skills: components["schemas"]["ResourceOut"][];
+            /** Handoffs */
+            handoffs: components["schemas"]["ResourceOut"][];
+            runtime: components["schemas"]["RuntimeOut"];
+        };
+        /** AgentsOut */
+        AgentsOut: {
+            /** Items */
+            items: components["schemas"]["AgentSummaryOut"][];
+            /** Error */
+            error?: string | null;
+        };
+        /** AnnotationsOut */
+        AnnotationsOut: {
+            /** Read Only */
+            read_only: boolean;
+            /** Destructive */
+            destructive: boolean;
+            /** Idempotent */
+            idempotent: boolean;
+            /** Open World */
+            open_world: boolean;
+        };
         /** ApproveBody */
         ApproveBody: {
             /** Arguments */
@@ -279,6 +659,22 @@ export interface components {
             } | null;
             /** Remember */
             remember?: ("tool" | "exact") | null;
+        };
+        /** CorporaOut */
+        CorporaOut: {
+            /** Items */
+            items: components["schemas"]["CorpusOut"][];
+        };
+        /** CorpusOut */
+        CorpusOut: {
+            /** Corpus */
+            corpus: string;
+            /** Documents */
+            documents: number;
+            /** Chunks */
+            chunks: number;
+            /** Updated At */
+            updated_at: number;
         };
         /** CreateSessionBody */
         CreateSessionBody: {
@@ -289,6 +685,15 @@ export interface components {
             name: string;
             /** Session Id */
             session_id?: string | null;
+        };
+        /** DiffOut */
+        DiffOut: {
+            /** Field */
+            field: string;
+            /** Before */
+            before: string;
+            /** After */
+            after: string;
         };
         /**
          * FeedbackBody
@@ -338,6 +743,128 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IngestBody */
+        IngestBody: {
+            /** Document Id */
+            document_id: string;
+            /** Text */
+            text: string;
+            /**
+             * Corpus
+             * @default default
+             */
+            corpus: string;
+            /**
+             * Version
+             * @default v1
+             */
+            version: string;
+            /**
+             * Public
+             * @description true = scope 写 public（所有人可见）；false = 只对当前用户可见
+             * @default false
+             */
+            public: boolean;
+            /**
+             * Chunk Size
+             * @default 800
+             */
+            chunk_size: number;
+        };
+        /** IngestOut */
+        IngestOut: {
+            /** Document Id */
+            document_id: string;
+            /** Chunks */
+            chunks: number;
+        };
+        /** McpConnectBody */
+        McpConnectBody: {
+            /** Name */
+            name: string;
+            /**
+             * Transport
+             * @default stdio
+             * @enum {string}
+             */
+            transport: "stdio" | "sse" | "http";
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+            /** Args */
+            args?: string[];
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /** Env */
+            env?: {
+                [key: string]: string;
+            };
+        };
+        /** McpServerOut */
+        McpServerOut: {
+            /** Name */
+            name: string;
+            /** Transport */
+            transport: string;
+            /** Target */
+            target: string;
+            /** Tool Count */
+            tool_count: number;
+            /** Revision */
+            revision: string;
+            /** Generation */
+            generation: number;
+        };
+        /** McpServersOut */
+        McpServersOut: {
+            /** Items */
+            items: components["schemas"]["McpServerOut"][];
+        };
+        /** MemoriesOut */
+        MemoriesOut: {
+            /** Items */
+            items: components["schemas"]["MemoryEntryOut"][];
+            /** Total */
+            total: number;
+        };
+        /** MemoryEntryOut */
+        MemoryEntryOut: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Content */
+            content: string;
+            /**
+             * Type
+             * @default
+             */
+            type: string;
+            /** Source */
+            source?: string | null;
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
+            /** Subject */
+            subject?: string | null;
+            /**
+             * Confidence
+             * @default
+             */
+            confidence: string;
+            /**
+             * Updated At
+             * @default 0
+             */
+            updated_at: number;
         };
         /** MessageOut */
         MessageOut: {
@@ -390,23 +917,6 @@ export interface components {
             /** Is Error */
             is_error: boolean;
         };
-        /** RememberBody */
-        RememberBody: {
-            /** Tool Name */
-            tool_name: string;
-            /** Arguments */
-            arguments: {
-                [key: string]: unknown;
-            };
-            /**
-             * Scope
-             * @default tool
-             * @enum {string}
-             */
-            scope: "tool" | "exact";
-            /** Agent Id */
-            agent_id?: string | null;
-        };
         /** RenameBody */
         RenameBody: {
             /**
@@ -414,6 +924,21 @@ export interface components {
              * @default
              */
             name: string;
+        };
+        /**
+         * ResourceOut
+         * @description 一个绑定的摘要（alias + 类型 + 目标）。
+         */
+        ResourceOut: {
+            /** Kind */
+            kind: string;
+            /** Alias */
+            alias: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
         };
         /** RuleOut */
         RuleOut: {
@@ -439,6 +964,39 @@ export interface components {
             session_id: string;
             /** Ws */
             ws: string;
+        };
+        /** RuntimeOut */
+        RuntimeOut: {
+            /** Max Steps */
+            max_steps?: number | null;
+            /** Max Handoffs */
+            max_handoffs?: number | null;
+        };
+        /**
+         * SearchHitOut
+         * @description 一条检索证据。
+         *
+         *     字段来自 `EvidenceRef`（SDK 的统一证据引用）——它**不复制全文**，只存
+         *     引用 + 摘要。所以这里没有 `corpus`：`source_id` 是知识块的存储 id，
+         *     要 corpus 得回表查（试跑用不上）。
+         */
+        SearchHitOut: {
+            /** Content */
+            content: string;
+            /** Source Id */
+            source_id: string;
+            /** Score */
+            score: number;
+            /**
+             * Locator
+             * @default
+             */
+            locator: string;
+        };
+        /** SearchOut */
+        SearchOut: {
+            /** Items */
+            items: components["schemas"]["SearchHitOut"][];
         };
         /** SendMessageBody */
         SendMessageBody: {
@@ -528,6 +1086,27 @@ export interface components {
             /** Items */
             items: components["schemas"]["SessionSummaryOut"][];
         };
+        /** SpanOut */
+        SpanOut: {
+            /** Id */
+            id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Started At */
+            started_at: number;
+            /** Ended At */
+            ended_at: number | null;
+            /** Attrs */
+            attrs: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error: string | null;
+        };
         /** StatsOut */
         StatsOut: {
             /** Total */
@@ -545,6 +1124,72 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** ToolOut */
+        ToolOut: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "mcp";
+            /**
+             * Server
+             * @default
+             */
+            server: string;
+            annotations: components["schemas"]["AnnotationsOut"];
+            /** Parameters */
+            parameters?: {
+                [key: string]: unknown;
+            };
+        };
+        /** ToolsOut */
+        ToolsOut: {
+            /** Items */
+            items: components["schemas"]["ToolOut"][];
+            /** Incoming */
+            incoming: components["schemas"]["ToolOut"][];
+        };
+        /** TraceDetailOut */
+        TraceDetailOut: {
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id: string;
+            /** User Id */
+            user_id: string;
+            /** Started At */
+            started_at: number;
+            /** Ended At */
+            ended_at: number | null;
+            /** Stop Reason */
+            stop_reason: string | null;
+            /** Spans */
+            spans: components["schemas"]["SpanOut"][];
+        };
+        /** TraceOut */
+        TraceOut: {
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id: string;
+            /** User Id */
+            user_id: string;
+            /** Started At */
+            started_at: number;
+            /** Ended At */
+            ended_at: number | null;
+            /** Stop Reason */
+            stop_reason: string | null;
+        };
+        /** TracesOut */
+        TracesOut: {
+            /** Items */
+            items: components["schemas"]["TraceOut"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -558,6 +1203,41 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** RememberBody */
+        sec_server__api__approval_rules__RememberBody: {
+            /** Tool Name */
+            tool_name: string;
+            /** Arguments */
+            arguments: {
+                [key: string]: unknown;
+            };
+            /**
+             * Scope
+             * @default tool
+             * @enum {string}
+             */
+            scope: "tool" | "exact";
+            /** Agent Id */
+            agent_id?: string | null;
+        };
+        /**
+         * RememberBody
+         * @description 手动写一条记忆。
+         *
+         *     走 `Memory.remember([Message.user(text)])` —— **走和对话同样的整理管线**
+         *     （去重 / 冲突检测 / 置信度），不是直接 INSERT。手动写和自动写落在一起，
+         *     否则同一件事会有两条不同格式的记录。
+         */
+        sec_server__api__memory__RememberBody: {
+            /** Text */
+            text: string;
+            /**
+             * Scope
+             * @description 空 = 当前用户
+             * @default
+             */
+            scope: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -567,6 +1247,637 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_agents_api_agents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsOut"];
+                };
+            };
+        };
+    };
+    get_agent_api_agents__agent_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_agent_api_agents__agent_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diff_agent_api_agents__agent_id__diff_get: {
+        parameters: {
+            query: {
+                against: string;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiffOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_commands_api_commands_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    list_tools_api_tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsOut"];
+                };
+            };
+        };
+    };
+    get_tool_api_tools__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_api_mcp_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServersOut"];
+                };
+            };
+        };
+    };
+    connect_mcp_api_mcp_servers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpConnectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_mcp_api_mcp_servers__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_mcp_api_mcp_servers__name__refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memories_api_memories_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoriesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remember_api_memories_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["sec_server__api__memory__RememberBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoriesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_api_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_corpora_api_knowledge_corpora_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_api_knowledge_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_knowledge_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                corpus?: string | null;
+                top_k?: number;
+            };
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_document_api_knowledge_documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_traces_api_traces_get: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trace_api_traces__trace_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trace_api_traces__trace_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_api_sessions_get: {
         parameters: {
             query?: {
@@ -1001,7 +2312,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RememberBody"];
+                "application/json": components["schemas"]["sec_server__api__approval_rules__RememberBody"];
             };
         };
         responses: {

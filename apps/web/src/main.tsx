@@ -4,14 +4,12 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { ChatPage } from "./pages/chat";
-import {
-  CommandsPage,
-  KnowledgePage,
-  MemoryPage,
-  TasksPage,
-  ToolsPage,
-  TracePage,
-} from "./pages/placeholders";
+import { CommandsPage } from "./pages/commands";
+import { KnowledgePage } from "./pages/knowledge";
+import { MemoryPage } from "./pages/memory";
+import { TasksPage } from "./pages/placeholders";
+import { ToolsPage } from "./pages/tools";
+import { TracePage } from "./pages/trace";
 import { RulesPage } from "./pages/rules";
 import { SidebarResizer } from "./components/SidebarResizer";
 import { SessionSidebar } from "./pages/sessions";

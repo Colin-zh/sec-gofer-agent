@@ -13,6 +13,26 @@
 
 import type { components } from "./schema.gen";
 
+type S = components["schemas"];
+
+export type AgentSummary = S["AgentSummaryOut"];
+export type AgentDetail = S["AgentDetailOut"];
+export type ToolOut = S["ToolOut"];
+export type McpServer = S["McpServerOut"];
+export type TraceOut = S["TraceOut"];
+export type TraceDetail = S["TraceDetailOut"];
+export type MemoryEntry = S["MemoryEntryOut"];
+export type CorpusOut = S["CorpusOut"];
+export type SearchHitOut = S["SearchHitOut"];
+
+/** `GET /commands` 的项（server 侧是手写的 Pydantic 模型，不在 components 里按名导出）。 */
+export interface CommandOut {
+  name: string;
+  title: string;
+  description: string;
+  shortcut: string;
+}
+
 type Schema = components["schemas"];
 
 // ── REST（生成，勿手改）────────────────────────────────

@@ -46,6 +46,9 @@ status: planned
 
 ## ② agents（`api/agents.py`）
 
+> **✅ 已实现**（`api/agents.py` + `agent_registry.py`）
+
+
 | 方法 | 路径 | 说明 | SDK |
 | --- | --- | --- | --- |
 | `GET` | `/agents` | 列出 workspace 里的 agent | `harness.load_all(workspace/agents)` |
@@ -60,6 +63,9 @@ status: planned
 
 ## ③ tools（`api/tools.py`）
 
+> **✅ 已实现**（`api/tools.py` + `mcp_manager.py`）
+
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/tools` | 内置 + MCP 工具清单（`ToolSpec` + `ToolAnnotations`） |
@@ -72,6 +78,9 @@ status: planned
 `app.state.mcp: dict[str, McpClient]`，在 lifespan 里统一 `aclose()`。
 
 ## ④ memory / knowledge（`api/memory.py` / `api/knowledge.py`）
+
+> **✅ 已实现**（`api/memory.py` / `api/knowledge.py`）
+
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -86,6 +95,9 @@ status: planned
 （embedder 是共享的）。
 
 ## ⑤ traces（`api/traces.py`）
+
+> **✅ 已实现**（`api/traces.py` + `trace_store.py`）
+
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -216,3 +228,22 @@ default 的字段标成 required（openapi 语义），生成的 TS 就会是必
 
 `AGENT_END` 帧发出时 `_drive()` 的 `finally` 还没执行，`_slots[session_id]` 仍在
 —— 直接 `start()` 会撞 `RunConflictError`（偶发，取决于调度）。
+
+## 实现后的补充说明
+
+### `GET /api/tools` 不给「可执行」的入口
+
+只列 spec + annotations，**不暴露 `POST /tools/{name}/call`**：工具执行必须走
+agent run（有审批、有事件、有 trace）。单独开一个「直接调工具」的端点等于绕过
+全部护栏。
+
+### `SearchHitOut` 没有 `corpus`
+
+字段来自 SDK 的 `EvidenceRef`（统一证据引用）——它**不复制全文**，只存引用 +
+摘要。要 corpus 得回表查，试跑界面用不上。
+
+### `api/agents` 的 `PUT` 只改三样
+
+`name` / `description` / `instructions`（+ runtime 的 max_steps / max_handoffs）。
+**绑定关系（工具 / 技能 / handoff）不从 REST 改**：那是目录结构的表达，改了要
+重新解析 yaml，属于「编辑文件」而不是「改字段」。

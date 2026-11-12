@@ -201,6 +201,14 @@ class McpClient:
     async def __aexit__(self, *exc: Any) -> None:
         await self._disconnect()
 
+    async def aclose(self) -> None:
+        """显式关闭（等价 `__aexit__`）。
+
+        `async with` 之外长期持有连接时（server 的连接池）需要它：
+        `__aexit__` 是上下文管理协议，直接调是「借用别人的接口」。
+        """
+        await self._disconnect()
+
     @property
     def name(self) -> str:
         return self._name

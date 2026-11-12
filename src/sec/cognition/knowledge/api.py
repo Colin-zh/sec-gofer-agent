@@ -137,6 +137,63 @@ class Knowledge(VectorStoreBacked):
 
         return await content_hash_exists(self._db, content_hash)
 
+    async def corpora(self, *, scopes: tuple[str, ...]) -> list[dict[str, object]]:
+        """列出语料库（管理界面用）：每个 corpus 的文档数 / 块数 / 最后更新时间。
+
+        `scopes` 必填非空 —— 和 `search()` 一样，不给「查所有租户」的默认值。
+        `public` 由调用方显式并进来（`with_public()`）。
+        """
+        if not scopes:
+            raise ValueError("knowledge scopes must not be empty")
+        rows = await self.list_rows(scopes=scopes, limit=100_000)
+        buckets: dict[str, dict[str, object]] = {}
+        for row in rows:
+            corpus = str(row.get("corpus") or "default")
+            bucket = buckets.setdefault(
+                corpus, {"corpus": corpus, "documents": set(), "chunks": 0, "updated_at": 0.0}
+            )
+            documents = bucket["documents"]
+            assert isinstance(documents, set)
+            documents.add(str(row.get("document_id") or ""))
+            bucket["chunks"] = int(str(bucket["chunks"])) + 1
+            bucket["updated_at"] = max(
+                float(str(bucket["updated_at"])), float(str(row.get("updated_at") or 0.0))
+            )
+        return [
+            {
+                "corpus": item["corpus"],
+                "documents": len(item["documents"]),  # type: ignore[arg-type]
+                "chunks": item["chunks"],
+                "updated_at": item["updated_at"],
+            }
+            for item in sorted(
+                buckets.values(), key=lambda x: float(str(x["updated_at"])), reverse=True
+            )
+        ]
+
+    async def delete_document(self, document_id: str, *, scopes: tuple[str, ...]) -> int:
+        """删掉一个文档的**所有块**（含 keyword index，防幽灵检索）。
+
+        只删 title/正文块，不动别的文档。返回删掉的块数。
+        """
+        if not scopes:
+            raise ValueError("knowledge scopes must not be empty")
+        rows = await self.list_rows(scopes=scopes, document_id=document_id, limit=100_000)
+        if self._keyword_index is not None:
+            await self._keyword_index.ensure_table()
+        deleted = 0
+        async with self._store.session() as tx:
+            for row in rows:
+                chunk_id = str(row.get("id") or "")
+                if not chunk_id:
+                    continue
+                await self._store.delete(chunk_id, transaction=tx)
+                if self._keyword_index is not None:
+                    await self._keyword_index.delete(chunk_id, transaction=tx)
+                deleted += 1
+            await tx.commit()
+        return deleted
+
     async def version(self, document_id: str, new_version: str, *, scopes: tuple[str, ...]) -> None:
         """归档旧版本（`document_id` + `scopes` 精确匹配）。
 

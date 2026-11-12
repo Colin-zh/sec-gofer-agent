@@ -42,6 +42,7 @@ server = [
     "pydantic-settings>=2.6",
     "uvicorn>=0.32",
     "websockets>=17",
+    "pyyaml>=6.0",       # harness（api/agents 读 yaml）；镜像只装 `--extra server`
 ]
 # OTel 桥接：`sec.observability.otel.attach_otel`
 # 只依赖 api（零传递依赖）；exporter / sdk 由用户的 TracerProvider 配。

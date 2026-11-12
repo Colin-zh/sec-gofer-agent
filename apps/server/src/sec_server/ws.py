@@ -229,6 +229,7 @@ async def ws_endpoint(ws: WebSocket, session_id: str, user: str = "local") -> No
     bus = manager.bus_for(session_id, user_id)
     for name in _WATCHED:
         bus.on(name, _sink)
+    # trace 订阅由 `RunManager.bus_for()` 保证（幂等），这里不用再挂
 
     handle = manager.active(session_id)
     if handle is not None:

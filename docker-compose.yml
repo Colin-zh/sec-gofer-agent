@@ -46,6 +46,18 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?请在 .env 里设置 OPENAI_API_KEY}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      # Embedding：记忆 / 知识库要用。**不配的话 `/api/memories` 返回 503**
+      # （不是空列表 —— 「有记忆但是空的」会误导人）。
+      #
+      # ⚠️ `.env` 里的 `EMBEDDING_BASE_URL` 通常是 `http://127.0.0.1:8001/v1`
+      # （宿主的本地 embedding 服务）。**容器里的 127.0.0.1 是容器自己**，
+      # 必须换成 `host.docker.internal` 才连得到宿主。
+      EMBEDDING_BASE_URL: ${SEC_DOCKER_EMBEDDING_BASE_URL:-http://host.docker.internal:8001/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+    extra_hosts:
+      # 让容器能用 `host.docker.internal` 访问宿主（Linux 也要显式声明）
+      - "host.docker.internal:host-gateway"
     volumes:
       # harness 目录（agent 定义）+ 技能；容器重建不丢
       - workspace:/data

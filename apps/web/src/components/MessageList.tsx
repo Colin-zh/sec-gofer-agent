@@ -307,7 +307,9 @@ function MessageRow({
               <time title={new Date(entry.timestamp * 1000).toLocaleString()}>
                 {new Date(entry.timestamp * 1000).toLocaleTimeString()}
               </time>
-              {entry.duration_ms ? ` · 耗时 ${formatDuration(entry.duration_ms)}` : ""}
+              {entry.duration_ms
+                ? ` · 耗时 ${formatDuration(entry.duration_ms)}`
+                : ""}
             </span>
           </div>
         )}

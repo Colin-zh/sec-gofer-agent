@@ -21,6 +21,22 @@ from sqlalchemy.ext.asyncio import (
 from sec.storage.models import Base
 
 
+def _engine_kwargs(url: str) -> dict[str, Any]:
+    """引擎参数。
+
+    **`sqlite:///:memory:` 必须用 `StaticPool`**：默认连接池下每个连接是一个
+    **独立的**内存库 —— 建表在连接 A，查询在连接 B 就是 `no such table`
+    （实测踩过：trace 表建了但查不到）。
+
+    `StaticPool` 全程复用同一个连接，`memory` 才名副其实。
+    """
+    from sqlalchemy.pool import StaticPool
+
+    if ":memory:" in url:
+        return {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
+    return {}
+
+
 class Database:
     """数据库大门：异步引擎 + 建表 + 会话 + 关闭。
 
@@ -35,7 +51,7 @@ class Database:
 
     def __init__(self, url: str) -> None:
         self._url = url
-        self._engine: AsyncEngine = create_async_engine(url)
+        self._engine: AsyncEngine = create_async_engine(url, **_engine_kwargs(url))
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @property

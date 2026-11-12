@@ -71,6 +71,7 @@ class RunManager:
         timeout_s: float = 900.0,
         provider: Any = None,
         bus_setup: Callable[[EventBus, str], None] | None = None,
+        trace_store: Any = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -83,6 +84,10 @@ class RunManager:
         #: 「已记住」会被 B 用户命中（或者反过来，永远查不到）。
         #: 用回调而不是在 RunManager 里 import guardrails —— 保持它只依赖 SDK 核心。
         self._bus_setup = bus_setup
+        #: trace 落库。**在 `_drive` 的 finally 里 flush** —— 不能挂在 WS 上：
+        #: 前端收到 `run_end` 就关连接，`_sender` 被 cancel，flush 永远不跑
+        #: （实测：trace 表一直是空的）。
+        self._trace_store = trace_store
         self._slots: dict[str, _Slot] = {}  # session_id -> slot
         self._by_run: dict[str, str] = {}  # run_id -> session_id
         # **每个 session 一个常驻 EventBus**（不是每个 run 一个）。
@@ -101,6 +106,10 @@ class RunManager:
             bus = EventBus()
             if self._bus_setup is not None:
                 self._bus_setup(bus, user_id)
+            # trace 订阅也挂在这里（幂等）：**不能只在 WS 连接时挂** ——
+            # curl / REST 触发 run 时没有 WS，trace 就永远收不到事件（实测）。
+            if self._trace_store is not None:
+                self._trace_store.attach(bus, session_id=session_id, user_id=user_id)
             self._buses[session_id] = bus
         return bus
 
@@ -227,6 +236,12 @@ class RunManager:
             slot.error = f"{type(exc).__name__}: {exc}"
             logger.exception("run failed", extra={"run_id": handle.run_id})
         finally:
+            # trace 落库是 **run 的生命周期**，不是 WS 连接的生命周期
+            if self._trace_store is not None:
+                try:
+                    await self._trace_store.flush()
+                except Exception:  # noqa: BLE001 — 落库失败不该影响 run 的收尾
+                    logger.exception("trace flush failed")
             slot.done.set()
             # 摘除登记：必须在 done.set() 之后，让 wait() 先拿到结果
             async with self._lock:

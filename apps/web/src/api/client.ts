@@ -1,12 +1,22 @@
 /** fetch 包装：统一 baseURL、身份头、错误规整。 */
 
 import type {
+  AgentDetail,
+  AgentSummary,
   ApprovalRule,
+  CommandOut,
+  CorpusOut,
   FeedbackOut,
+  McpServer,
+  MemoryEntry,
   Rating,
   RunStarted,
+  SearchHitOut,
   SessionDetail,
   SessionSummary,
+  ToolOut,
+  TraceDetail,
+  TraceOut,
 } from "./types";
 
 const BASE = "/api";
@@ -156,4 +166,60 @@ export const api = {
     request<{ items: FeedbackOut[] }>(`/sessions/${sessionId}/feedback`).then(
       (b) => b.items,
     ),
+
+  // ── agents / tools / commands / traces / memory / knowledge ──
+
+  listAgents: () =>
+    request<{ items: AgentSummary[]; error: string | null }>("/agents"),
+  getAgent: (id: string) => request<AgentDetail>(`/agents/${id}`),
+  putAgent: (id: string, patch: Record<string, unknown>) =>
+    request<AgentDetail>(`/agents/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+
+  listTools: () => request<{ items: ToolOut[]; incoming: ToolOut[] }>("/tools"),
+  listMcp: () => request<{ items: McpServer[] }>("/mcp/servers"),
+  connectMcp: (body: Record<string, unknown>) =>
+    request<McpServer>("/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  disconnectMcp: (name: string) =>
+    request<void>(`/mcp/servers/${name}`, { method: "DELETE" }),
+
+  listCommands: () => request<{ items: CommandOut[] }>("/commands"),
+
+  listTraces: (sessionId?: string) =>
+    request<{ items: TraceOut[] }>(
+      `/traces${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`,
+    ),
+  getTrace: (id: string) => request<TraceDetail>(`/traces/${id}`),
+  deleteTrace: (id: string) =>
+    request<void>(`/traces/${id}`, { method: "DELETE" }),
+
+  listMemories: (kind?: string) =>
+    request<{ items: MemoryEntry[]; total: number }>(
+      `/memories${kind ? `?kind=${kind}` : ""}`,
+    ),
+  remember: (text: string) =>
+    request<{ items: MemoryEntry[]; total: number }>("/memories", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  deleteMemory: (id: string) =>
+    request<void>(`/memories/${id}`, { method: "DELETE" }),
+
+  listCorpora: () => request<{ items: CorpusOut[] }>("/knowledge/corpora"),
+  ingest: (body: Record<string, unknown>) =>
+    request<{ document_id: string; chunks: number }>("/knowledge/ingest", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  searchKnowledge: (q: string, corpus?: string) =>
+    request<{ items: SearchHitOut[] }>(
+      `/knowledge/search?q=${encodeURIComponent(q)}${corpus ? `&corpus=${encodeURIComponent(corpus)}` : ""}`,
+    ),
+  deleteDocument: (id: string) =>
+    request<void>(`/knowledge/documents/${id}`, { method: "DELETE" }),
 };

@@ -170,6 +170,66 @@ class Memory:
         hits = rerank_by_source(hits)[:top_k]
         return to_bundle(hits)
 
+    async def list_entries(
+        self,
+        *,
+        scopes: tuple[str, ...],
+        kind: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, object]], int]:
+        """**浏览**记忆（管理界面用），不是检索。
+
+        和 `retrieve()` 的区别：那个要 query + 门控 + 融合排序，给模型看的；
+        这个按 `updated_at` 倒序翻页，给人看的。
+
+        `kind`：`"semantic"` / `"episodic"` / `None`（两者合并按时间排）。
+
+        **`scopes` 必填**且非空 —— 和 `retrieve()` 同一个理由：
+        `None` 在多租户下等价「列所有用户的记忆」。
+        """
+        if not scopes:
+            raise ValueError("memory scopes must not be empty")
+        if kind not in (None, "semantic", "episodic"):
+            raise ValueError(f"unknown memory kind: {kind!r}")
+        for scope in scopes:
+            self._validate_scope(scope)
+
+        stores: list[tuple[str, Any]] = []
+        if kind in (None, "semantic"):
+            stores.append(("semantic", self._semantic))
+        if kind in (None, "episodic"):
+            stores.append(("episodic", self._episodic))
+
+        # 合并模式下不能各自 limit 再截断（会丢条目）——先各取全部再全局切片。
+        # 单类型的量级是「个人记忆」，几万行以内；真要更大再加游标分页。
+        rows: list[dict[str, object]] = []
+        for label, store in stores:
+            for row in await store.list_rows(scopes=scopes):
+                rows.append({**row, "kind": label})
+        rows.sort(key=lambda row: float(str(row.get("updated_at") or 0.0)), reverse=True)
+        return rows[offset : offset + limit], len(rows)
+
+    async def delete_entries(self, *, scopes: tuple[str, ...], ids: tuple[str, ...]) -> int:
+        """按 id 删记忆（管理界面的「删除」）。
+
+        语义记忆和情节记忆分表存，同一个 id 只会命中一个 —— 挨个试。
+        返回实际删掉的条数。
+        """
+        if not scopes:
+            raise ValueError("memory scopes must not be empty")
+        if not ids:
+            return 0
+        deleted = 0
+        for store in (self._semantic, self._episodic):
+            for memory_id in ids:
+                row = await store.list_rows(scopes=scopes, limit=10_000)
+                if not any(str(item.get("id")) == memory_id for item in row):
+                    continue
+                await store.delete(memory_id)
+                deleted += 1
+        return deleted
+
     async def clear(self, *, scopes: tuple[str, ...]) -> int:
         """清空指定 scope 的事实记忆（返回删除条数）。
 
