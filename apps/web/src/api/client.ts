@@ -80,6 +80,13 @@ export const api = {
   getSession: (sessionId: string) =>
     request<SessionDetail>(`/sessions/${sessionId}`),
 
+  /** 改会话级配置（name / agent_id / memory_enabled / knowledge_corpora）。 */
+  patchSession: (sessionId: string, body: Record<string, unknown>) =>
+    request<void>(`/sessions/${sessionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
   renameSession: (sessionId: string, name: string) =>
     request<void>(`/sessions/${sessionId}`, {
       method: "PATCH",

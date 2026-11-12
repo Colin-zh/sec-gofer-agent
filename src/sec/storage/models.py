@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from pgvector.sqlalchemy import Vector as PgVector
-from sqlalchemy import Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -43,6 +43,12 @@ class SessionRow(Base):
     created_at: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[float] = mapped_column(Float, default=0.0)
     pending_approval: Mapped[str] = mapped_column(Text, default="[]")  # JSON 序列化的待审批队列
+    # ── 会话级配置（对话时生效，不是 agent 声明的一部分）──
+    agent_id: Mapped[str] = mapped_column(String(64), default="")  # 空 = 服务端 default
+    memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # 长期记忆开关
+    #: 用户**额外**追加的语料库（JSON 数组）。agent 在 `KnowledgeBinding` 里
+    #: 配的是它的能力边界，会话只能在这个基础上**增加**，不能删减。
+    knowledge_corpora: Mapped[str] = mapped_column(Text, default="[]")
 
 
 class MessageRow(Base):

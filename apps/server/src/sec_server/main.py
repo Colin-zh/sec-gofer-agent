@@ -157,6 +157,8 @@ def create_app(
             provider=provider,
             bus_setup=bus_setup or _default_bus_setup(app.state.approval_rules),
             trace_store=app.state.trace_store,
+            cognition=app.state.cognition,
+            agents=app.state.agents,
         )
         try:
             yield

@@ -27,6 +27,7 @@ import { MessageList } from "../components/MessageList";
 import { SessionSocket } from "../ws/connection";
 import { statusLabel } from "../ui/labels";
 import { useLayout } from "../ui/layout";
+import { SessionChips } from "../components/SessionChips";
 import { copyText } from "../ui/clipboard";
 import { rememberSession } from "../ui/last_session";
 import { chatReducer, emptyChat } from "../ws/reducer";
@@ -393,8 +394,6 @@ export function ChatPage() {
     return `给助手发消息…\n\nEnter 换行 · ${key}+Enter 发送 · ${key}+${shift}+Enter 引导 · ${key}+${alt}+Enter 追加`;
   }, []);
 
-  // P0 没有多 agent 选择：显示「默认」，点击去 harness 目录（占位页）
-  const agentLabel = "默认";
 
   const statusText = useMemo(() => {
     if (state.streaming) return "生成中";
@@ -543,28 +542,8 @@ export function ChatPage() {
         />
 
         <div className="composer-toolbar">
-          <button
-            type="button"
-            className="composer-chip"
-            title="选择当前 Agent；运行期间的切换会在下一次 run 生效"
-            onClick={() => navigate("/tools?kind=agent")}
-          >
-            <Icon name="agent" size={15} />
-            {agentLabel}
-          </button>
-          <button
-            type="button"
-            className="composer-chip"
-            title="扩展能力权限模式（服务端接口待接）"
-            onClick={() =>
-              notify(
-                "权限模式需要 server 侧 POST /sessions/{id}/permission，暂未实现",
-              )
-            }
-          >
-            <Icon name="mode" size={15} />
-            mode · 普通
-          </button>
+          {/* agent / 记忆 / 知识：都是**会话级**配置，改一次整轮生效 */}
+          <SessionChips detail={detail} onChanged={() => void reload()} />
           <button
             type="button"
             className="composer-chip"

@@ -345,8 +345,11 @@ export interface paths {
         delete: operations["delete_session_api_sessions__session_id__delete"];
         options?: never;
         head?: never;
-        /** Rename Session */
-        patch: operations["rename_session_api_sessions__session_id__patch"];
+        /**
+         * Patch Session
+         * @description 改会话级配置（改名 / 换 agent / 记忆开关 / 追加语料库）。
+         */
+        patch: operations["patch_session_api_sessions__session_id__patch"];
         trace?: never;
     };
     "/api/sessions/{session_id}/fork": {
@@ -917,14 +920,6 @@ export interface components {
             /** Is Error */
             is_error: boolean;
         };
-        /** RenameBody */
-        RenameBody: {
-            /**
-             * Name
-             * @default
-             */
-            name: string;
-        };
         /**
          * ResourceOut
          * @description 一个绑定的摘要（alias + 类型 + 目标）。
@@ -1019,6 +1014,23 @@ export interface components {
             name: string;
             /** Display Name */
             display_name: string;
+            /**
+             * Agent Id
+             * @default
+             */
+            agent_id: string;
+            /**
+             * Agent Name
+             * @default
+             */
+            agent_name: string;
+            /**
+             * Memory Enabled
+             * @default true
+             */
+            memory_enabled: boolean;
+            /** Knowledge Corpora */
+            knowledge_corpora?: string[];
             /** Status */
             status: string;
             /** Version */
@@ -1048,6 +1060,26 @@ export interface components {
             cost_usd: number;
             /** Running Run Id */
             running_run_id?: string | null;
+        };
+        /**
+         * SessionSettingsBody
+         * @description 会话级配置。全部可选，只改传了的（`model_fields_set` 语义）。
+         *
+         *     - `name`：空字符串 = 清除（回落预览 / 「新对话」）
+         *     - `agent_id`：空 = 服务端 default
+         *     - `memory_enabled`：长期记忆开关（不影响知识库 / 技能）
+         *     - `knowledge_corpora`：**追加**的语料库。agent 在 `KnowledgeBinding` 里配的
+         *       是能力边界，这里只能加不能减（运行时取并集）。
+         */
+        SessionSettingsBody: {
+            /** Name */
+            name?: string | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Memory Enabled */
+            memory_enabled?: boolean | null;
+            /** Knowledge Corpora */
+            knowledge_corpora?: string[] | null;
         };
         /** SessionSummaryOut */
         SessionSummaryOut: {
@@ -2016,7 +2048,7 @@ export interface operations {
             };
         };
     };
-    rename_session_api_sessions__session_id__patch: {
+    patch_session_api_sessions__session_id__patch: {
         parameters: {
             query?: never;
             header?: {
@@ -2029,7 +2061,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameBody"];
+                "application/json": components["schemas"]["SessionSettingsBody"];
             };
         };
         responses: {

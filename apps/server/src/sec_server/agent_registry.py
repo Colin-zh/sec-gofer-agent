@@ -131,5 +131,23 @@ class AgentRegistry:
             instructions="你是乐于助人的助手。需要时使用工具，最后用一句话总结结论。",
         )
 
+    def corpora_for(self, agent_id: str | None) -> tuple[str, ...]:
+        """这个 agent 在 `KnowledgeBinding` 里配的语料库。
+
+        **这是它的能力边界**：会话只能在此基础上**追加**，不能删减
+        （用户加 `knowledge_corpora` 时只增不减）。
+        """
+        wanted = (agent_id or self._default_id).strip()
+        loaded = self._agents.get(wanted)
+        if loaded is None:
+            return ()
+        return tuple(binding.ref.resource_id for binding in loaded.definition.bindings.knowledge)
+
+    def name_of(self, agent_id: str | None) -> str:
+        """展示名（找不到就回原 id，空则回 default）。"""
+        wanted = (agent_id or self._default_id).strip()
+        loaded = self._agents.get(wanted)
+        return loaded.definition.name if loaded is not None else wanted
+
     def summary(self) -> dict[str, Any]:
         return {"count": len(self._agents), "error": self._error, "directory": str(self._dir)}

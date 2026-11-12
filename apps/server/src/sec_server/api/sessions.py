@@ -16,7 +16,7 @@ from sec.messages.message import UserMessage
 from sec.session.session import Session
 from sec.session.transcript import display_name, preview_of, transcript
 from sec.utils.id import new_id
-from sec_server.deps import RulesDep, RunsDep, StoreDep, UserDep
+from sec_server.deps import AgentsDep, RulesDep, RunsDep, StoreDep, UserDep
 from sec_server.runs import RunConflictError
 
 router = APIRouter(tags=["sessions"])
@@ -30,8 +30,20 @@ class CreateSessionBody(BaseModel):
     session_id: str | None = None
 
 
-class RenameBody(BaseModel):
-    name: str = Field(default="", max_length=200)
+class SessionSettingsBody(BaseModel):
+    """会话级配置。全部可选，只改传了的（`model_fields_set` 语义）。
+
+    - `name`：空字符串 = 清除（回落预览 / 「新对话」）
+    - `agent_id`：空 = 服务端 default
+    - `memory_enabled`：长期记忆开关（不影响知识库 / 技能）
+    - `knowledge_corpora`：**追加**的语料库。agent 在 `KnowledgeBinding` 里配的
+      是能力边界，这里只能加不能减（运行时取并集）。
+    """
+
+    name: str | None = Field(default=None, max_length=200)
+    agent_id: str | None = Field(default=None, max_length=64)
+    memory_enabled: bool | None = None
+    knowledge_corpora: list[str] | None = None
 
 
 class SendMessageBody(BaseModel):
@@ -118,6 +130,11 @@ class SessionDetailOut(BaseModel):
     id: str
     name: str
     display_name: str
+    # ── 会话级配置（前端输入栏展示用）──
+    agent_id: str = ""
+    agent_name: str = ""
+    memory_enabled: bool = True
+    knowledge_corpora: list[str] = Field(default_factory=list)
     """`name` → 首条用户消息 → 「新对话」。回落规则在 SDK，web 不要再算一遍。"""
     status: str
     version: int
@@ -220,7 +237,7 @@ def _display_name_of(snapshot: Any) -> str:
 
 @router.get("/sessions/{session_id}")
 async def get_session(
-    session_id: str, store: StoreDep, runs: RunsDep, user_id: UserDep
+    session_id: str, store: StoreDep, runs: RunsDep, agents: AgentsDep, user_id: UserDep
 ) -> SessionDetailOut:
     snapshot = await store.load(session_id, user_id=user_id)
     if snapshot is None:
@@ -231,6 +248,10 @@ async def get_session(
         id=snapshot.id,
         name=snapshot.name,
         display_name=_display_name_of(snapshot),
+        agent_id=snapshot.agent_id,
+        agent_name=(agents.name_of(snapshot.agent_id) if agents is not None else ""),
+        memory_enabled=snapshot.memory_enabled,
+        knowledge_corpora=list(snapshot.knowledge_corpora),
         status=snapshot.status,
         version=snapshot.version,
         active_leaf_id=snapshot.active_leaf_id,
@@ -253,11 +274,25 @@ async def get_session(
 
 
 @router.patch("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def rename_session(
-    session_id: str, body: RenameBody, store: StoreDep, user_id: UserDep
+async def patch_session(
+    session_id: str, body: SessionSettingsBody, store: StoreDep, user_id: UserDep
 ) -> Response:
+    """改会话级配置（改名 / 换 agent / 记忆开关 / 追加语料库）。"""
+    provided = body.model_fields_set
+    if not provided:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "至少传一个字段")
     try:
-        await store.rename(session_id, body.name, user_id=user_id)
+        if "name" in provided and body.name is not None:
+            await store.rename(session_id, body.name, user_id=user_id)
+        await store.update_settings(
+            session_id,
+            agent_id=body.agent_id if "agent_id" in provided else None,
+            memory_enabled=body.memory_enabled if "memory_enabled" in provided else None,
+            knowledge_corpora=(
+                tuple(body.knowledge_corpora or ()) if "knowledge_corpora" in provided else None
+            ),
+            user_id=user_id,
+        )
     except StorageError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

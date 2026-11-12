@@ -58,6 +58,10 @@ class SessionSnapshot:
     totals: SessionTotals = field(default_factory=SessionTotals)
     user_id: str = "local"
     name: str = ""
+    # ── 会话级配置（每轮 run 生效）──
+    agent_id: str = ""
+    memory_enabled: bool = True
+    knowledge_corpora: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +205,15 @@ class SessionStoreProtocol(Protocol):
         offset: int = 0,
     ) -> tuple[SessionSummary, ...]: ...
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None: ...
+    async def update_settings(
+        self,
+        session_id: str,
+        *,
+        agent_id: str | None = None,
+        memory_enabled: bool | None = None,
+        knowledge_corpora: tuple[str, ...] | None = None,
+        user_id: str | None = None,
+    ) -> None: ...
     async def fork(
         self,
         session_id: str,
@@ -403,6 +416,23 @@ class SessionStore:
 
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
         return await self._store.rename(session_id, name, user_id=user_id)
+
+    async def update_settings(
+        self,
+        session_id: str,
+        *,
+        agent_id: str | None = None,
+        memory_enabled: bool | None = None,
+        knowledge_corpora: tuple[str, ...] | None = None,
+        user_id: str | None = None,
+    ) -> None:
+        return await self._store.update_settings(
+            session_id,
+            agent_id=agent_id,
+            memory_enabled=memory_enabled,
+            knowledge_corpora=knowledge_corpora,
+            user_id=user_id,
+        )
 
     async def fork(
         self,
@@ -683,6 +713,9 @@ class DatabaseSessionStore:
             totals=_totals_from_row(row),
             user_id=row.user_id,
             name=row.name or "",
+            agent_id=row.agent_id or "",
+            memory_enabled=bool(row.memory_enabled),
+            knowledge_corpora=tuple(json.loads(row.knowledge_corpora or "[]")),
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
@@ -905,6 +938,45 @@ class DatabaseSessionStore:
             row.name = _normalize_name(name)
             await s.commit()
 
+    async def update_settings(
+        self,
+        session_id: str,
+        *,
+        agent_id: str | None = None,
+        memory_enabled: bool | None = None,
+        knowledge_corpora: tuple[str, ...] | None = None,
+        user_id: str | None = None,
+    ) -> None:
+        """改会话级配置（agent / 记忆开关 / 追加语料库）。
+
+        **不做乐观锁**：和 `rename` 同理，配置冲突无所谓（后写赢），
+        而且它不是树写入（不碰 `version` / `active_leaf_id`）。
+        """
+        await self._ready()
+        async with self._session() as s:
+            row = await s.get(SessionRow, session_id)
+            if row is None:
+                raise StorageError(f"session not found: {session_id!r}")
+            if user_id is not None and row.user_id != user_id:
+                raise StorageError(
+                    f"session {session_id!r} belongs to another user "
+                    f"(expected {user_id!r}, got {row.user_id!r})"
+                )
+            if agent_id is not None:
+                row.agent_id = agent_id.strip()[:64]
+            if memory_enabled is not None:
+                row.memory_enabled = bool(memory_enabled)
+            if knowledge_corpora is not None:
+                # 去重 + 保序：用户可能拖进来重复的
+                seen: list[str] = []
+                for corpus in knowledge_corpora:
+                    name = corpus.strip()
+                    if name and name not in seen:
+                        seen.append(name)
+                row.knowledge_corpora = json.dumps(seen, ensure_ascii=False)
+            row.updated_at = time.time()
+            await s.commit()
+
     async def fork(
         self,
         session_id: str,
@@ -970,6 +1042,8 @@ class InMemorySessionStore:
         self._names: dict[str, str] = {}  # session_id -> 用户可见名
         self._created: dict[str, float] = {}  # session_id -> 创建时间
         self._updated: dict[str, float] = {}  # session_id -> 最后写入时间
+        #: 会话级配置（agent / 记忆开关 / 追加语料库）—— 和 SQL 后端的三列对应
+        self._settings: dict[str, dict[str, Any]] = {}
 
     @property
     def database(self) -> None:
@@ -995,6 +1069,11 @@ class InMemorySessionStore:
         self._names[session_id] = _normalize_name(name)
         self._created[session_id] = time.time()
         self._updated[session_id] = self._created[session_id]
+        self._settings[session_id] = {
+            "agent_id": "",
+            "memory_enabled": True,
+            "knowledge_corpora": (),
+        }
 
     # ── 会话列表 / 重命名 / 分叉 ──────────────────────
 
@@ -1034,6 +1113,33 @@ class InMemorySessionStore:
             )
         items.sort(key=lambda item: (-item.updated_at, item.id))
         return tuple(items[offset : offset + limit])
+
+    async def update_settings(
+        self,
+        session_id: str,
+        *,
+        agent_id: str | None = None,
+        memory_enabled: bool | None = None,
+        knowledge_corpora: tuple[str, ...] | None = None,
+        user_id: str | None = None,
+    ) -> None:
+        if session_id not in self._sessions:
+            raise StorageError(f"session not found: {session_id!r}")
+        owner = self._owners.get(session_id, "local")
+        if user_id is not None and owner != user_id:
+            raise StorageError(
+                f"session {session_id!r} belongs to another user "
+                f"(expected {user_id!r}, got {owner!r})"
+            )
+        if agent_id is not None:
+            self._settings[session_id]["agent_id"] = agent_id.strip()[:64]
+        if memory_enabled is not None:
+            self._settings[session_id]["memory_enabled"] = bool(memory_enabled)
+        if knowledge_corpora is not None:
+            self._settings[session_id]["knowledge_corpora"] = tuple(
+                dict.fromkeys(c.strip() for c in knowledge_corpora if c.strip())
+            )
+        self._updated[session_id] = time.time()
 
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
         if session_id not in self._sessions:
@@ -1122,6 +1228,7 @@ class InMemorySessionStore:
             return None
         version, status, active_leaf_id = meta
         entries = tuple(self._entries.get(session_id, {}).values())
+        settings = self._settings.get(session_id, {})
         return SessionSnapshot(
             id=session_id,
             version=version,
@@ -1132,6 +1239,9 @@ class InMemorySessionStore:
             totals=_compute_totals(entries),
             user_id=user_id if user_id is not None else self._owners.get(session_id, "local"),
             name=self._names.get(session_id, ""),
+            agent_id=str(settings.get("agent_id") or ""),
+            memory_enabled=bool(settings.get("memory_enabled", True)),
+            knowledge_corpora=tuple(settings.get("knowledge_corpora") or ()),
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:

@@ -229,6 +229,44 @@ default 的字段标成 required（openapi 语义），生成的 TS 就会是必
 `AGENT_END` 帧发出时 `_drive()` 的 `finally` 还没执行，`_slots[session_id]` 仍在
 —— 直接 `start()` 会撞 `RunConflictError`（偶发，取决于调度）。
 
+## 会话级配置（`PATCH /sessions/{id}`）
+
+对话时生效的三个开关，**不是** agent 声明的一部分：
+
+| 字段 | 默认 | 语义 |
+| --- | --- | --- |
+| `agent_id` | `""` | 用哪个 agent（空 = 服务端 default） |
+| `memory_enabled` | `true` | 长期记忆开关 |
+| `knowledge_corpora` | `[]` | 用户**追加**的语料库 |
+
+### 为什么知识只能加不能减
+
+agent 在 `KnowledgeBinding` 里配的是**它的能力边界**（一个「代码审查员」不该被
+用户砍掉生产规范库）。所以运行时取**并集**：
+
+```python
+corpora = agent_corpora | session_corpora or None
+```
+
+### 关记忆不动知识 / 技能
+
+`Cognition` 支持 `memory=None` 的组合（四象限：只有知识库是合法状态）。
+`_cognition_for(memory_enabled)` 只摘掉 `memory`，`knowledge` 和 `procedural`
+原样保留 —— 不需要新造「记忆策略」概念。
+
+### 这些配置怎么进 run
+
+`RunManager._drive` 每轮开头读一次 snapshot：
+
+```python
+snapshot = await store.load(session_id)
+cognition = self._cognition_for(snapshot.memory_enabled)
+corpora   = agents.corpora_for(snapshot.agent_id) | snapshot.knowledge_corpora
+```
+
+**之前的 bug**：`_drive` 既没传 `cognition` 也没传 `corpora` ——
+记忆和知识**从来没进过对话**（`/api/memories` 能查不等于 agent 会用）。
+
 ## 实现后的补充说明
 
 ### `GET /api/tools` 不给「可执行」的入口

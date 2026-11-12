@@ -132,6 +132,10 @@ def _add_missing_columns(sync_conn: Any) -> None:
         ("sessions", "name", "VARCHAR(200) DEFAULT ''"),
         # 「标记」是书签，和 rating（up/down）正交
         ("feedback", "marked", "BOOLEAN DEFAULT FALSE NOT NULL"),
+        # 会话级配置：哪个 agent / 记忆开关 / 追加的语料库
+        ("sessions", "agent_id", "VARCHAR(64) DEFAULT ''"),
+        ("sessions", "memory_enabled", "BOOLEAN DEFAULT TRUE NOT NULL"),
+        ("sessions", "knowledge_corpora", "TEXT DEFAULT '[]'"),
     ):
         if table not in existing:
             continue
