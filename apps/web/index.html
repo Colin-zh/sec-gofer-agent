@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>sec</title>
+    <!-- `?v=N`：favicon 的浏览器缓存极顽固（Chrome 能缓存几小时）。
+         **改图标后把 N 递增**，否则你看到的永远是旧图。
+         用 sec 的品牌插画；纯 PNG 多尺寸、从大到小：
+         不放 .ico（Chrome 对 ico 可能优先取 16px 帧，Retina 下也糊）；
+         顺序从大到小，浏览器按 DPR 取最匹配的，2x 屏会拿 96/192。 -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=2" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png?v=2" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
+    <link rel="manifest" href="/manifest.webmanifest?v=2" />
+    <!-- 与 desktop 的主区背景一致，移动端地址栏不突兀 -->
+    <meta name="theme-color" content="#f7f8fa" />
+    <meta name="description" content="sec — 可编程 Agent SDK 的 Web 客户端" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

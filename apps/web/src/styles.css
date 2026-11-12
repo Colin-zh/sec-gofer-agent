@@ -1,0 +1,1340 @@
+/* 视觉对齐 sec-main（`sec/apps/desktop/window.py` 的 QSS）：
+ * 亮色主题、1px 分隔线、侧栏 220–310px、主区 padding 28/18/28/20。
+ * 配色直接取自 desktop 的 QSS，保证两边看起来是同一个产品。
+ */
+
+:root {
+  /* 底色 */
+  --bg: #f7f8fa; /* 主区 */
+  --sidebar-bg: #f1f3f5; /* 侧栏 */
+  --card: #ffffff;
+  --border: #e1e4e8;
+  --border-strong: #d9dde3;
+
+  /* 文字 */
+  --text: #202124;
+  --text-secondary: #59616d;
+  --text-muted: #9299a3;
+  --icon: #5b6472;
+
+  /* 交互 */
+  --hover: #e6e9ed;
+  --selected: #cbdbf7; /* 列表选中（比 hover 明显深一档） */
+  --accent: #3b82f6;
+  --accent-soft: #edf2fa;
+  --primary: #252b35; /* 主按钮（深灰，与桌面端一致） */
+  --primary-hover: #3a4350;
+  --danger: #dc3545;
+  --warn: #b45309;
+  --warn-bg: #fef3e2;
+  --ok: #22a06b;
+
+  --radius: 10px;
+  --radius-sm: 8px;
+
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+}
+#root,
+.app {
+  height: 100%;
+}
+.app {
+  display: flex;
+}
+
+/* ── 图标（内联 SVG 跟随 currentColor）────────────── */
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.icon-missing {
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+}
+
+/* ── 按钮 ─────────────────────────────────────────── */
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  color: var(--icon);
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+/* 激活态（目前只有「收起侧栏」用）：背景加深 + 内阴影，视觉上等于「按下去」。
+   对齐 desktop 的 `_ICON_TOGGLE_STYLE`（`QPushButton:checked { background: #dfe7f2 }`），
+   额外加 inset 阴影让它在同色背景上也有存在感。 */
+.icon-btn.active {
+  color: var(--accent);
+  background: #dfe7f2;
+  box-shadow: inset 0 1px 3px rgba(32, 33, 36, 0.12);
+}
+.icon-btn.active:hover:not(:disabled) {
+  background: #d5e0f0;
+  color: var(--accent);
+}
+.icon-btn.with-label {
+  padding: 7px 12px;
+}
+
+.btn {
+  padding: 8px 14px;
+  border-color: var(--border-strong);
+  background: var(--card);
+  color: var(--text);
+  font-weight: 500;
+}
+.btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.btn-danger {
+  color: var(--danger);
+  border-color: transparent;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #fdecee;
+}
+
+/* ── 侧栏（220–310px，严格对齐 desktop `_build_sidebar`）───── */
+.sidebar {
+  /* 宽度由 `LayoutProvider` 的 `sidebarWidth` 内联控制（用户可拖）；这里只兜底 */
+  width: clamp(var(--sidebar-min, 190px), 22vw, 310px);
+  flex: none;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 14px 14px 16px;
+  gap: 10px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 4px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.brand-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand .icon-btn {
+  padding: 3px;
+}
+/* 通用「撑开」工具类：任何 flex 行里塞一个就把它右侧的内容推到末尾。
+   **不要**再写 `.xxx .spacer { flex: 1 }` —— 漏一处就会让那一行的按钮排错位
+   （实测：composer 的发送按钮因此没贴右）。 */
+.spacer {
+  flex: 1;
+}
+
+/* desktop 的顶层动作按钮：整行、图标 + 文字、hover 变浅灰 */
+.side-action {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.side-action:hover {
+  background: var(--hover);
+}
+.side-action.expandable {
+  justify-content: flex-start;
+}
+.side-action.expandable .icon:last-child {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+.side-action.expandable.open {
+  background: var(--hover);
+}
+.side-action.expandable.open .icon:last-child {
+  transform: rotate(90deg);
+}
+
+/* 展开后的二级列表（desktop 用 QTreeWidget + #e9edf2 底） */
+.side-group {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 4px 8px;
+  padding: 4px 0;
+  background: #e9edf2;
+  border-radius: 8px;
+}
+.side-group a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  font-size: 13px;
+  color: #333a45;
+  text-decoration: none;
+}
+.side-group a:hover {
+  background: #e0e6ee;
+}
+.side-group .group-count {
+  color: #9299a3;
+  font-size: 11px;
+}
+
+/* 会话搜索框（desktop 的 sessionSearch） */
+.session-search {
+  width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+}
+.session-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.session-search::placeholder {
+  color: var(--text-muted);
+}
+/* 品牌插画：26px 圆形 + 细边（原图自带浅底，加边让「圆」的边界明确） */
+.brand-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: block;
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(32, 33, 36, 0.08);
+}
+.sidebar-actions {
+  display: flex;
+  gap: 2px;
+}
+.sidebar-actions .new-chat {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-weight: 500;
+  color: var(--text);
+}
+.sidebar-actions .new-chat:hover {
+  background: var(--hover);
+}
+
+.section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  padding: 6px 4px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.session-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+.session-list li:hover {
+  background: var(--hover);
+}
+.session-list li.active {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.session-list li.active .session-name {
+  font-weight: 600;
+  color: #1d232c;
+}
+.session-list li.active .session-meta {
+  color: var(--text-secondary);
+}
+.session-list a {
+  flex: 1;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+  padding: 6px 8px;
+  display: block;
+}
+.session-name {
+  display: block;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-meta {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.session-list li .icon-btn {
+  padding: 4px;
+  opacity: 0;
+}
+.session-list li:hover .icon-btn {
+  opacity: 1;
+}
+
+.sidebar-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-foot .foot-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 12.5px;
+}
+.sidebar-foot .foot-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ── 占位页 ───────────────────────────────────────── */
+.placeholder-page {
+  padding: 24px 28px;
+  overflow-y: auto;
+}
+.placeholder-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.placeholder-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.placeholder-head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.placeholder-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.placeholder-head code {
+  background: var(--hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11.5px;
+}
+.badge-muted {
+  background: var(--hover);
+  color: var(--text-muted);
+}
+
+.placeholder-body {
+  padding-top: 18px;
+  max-width: 720px;
+}
+.placeholder-note {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  margin: 0 0 12px;
+}
+.placeholder-list {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.9;
+  color: var(--text);
+}
+.placeholder-list li::marker {
+  color: var(--accent);
+}
+.placeholder-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.placeholder-hint code {
+  background: var(--hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ── 主区 ─────────────────────────────────────────── */
+
+.app {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* 侧栏与主区之间的拖拽分隔条：平时只有 1px 竖线，hover/拖动时才显形 */
+.sidebar-resizer {
+  flex: none;
+  width: 5px;
+  margin-left: -3px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 5;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer:active::after {
+  background: var(--accent);
+}
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+.chat-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── 顶栏（对齐 desktop `_build_main_pane` 的 header）── */
+
+.chat-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 28px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.chat-header .icon-btn {
+  margin-top: 1px;
+}
+
+.title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* 会话名：可点击改名（desktop 的 sessionTitle） */
+.session-title {
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #222831;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-title:hover {
+  background: var(--hover);
+}
+
+/* 第二行：session id · ●状态（**不能**叫 .session-meta：侧栏的会话项用着这个名字） */
+.session-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.session-id {
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  cursor: pointer;
+}
+.session-id:hover {
+  color: var(--text-secondary);
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #9ca3af;
+}
+.status-dot.running {
+  background: var(--accent);
+}
+.status-dot.waiting {
+  background: var(--warning, #d97706);
+}
+.status-dot.done {
+  background: var(--success, #22a06b);
+}
+.status-dot.failed {
+  background: var(--danger);
+}
+.status-text {
+  white-space: nowrap;
+}
+
+.error-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 28px;
+  font-size: 13px;
+  background: #fdf2f2;
+  color: var(--danger);
+  border-bottom: 1px solid #f5d7d7;
+}
+
+/* ── 对话（对齐 desktop `conversation.py`）─────────── */
+
+/* 滚动容器 + 右侧导航列（desktop 的 Conversation 导航） */
+.transcript-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
+
+.transcript {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 8px 28px 24px 40px; /* 左边留给导航列（desktop 的 `_navigation` 宽 26px） */
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 竖排锚点：每条用户输入一个「—」（desktop 的 `_add_user_marker`） */
+.jump-rail {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  background: rgba(247, 248, 250, 0.85);
+  max-height: 70%;
+  overflow-y: auto;
+}
+.jump-dot {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 22px;
+  height: 15px;
+  line-height: 15px;
+  font-size: 12px;
+  color: #bcc2cb;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.jump-dot:hover {
+  color: #858b95;
+  background: var(--hover);
+}
+/* 两种高亮，**颜色不同**，因为它们说的是两件事：
+   - `.marked`  这条输入的回复被「标记」了 → 跟标记的主色（蓝）
+   - `.active`  当前视口停在这里      → 位置高亮（绿，desktop 的 `_user_marker_style`） */
+.jump-dot.marked {
+  color: #3b82f6;
+  font-weight: 700;
+  font-size: 10px;
+}
+.jump-dot.active {
+  color: #22a06b;
+  font-weight: 700;
+  font-size: 11px;
+}
+/* 既被标记又在视口里：标记优先（它承载信息，位置高亮只是辅助） */
+.jump-dot.active.marked {
+  color: #3b82f6;
+  font-size: 10px;
+}
+
+/* 回到最新：离开底部时出现 */
+.jump-latest {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(32, 33, 36, 0.08);
+}
+.jump-latest:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.row {
+  display: flex;
+  width: 100%;
+}
+/* 用户消息右对齐（desktop 用 addStretch(1) + stretch 4/1 的比例） */
+.row-user {
+  justify-content: flex-end;
+}
+.row-agent {
+  justify-content: flex-start;
+}
+
+/* 用户消息整体右对齐，时间戳在气泡上方 */
+.bubble-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 72%;
+  margin: 10px 0 10px 24px;
+}
+.bubble-time {
+  padding: 0 4px 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* 用户气泡：`#e9edf3` + 圆角 14px（desktop 的 userBubble） */
+.bubble-user {
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: #e9edf3;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bubble-user.pending {
+  opacity: 0.65;
+}
+
+/* 助手消息：**没有气泡**，透明背景铺满（desktop 的 agentMessage） */
+.agent-body {
+  width: 100%;
+  padding: 4px 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── Markdown 正文 ── */
+.markdown {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text);
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p {
+  margin: 0 0 10px;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 16px 0 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.markdown h1 {
+  font-size: 19px;
+}
+.markdown h2 {
+  font-size: 17px;
+}
+.markdown h3 {
+  font-size: 15px;
+}
+.markdown ul,
+.markdown ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+.markdown li {
+  margin: 3px 0;
+}
+.markdown li::marker {
+  color: var(--text-muted);
+}
+.markdown a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.markdown a:hover {
+  text-decoration: underline;
+}
+.markdown strong {
+  font-weight: 600;
+}
+.markdown code {
+  background: #eceff3;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.markdown pre {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: #f4f6f8;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.markdown blockquote {
+  margin: 0 0 10px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.markdown table {
+  border-collapse: collapse;
+  margin: 0 0 12px;
+  font-size: 13px;
+  display: block;
+  overflow-x: auto;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+.markdown th {
+  background: var(--hover);
+  font-weight: 600;
+}
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
+/* 流式光标 */
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 15px;
+  margin-left: 1px;
+  vertical-align: -2px;
+  background: var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ── 处理过程（折叠，对齐 desktop ProcessGroup）── */
+.process {
+  margin: 2px 0 4px;
+}
+.process-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.process-toggle:hover {
+  color: var(--text-secondary);
+}
+/* 用 CSS 三角形而不是 `▸` 字符：字符在 10px 下会糊成一个点 */
+.caret-glyph {
+  width: 0;
+  height: 0;
+  flex: none;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform 0.15s;
+  transform-origin: 30% 50%;
+}
+.caret-glyph.open {
+  transform: rotate(90deg);
+}
+.live-hint {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+/* 展开的步骤：左边一条竖线（desktop 的 border-left: 1px solid #dfe3ea） */
+.process-steps {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid #dfe3ea;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.process-steps li {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.process-steps code {
+  background: #eceff3;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+.step-detail {
+  margin-left: 6px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+.step-error {
+  margin-left: 6px;
+  color: var(--danger);
+  font-size: 11.5px;
+}
+.step-thought {
+  white-space: pre-wrap;
+}
+
+/* ── 助手操作栏（生成完成后才出现）── */
+.agent-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  min-height: 24px;
+}
+.action-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.action-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+.action-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.action-btn.active {
+  color: var(--accent);
+}
+.agent-footnote {
+  font-size: 11px;
+  color: #9299a3;
+  white-space: nowrap;
+  padding-left: 8px;
+}
+
+/* 等待首个 token 时的三个点 */
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+}
+.thinking .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.thinking .dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thinking .dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ── 审批卡片（内联，不用模态）───────────────────── */
+.approval-card {
+  margin: 0 28px 14px;
+  padding: 14px;
+  border: 1px solid #f0d199;
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+}
+.approval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.badge-warn {
+  background: #f7d9a8;
+  color: #7c4a03;
+}
+.tool-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+}
+.approval-args {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  max-height: 220px;
+  overflow: auto;
+}
+.approval-suggestion {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+.approval-suggestion pre {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  margin: 4px 0;
+}
+.approval-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.approval-card details {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.approval-card summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.approval-card textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+/* ── 输入区（对齐 desktop `_build_composer`）────────── */
+
+.composer {
+  margin: 0 28px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer:focus-within { border-color: #cbd2dc; }
+
+.composer-input {
+  width: 100%;
+  /* desktop 的 `setFixedHeight(70)`：两行 placeholder 要放得下 */
+  min-height: 70px;
+  max-height: 220px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+.composer-input::placeholder { color: var(--text-muted); }
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 左侧三个 chip：agent / mode / reload（desktop 的 ComposerButton） */
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer-chip:hover { background: var(--hover); color: var(--text); }
+
+/* 发送组合按钮：左主操作 + 右下拉（desktop 的 send_group） */
+.send-group {
+  position: relative;
+  display: inline-flex;
+  height: 34px;
+}
+.send-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid var(--primary);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: var(--primary);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.send-main:hover:not(:disabled) { background: #333b48; }
+.send-main:disabled { opacity: 0.45; cursor: default; }
+/* 下拉**不跟随**主按钮的禁用态：它任何时候都能点（没输入内容也能换模式），
+   所以保持深色。「停止」态才跟着一起变白 —— 那是 desktop 的 `[stopping="true"]`。 */
+.send-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  border: 1px solid var(--primary);
+  border-left: 1px solid #59616d;
+  border-radius: 0 8px 8px 0;
+  background: var(--primary);
+  color: #fff;
+  cursor: pointer;
+}
+/* 展开时箭头翻转，让人知道「再点一下会收起」 */
+.send-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.send-toggle .icon { transition: transform 0.15s; }
+.send-toggle:hover { background: #333b48; }
+/* 停止态：白底 + 灰边 + 深灰字（desktop 的 `QPushButton#primary[stopping="true"]`）。
+   **不用红色**：停止是普通动作，不是危险操作。 */
+.send-group.stopping .send-main,
+.send-group.stopping .send-toggle {
+  background: #fff;
+  border-color: #d9dde3;
+  color: #414854;
+}
+.send-group.stopping .send-toggle { border-left-color: #d9dde3; }
+.send-group.stopping .send-main:hover,
+.send-group.stopping .send-toggle:hover { background: #f0f1f3; }
+
+.send-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid #dfe3ea;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 6px 20px rgba(32, 33, 36, 0.12);
+  z-index: 10;
+}
+.send-menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.send-menu button:hover { background: #edf2fa; }
+.send-menu button.active { background: var(--accent-soft); color: var(--accent); }
+
+/* ── 规则页 ───────────────────────────────────────── */
+.rules-page {
+  padding: 0 0 24px;
+  overflow-y: auto;
+}
+.rules-page .placeholder-head {
+  margin: 0 0 18px;
+  padding: 16px 28px 14px; /* 和 `/tools` 等占位页同一个左内距 */
+}
+.rules-page .hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin: 0 0 18px;
+  padding: 0 28px;
+}
+.rules-page .empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 0 28px;
+}
+.rules-page table {
+  width: calc(100% - 56px);
+  margin: 0 28px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.rules-page th,
+.rules-page td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.rules-page th {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.rules-page td.scope-tool {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+/* 会话行的行内动作（文字按钮，hover 才显形） */
+.session-list li .row-action {
+  padding: 3px 7px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-radius: 6px;
+  opacity: 0;
+}
+.session-list li:hover .row-action {
+  opacity: 1;
+}
+.session-list li .row-action:hover {
+  background: var(--card);
+  color: var(--text);
+}
+.session-list li .row-action.danger:hover {
+  background: #fdecee;
+  color: var(--danger);
+}
+
+/* ── 空态 ─────────────────────────────────────────── */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 40px 24px;
+  color: var(--text-secondary);
+}
+.empty-mark {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  margin-bottom: 10px;
+  display: block;
+  /* 插画自带极浅的蓝白底，加一圈细边让「圆形徽标」的边界明确 */
+  box-shadow: 0 0 0 1px rgba(32, 33, 36, 0.06);
+}
+.empty-state h2 {
+  margin: 0;
+  font-size: 17px;
+  color: var(--text);
+  font-weight: 600;
+}
+.empty-state p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.sidebar-empty {
+  padding: 20px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ── Toast（复制 / 轻提示）───────────────────────────── */
+
+.toast {
+  position: fixed;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgba(32, 33, 36, 0.92);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 100;
+  animation: toast-in 0.16s ease-out;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
