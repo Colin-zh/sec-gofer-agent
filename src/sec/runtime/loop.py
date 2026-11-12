@@ -61,6 +61,7 @@ async def run_loop(
     session: Session,
     store: SessionStore,
     user_messages: AsyncIterator[str] | None = None,
+    follow_ups: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     user_message_appended: bool = False,
     cognition: Cognition | None = None,
@@ -72,8 +73,18 @@ async def run_loop(
 ) -> LoopResult:
     """双层循环（实时建树）。
 
-    外层：用户消息（初始 task + user_messages 提供的 steering / follow-up）。
+    外层：用户消息（初始 task + `follow_ups`）。
     内层：模型 ↔ 工具循环（一个用户消息触发，直到模型不再调用工具）。
+
+    两条**独立**消息通道，对应 UI 的两种「再发一条」：
+
+    | 参数 | 语义 | 检查点 |
+    | --- | --- | --- |
+    | `user_messages` | **steering**：当前 turn 内插入，模型立刻看到 | 内层每轮迭代后（`:310`） |
+    | `follow_ups` | **追加**：当前 turn 结束后开新 turn | 外层（`:335`） |
+
+    **为什么不能合成一个迭代器**：那样语义就退化成「到达时机决定一切」——
+    用户在工具执行到一半时点「追加」，实际却插进了当前 turn。
     每条消息 append 到 session 树 + store 落盘；给模型 session.history() 重建。
     """
     tools = tuple(registry.specs())
@@ -296,6 +307,11 @@ async def run_loop(
                     raise
                 for r in outcome.results:
                     await _append_and_persist(session, store, r)
+                if outcome.suspended:
+                    # `ask` 挂起：树暂时不完整（等 approve/deny 补），**不能继续调模型**
+                    # ——否则模型看到 [blocked] 会自己绕过审批继续答。
+                    end_reason = "waiting_input"
+                    break
                 if outcome.handoff is not None:
                     handoff_request = outcome.handoff
                     end_reason = "handoff"
@@ -326,8 +342,12 @@ async def run_loop(
         if end_reason == "refrained":
             break
 
-        # follow-up：内层结束后检查，若有则开启新的外层迭代
-        follow_up = await _drain(user_messages)
+        # follow-up：内层结束后检查，若有则开启新的外层迭代。
+        # 先 `follow_ups`（用户明确说「排队追加」），再 `user_messages`
+        # —— 后者是兜底：steering 恰好在 turn 结束的那一瞬到达，不能被丢掉。
+        follow_up = await _drain(follow_ups)
+        if follow_up is None:
+            follow_up = await _drain(user_messages)
         if follow_up is None:
             break  # run 结束
         turn_prompt = follow_up

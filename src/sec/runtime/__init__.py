@@ -65,6 +65,7 @@ _LAZY: dict[str, str] = {
     "assemble": "sec.runtime.assembly",
     "AssembledRun": "sec.runtime.assembly",
     "Turn": "sec.runtime.turn",
+    "Mailbox": "sec.runtime.mailbox",
     "AssemblyError": "sec.runtime.assembly",
     "HostResources": "sec.runtime.assembly",
     "ToolResolver": "sec.runtime.resolver",

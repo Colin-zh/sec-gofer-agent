@@ -43,6 +43,12 @@ class DispatchOutcome:
     handoff: HandoffRequest | None = None
     """非空表示交接中断了本次分派（`results` 里已含交接确认 + 其余 cancelled）。"""
 
+    suspended: bool = False
+    """有工具在等人工审批（`ask`）——`results` 里**不含**它们，树暂时不完整。
+
+    `approve()` / `deny()` 补写结果后才完整。这是唯一允许的「不完整」状态。
+    """
+
 
 async def dispatch_tools(
     bus: EventBus,
@@ -52,7 +58,7 @@ async def dispatch_tools(
     cancel: Any = None,
 ) -> DispatchOutcome:
     """执行 assistant 要求的全部工具，返回完整的 tool_result 表。"""
-    ordered_ids, blocked, prepared = await _prepare(bus, registry, assistant)
+    ordered_ids, blocked, prepared, suspended = await _prepare(bus, registry, assistant)
 
     executed: dict[str, ToolResultContent] = {}
     handoff: HandoffRequest | None = None
@@ -95,22 +101,28 @@ async def dispatch_tools(
     except HandoffSignal as signal:
         handoff = signal.request
 
-    results = _fill(assistant, ordered_ids, blocked, executed, handoff)
+    results = _fill(assistant, ordered_ids, blocked, executed, handoff, suspended)
     if handoff is not None:
         await _announce_handoff(bus, assistant, handoff, executed, blocked)
 
-    return DispatchOutcome(results=tuple(results), handoff=handoff)
+    return DispatchOutcome(results=tuple(results), handoff=handoff, suspended=bool(suspended))
 
 
 async def _prepare(
     bus: EventBus,
     registry: ToolRegistry,
     assistant: AssistantMessage,
-) -> tuple[list[str], dict[str, ToolResultMessage], list[tuple[ToolUseContent, Tool, Any]]]:
+) -> tuple[
+    list[str],
+    dict[str, ToolResultMessage],
+    list[tuple[ToolUseContent, Tool, Any]],
+    set[str],
+]:
     """准备阶段：派发 `ToolCall`（block / 替换参数），筛出可执行项。"""
     ordered_ids: list[str] = []
     blocked: dict[str, ToolResultMessage] = {}
     prepared: list[tuple[ToolUseContent, Tool, Any]] = []
+    suspended: set[str] = set()
 
     for tool_use in assistant.tool_uses:
         ordered_ids.append(tool_use.id)
@@ -124,9 +136,13 @@ async def _prepare(
             )
         )
         if isinstance(decision, Block):
-            blocked[tool_use.id] = Message.tool(
-                tool_use.id, f"[blocked] {decision.reason}", is_error=True
-            )
+            if decision.suspended:
+                # 等人工审批：不写结果，由 approve/deny 补
+                suspended.add(tool_use.id)
+            else:
+                blocked[tool_use.id] = Message.tool(
+                    tool_use.id, f"[blocked] {decision.reason}", is_error=True
+                )
             continue
         arguments = tool_use.arguments if decision is None else decision
         if tool is None:
@@ -136,7 +152,7 @@ async def _prepare(
             continue
         prepared.append((tool_use, tool, arguments))
 
-    return ordered_ids, blocked, prepared
+    return ordered_ids, blocked, prepared, suspended
 
 
 def _fill(
@@ -145,10 +161,17 @@ def _fill(
     blocked: dict[str, ToolResultMessage],
     executed: dict[str, ToolResultContent],
     handoff: HandoffRequest | None,
+    suspended: set[str] | None = None,
 ) -> list[ToolResultMessage]:
-    """按原顺序回填：不变量在此处兑现。"""
+    """按原顺序回填。
+
+    `suspended` 的 tool_use **跳过**——它们等 `approve()` / `deny()` 补结果。
+    这是唯一允许「results 数量 < tool_uses 数量」的情况。
+    """
     results: list[ToolResultMessage] = []
     for tu_id in ordered_ids:
+        if suspended and tu_id in suspended:
+            continue
         if tu_id in blocked:
             results.append(blocked[tu_id])
         elif tu_id in executed:

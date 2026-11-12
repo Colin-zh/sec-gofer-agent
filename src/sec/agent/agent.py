@@ -25,6 +25,7 @@ from sec.config.settings import Settings
 from sec.llm.base import ModelProvider
 from sec.runtime.context import ContextManager
 from sec.runtime.hooks import EventBus
+from sec.runtime.mailbox import Mailbox
 from sec.runtime.runner import RunResult
 from sec.runtime.runner import run as runner_run
 from sec.storage.session_store import SessionStore
@@ -172,10 +173,13 @@ class Agent:
         provider: ModelProvider | None = None,
         extra_tools: tuple[Tool, ...] = (),
         user_messages: AsyncIterator[str] | None = None,
+        follow_ups: AsyncIterator[str] | None = None,
+        mailbox: Mailbox | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
         procedural_maintenance_threshold: int | None = None,
         cancel: Any = None,
+        resume_turn: bool | None = None,
     ) -> RunResult:
         """组装 registry → 委托 runner.run（不实现执行循环）。
 
@@ -204,13 +208,65 @@ class Agent:
             store=store,
             context_manager=context_manager,
             cognition=self._compose(cognition),
-            user_messages=user_messages,
+            # `mailbox` 是 `user_messages` + `follow_ups` 的合并写法（更常用）
+            user_messages=mailbox.steering_stream if mailbox else user_messages,
+            follow_ups=mailbox.follow_up_stream if mailbox else follow_ups,
             procedural_context=procedural_context,
             user_id=user_id,
             corpora=corpora,
             memory_maintenance_threshold=memory_maintenance_threshold,
             procedural_maintenance_threshold=procedural_maintenance_threshold,
             cancel=cancel,
+            resume_turn=resume_turn,
+        )
+
+    async def regenerate(
+        self,
+        entry_id: str,
+        *,
+        settings: Settings,
+        session_id: str,
+        user_id: str = "local",
+        store: SessionStore | None = None,
+        **kwargs: Any,
+    ) -> RunResult:
+        """丢弃 `entry_id` 那条助手回复，**从它的 parent 重新生成**。
+
+        语义（对齐 desktop 的 `retry_message`）：
+
+        - 只重新生成，**不重复追加用户提问**（那条 user 消息已经在树上）
+        - 旧回复**不删除**：树结构里它只是离开了 leaf 路径（可以 fork 回去）
+        - 用户消息还没得到回复时也能用（`entry_id` 指向那条 user 消息）
+
+        实现是**三个动作**：
+        1. `active_leaf_id` 指回目标的 parent
+        2. 重新加载会话（leaf 变了 → `pending_turn_start()` 变成那条 user 消息）
+        3. `run(resume_turn=True)` —— loop 看到 leaf 上有个没收尾的 turn，直接接着生成
+
+        `kwargs` 透传给 `run()`（`cognition` / `bus` / `provider` / `max_steps` …）。
+        """
+        from sec.storage.session_store import SessionStore as _Store
+
+        effective_store = store or _Store.from_settings(settings)
+        snapshot = await effective_store.load(session_id, user_id=user_id)
+        if snapshot is None:
+            raise ValueError(f"session not found: {session_id!r}")
+        target = next((entry for entry in snapshot.entries if entry.id == entry_id), None)
+        if target is None:
+            raise ValueError(f"entry not found in session {session_id!r}: {entry_id!r}")
+        if target.parent_id is None:
+            raise ValueError(
+                f"cannot regenerate the root entry {entry_id!r} (nothing before it to retry)"
+            )
+        await effective_store.update_active_leaf(session_id, snapshot.version, target.parent_id)
+        return await self.run(
+            "",
+            settings=settings,
+            session_id=session_id,
+            user_id=user_id,
+            store=effective_store,
+            resume_turn=True,
+            **kwargs,
         )
 
     def run_sync(
@@ -228,10 +284,13 @@ class Agent:
         provider: ModelProvider | None = None,
         extra_tools: tuple[Tool, ...] = (),
         user_messages: AsyncIterator[str] | None = None,
+        follow_ups: AsyncIterator[str] | None = None,
+        mailbox: Mailbox | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
         procedural_maintenance_threshold: int | None = None,
         cancel: Any = None,
+        resume_turn: bool | None = None,
     ) -> RunResult:
         """`run()` 的同步版（内部 `asyncio.run`），供脚本 / 同步框架调用。
 

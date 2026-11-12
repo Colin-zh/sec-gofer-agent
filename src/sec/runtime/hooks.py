@@ -53,6 +53,13 @@ class Block:
     reason: str = ""
     replacement: Any = None
     refrain: bool = False
+    suspended: bool = False
+    """`ask` 挂起：**不写** tool_result，等 `approve()` / `deny()` 补。
+
+    区别：普通 Block 会写 `[blocked] reason` 让模型重试；挂起必须让 session 树
+    **暂时不完整**（tool_use 无结果），否则 approve 时会写第二条结果、
+    同一个 tool_use 出现两条 tool_result，下次请求 provider 直接 400。
+    """
 
 
 @dataclass(frozen=True, slots=True)

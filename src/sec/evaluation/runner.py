@@ -71,7 +71,8 @@ async def run_case(
     bus = EventBus()
     retrieved: list[str] = []
 
-    def _collect(event: object) -> None:
+    def _collect(event: object, _ctx: object = None) -> None:
+        # `EventBus.dispatch` 传 (event, ctx)；这里只要 event
         documents = getattr(event, "documents", ())
         retrieved.extend(documents)
 

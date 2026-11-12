@@ -96,7 +96,9 @@ async def run(
     procedural_maintenance_threshold: int | None = None,
     max_handoffs: int = 3,
     user_messages: AsyncIterator[str] | None = None,
+    follow_ups: AsyncIterator[str] | None = None,
     cancel: Any = None,
+    resume_turn: bool | None = None,
 ) -> RunResult:
     """组装并执行一次完整运行。
 
@@ -200,16 +202,28 @@ async def run(
 
     # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
     # 审批恢复：approve/deny 后 RUNNING + pending turn + 末尾 tool_result 也 resume。
-    resume_turn = (
-        session.status in (SessionStatus.FAILED, SessionStatus.CANCELLED)
-        and session.pending_turn_start() is not None
-    ) or (
-        session.status == SessionStatus.RUNNING
-        and session.pending_turn_start() is not None
-        and _last_is_tool_result(session)
-    )
-    session.transition(SessionStatus.RUNNING)
-    await store.update_status(session.id, str(session.status))
+    # 三态：
+    # - `None` → 用下面的自动判据（断点续跑 / 审批恢复）
+    # - `True`  → 强制续跑（`Agent.regenerate`：leaf 已指回 user 消息）
+    # - `False` → 强制**新 turn**（`mode=replace`：用户发了新消息，旧任务作废）
+    #
+    # 用 `or` 合并会导致显式 `False` 被自动判据覆盖 —— 那样「停止后发送」
+    # 会变成「把被取消的旧任务接着跑完」（实测：新消息丢了，旧任务的 800 字
+    # 文章被重新生成）。
+    if resume_turn is None:
+        resume_turn = (
+            session.status in (SessionStatus.FAILED, SessionStatus.CANCELLED)
+            and session.pending_turn_start() is not None
+        ) or (
+            session.status == SessionStatus.RUNNING
+            and session.pending_turn_start() is not None
+            and _last_is_tool_result(session)
+        )
+    # `approve()` / `deny()` 已把状态改成 RUNNING（为了让下面这段能续跑），
+    # 这里再转一次会撞「running → running」非法迁移。
+    if session.status != SessionStatus.RUNNING:
+        session.transition(SessionStatus.RUNNING)
+        await store.update_status(session.id, str(session.status))
     reports: list[MaintenanceResult] = []
     procedural_reports: list[ProceduralMaintenanceResult] = []
     listeners = ExitStack()
@@ -323,6 +337,7 @@ async def run(
                     user_id=user_id,
                     corpora=corpora,
                     user_messages=user_messages,
+                    follow_ups=follow_ups,
                     cancel=cancel,
                 )
                 messages = loop_result.messages
