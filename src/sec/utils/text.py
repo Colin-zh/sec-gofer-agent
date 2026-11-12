@@ -1,8 +1,39 @@
-"""文本切分工具：段落 + 句子级切分（knowledge / episodic 复用）。"""
+"""文本工具：切分（knowledge / episodic）与截断（会话预览 / 工具摘要）。
+
+放在 `utils` 是有意的：`storage` 也要用 `clip_preview`，而 `storage` **不能**
+依赖 `session`（`session.session` 反过来 import 了 `storage.session_store`，
+会成环）。截断这种纯字符串操作本就该在最底层。
+"""
 
 from __future__ import annotations
 
 _SENTENCE_ENDS = "。．.！!？?；;…"
+
+PREVIEW_CHARS = 40
+"""会话预览 / 工具参数摘要的默认截断长度。"""
+
+
+def display_name(name: str, preview: str, *, fallback: str = "新对话") -> str:
+    """会话的展示名：显式 `name` > 首条用户消息预览 > 默认名。
+
+    **不用 id 前缀**：UUIDv7 前 8 位是毫秒时间戳，同一秒创建的几个会话会显示成
+    一模一样的 `01a1c940`——比没有名字更糟（看起来像 bug）。
+
+    放在 `utils` 而不是 `session`：`storage` 要用它（`SessionSummary.display_name`），
+    而 `storage` 不能 import `sec.session.*`（`session/__init__` 又反过来依赖
+    `storage.session_store` → 成环）。
+    """
+    return name or preview or fallback
+
+
+def clip_preview(text: str, limit: int = PREVIEW_CHARS) -> str:
+    """折叠所有空白 + 截断（超长补 `…`）。
+
+    会话列表的预览、工具结果的一行摘要、日志里的参数都走它 ——
+    三处各写一遍「`" ".join(text.split())[:N]`」迟早有一处忘了折叠换行。
+    """
+    collapsed = " ".join(str(text).split())
+    return collapsed if len(collapsed) <= limit else f"{collapsed[:limit]}…"
 
 
 def split_text(text: str, chunk_size: int) -> list[str]:

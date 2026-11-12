@@ -100,16 +100,23 @@ class Database:
 
 
 def _add_missing_columns(sync_conn: Any) -> None:
-    """给已存在的表补缺失列（当前只需要补 `sessions.name`）。
+    """给已存在的表补缺失列。
 
-    以后加字段时在这里登记：`(表名, 列名, DDL 类型与默认值)`。
+    **以后加字段时在这里登记**：`(表名, 列名, DDL 类型与默认值)`。
+
+    `Base.metadata.create_all` 只建**缺的表**，不会给已存在的表加列 ——
+    漏登记的结果是「新代码插入旧表 → 500」（实测：`feedback.marked`）。
     """
     from sqlalchemy import inspect as sa_inspect
     from sqlalchemy import text
 
     inspector = sa_inspect(sync_conn)
     existing = set(inspector.get_table_names())
-    for table, column, ddl in (("sessions", "name", "VARCHAR(200) DEFAULT ''"),):
+    for table, column, ddl in (
+        ("sessions", "name", "VARCHAR(200) DEFAULT ''"),
+        # 「标记」是书签，和 rating（up/down）正交
+        ("feedback", "marked", "BOOLEAN DEFAULT FALSE NOT NULL"),
+    ):
         if table not in existing:
             continue
         if column in {c["name"] for c in inspector.get_columns(table)}:

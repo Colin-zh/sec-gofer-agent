@@ -29,6 +29,7 @@ from sec.messages.usage import SessionTotals
 from sec.storage.engine import Database
 from sec.storage.models import MessageRow, SessionRow
 from sec.utils.id import new_id
+from sec.utils.text import clip_preview, display_name
 
 if TYPE_CHECKING:  # 运行时延迟 import（见 _pending_from_json），避免 storage ↔ session 环
     from sec.session.state import PendingApproval
@@ -73,11 +74,17 @@ class SessionSummary:
     tokens_input: int
     tokens_output: int
     cost: float
+    preview: str = ""
+    """首条用户消息的摘要（前 `PREVIEW_CHARS` 字）。
+
+    `name` 为空时用它代替——UUIDv7 前 8 位全是同一个时间戳前缀，
+    拿来做展示名等于没有名字。
+    """
 
     @property
     def display_name(self) -> str:
-        """UI 展示名：`name` 为空时用 id 前 8 位。"""
-        return self.name or self.id[:8]
+        """UI 展示名（回落规则在 `sec.session.transcript.display_name`）。"""
+        return display_name(self.name, self.preview)
 
 
 _SESSION_NAME_LIMIT = 200
@@ -220,6 +227,52 @@ class SessionStoreProtocol(Protocol):
         transaction: AsyncSession | None = None,
         expected_metadata: dict[str, Any] | None = None,
     ) -> int: ...
+
+
+def _preview_of(raw: str | None) -> str:
+    """从一条消息的 **JSON** 里抽纯文本（SQL 后端用：不反序列化整个消息）。
+
+    消息是 `{"role": ..., "content": [{"type": "text", "text": ...}]}` 的形状。
+    解析失败就当空（历史数据 / 手改过的行不该让列表页崩）。
+
+    内存后端走 `_preview_of_entries`（已有 Python 对象，不必过一遍 JSON）。
+    """
+    if not raw:
+        return ""
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    parts = payload.get("content")
+    if isinstance(parts, str):
+        text = parts
+    elif isinstance(parts, list):
+        text = " ".join(
+            str(part.get("text", ""))
+            for part in parts
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    else:
+        return ""
+    return clip_preview(text)
+
+
+def _preview_of_entries(entries: dict[str, Any]) -> str:
+    """内存后端：按 `timestamp` 找首条 `user` 消息，抽纯文本。"""
+    for entry in sorted(entries.values(), key=lambda e: e.message.timestamp):
+        message = entry.message
+        if getattr(message, "role", "") != "user":
+            continue
+        parts = message.content
+        # `Message.content` 是 **tuple**（frozen dataclass），不是 list —— 别写死 list。
+        if not isinstance(parts, (list, tuple)):
+            continue
+        text = " ".join(
+            str(getattr(part, "text", "")) for part in parts if getattr(part, "type", "") == "text"
+        )
+        if text.strip():
+            return clip_preview(text)
+    return ""
 
 
 def _database_for(url: str) -> Database:
@@ -512,6 +565,7 @@ class DatabaseSessionStore:
             raise ValueError("session user_id must be nonempty")
         await self._ready()
         async with self._session() as s:
+            now = time.time()
             s.add(
                 SessionRow(
                     id=session_id,
@@ -519,6 +573,8 @@ class DatabaseSessionStore:
                     version=0,
                     status=status,
                     name=_normalize_name(name),
+                    created_at=now,
+                    updated_at=now,
                 )
             )
             await s.commit()
@@ -663,6 +719,7 @@ class DatabaseSessionStore:
                     .values(
                         version=SessionRow.version + 1,
                         active_leaf_id=active_leaf_id,
+                        updated_at=time.time(),
                     )
                 ),
             )
@@ -758,6 +815,7 @@ class DatabaseSessionStore:
                     .values(
                         version=SessionRow.version + 1,
                         active_leaf_id=active_leaf_id,
+                        updated_at=time.time(),
                     )
                 ),
             )
@@ -780,10 +838,27 @@ class DatabaseSessionStore:
         if limit < 1:
             raise ValueError("limit must be >= 1")
         await self._ready()
+        # 首条 user 消息的原始 JSON：相关子查询，sqlite / postgres 都支持。
+        # 多取一个 large text 列（每行几十到几百字节），换掉「一串 hex 当名字」。
+        first_user = (
+            select(MessageRow.content)
+            .where(
+                MessageRow.session_id == SessionRow.id,
+                MessageRow.role == "user",
+            )
+            .order_by(MessageRow.timestamp)
+            .limit(1)
+            .correlate(SessionRow)
+            .scalar_subquery()
+        )
         stmt = (
-            select(SessionRow, func.count(MessageRow.id).label("message_count"))
+            select(
+                SessionRow,
+                func.count(MessageRow.id).label("message_count"),
+                first_user.label("preview_raw"),
+            )
             .outerjoin(MessageRow, MessageRow.session_id == SessionRow.id)
-            .group_by(SessionRow.id)
+            .group_by(SessionRow.id, first_user)
             .order_by(SessionRow.updated_at.desc(), SessionRow.id)
             .limit(limit)
             .offset(offset)
@@ -807,8 +882,9 @@ class DatabaseSessionStore:
                 tokens_input=row.tokens_input,
                 tokens_output=row.tokens_output,
                 cost=row.cost,
+                preview=_preview_of(raw),
             )
-            for row, count in rows
+            for row, count, raw in rows
         )
 
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
@@ -893,6 +969,7 @@ class InMemorySessionStore:
         self._owners: dict[str, str] = {}  # session_id -> user_id（归属校验）
         self._names: dict[str, str] = {}  # session_id -> 用户可见名
         self._created: dict[str, float] = {}  # session_id -> 创建时间
+        self._updated: dict[str, float] = {}  # session_id -> 最后写入时间
 
     @property
     def database(self) -> None:
@@ -917,6 +994,7 @@ class InMemorySessionStore:
         self._owners[session_id] = user_id
         self._names[session_id] = _normalize_name(name)
         self._created[session_id] = time.time()
+        self._updated[session_id] = self._created[session_id]
 
     # ── 会话列表 / 重命名 / 分叉 ──────────────────────
 
@@ -931,7 +1009,7 @@ class InMemorySessionStore:
         if limit < 1:
             raise ValueError("limit must be >= 1")
         items = []
-        for session_id, (version, session_status, _) in self._sessions.items():
+        for session_id, (_version, session_status, _) in self._sessions.items():
             owner = self._owners.get(session_id, "local")
             if user_id is not None and owner != user_id:
                 continue
@@ -945,11 +1023,13 @@ class InMemorySessionStore:
                     name=self._names.get(session_id, ""),
                     status=session_status,
                     created_at=self._created.get(session_id, 0.0),
-                    updated_at=self._created.get(session_id, 0.0) + version,
+                    # 每次写都刷新（和 SQL 后端的 `updated_at` 一致）
+                    updated_at=self._updated.get(session_id, self._created.get(session_id, 0.0)),
                     message_count=len(entries),
                     tokens_input=0,
                     tokens_output=0,
                     cost=0.0,
+                    preview=_preview_of_entries(entries),
                 )
             )
         items.sort(key=lambda item: (-item.updated_at, item.id))
