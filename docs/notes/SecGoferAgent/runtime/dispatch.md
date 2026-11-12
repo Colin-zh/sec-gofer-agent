@@ -23,13 +23,22 @@ status: implemented
 **历史**：交接 / 取消 / 预检取消三处各写了一遍「为每个 tool_use 补一条结果」，
 共约 81 行。这条不变量把它们合并成 `_fill()` 一个函数。
 
-## 三种中断的填法
+## 四种中断的填法
 
 | 情况 | 已执行的 | 未执行的 |
 | --- | --- | --- |
 | 正常 | 真实结果 | —（不会有未执行） |
 | 交接 | 真实结果 | transfer 本身 → 确认文本；其余 → `cancelled (handoff to X)` |
 | 取消 | 真实结果 | `cancelled` |
+| **`ask` 挂起** | 真实结果 | **不写**（`suspended=True`，等 `approve`/`deny` 补） |
+
+**`suspended` 是唯一允许「结果数 < tool_use 数」的情况。**
+
+为什么挂起不能写 `[blocked]`：写了之后 `approve()` 还会再写一条，
+同一个 `tool_use` 出现两条 `tool_result` → 下次请求 provider 直接 400。
+
+代价：等待期间 session 树**不完整**（tool_use 无结果）。这是安全的——不完整只存在于
+「人在看审批卡片」的窗口，期间不会调 provider。
 
 取消的 `CancelledError` 仍由 [[runtime/loop]] 处理（必须 re-raise，否则取消不生效）；
 dispatch 只负责「交接」（正常控制流）。

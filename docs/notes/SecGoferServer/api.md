@@ -144,3 +144,75 @@ POST /sessions/{id}/approvals/{tool_use_id}/deny
 - [[SecGoferServer/ws]]（流式与审批帧）
 - [[session/session]]（会话树语义）
 - [[storage/session_store]]（`list_sessions` / `rename` / `fork`）
+
+
+## 本轮新增 / 变更
+
+| 端点 | 变化 |
+| --- | --- |
+| `POST /sessions/{sid}/retry/{entry_id}` | **新增**。重新生成某条回复，不重复追加提问。返回 202 + `run_id` |
+| `PUT /sessions/{sid}/messages/{eid}/feedback` | **变更**。body 变成 `{rating?, marked?}` 两个正交字段，至少传一个 |
+| `GET /sessions/{sid}` | **变更**。`messages` 只含 `user` / `assistant`（`tool_result` 合并进 `process`）；新增 `process[]` 与 `duration_ms` |
+| `GET /feedback/stats` | **变更**。多一个 `marked` 计数 |
+| `GET /sessions` | **变更**。`SessionSummaryOut` 多一个 `preview`（首条用户消息前 40 字） |
+| WS `run_end` | **变更**。多 `duration_ms`；**帧序固定为 `run_end` → `approval_required`** |
+| WS `message_end` | **变更**。多 `timestamp` |
+
+### `PUT /feedback` 的三个可独立字段
+
+`rating` / `marked` / `reason` 各自独立，**靠 `model_fields_set` 判断「显式传了没」**：
+
+```python
+provided = body.model_fields_set
+if "rating" in provided:
+    row.rating = body.rating or ""      # 传 null = 取消评价
+if "marked" in provided:
+    row.marked = bool(body.marked)
+```
+
+**只看值分不出来**：`rating=None` 既可能是「没传」也可能是「传了 null 要清除」。
+前端「取消点赞」发的就是 `{"rating": null}` —— 用 `if body.rating is not None`
+会把它当「没传」跳过，前端点了取消却没变化（实测 422 + 状态不变）。
+
+### `POST /messages` 的 `mode`
+
+`{"text": "...", "mode": "replace" | "steer" | "followup"}`，默认 `replace`。
+
+- `replace`：有 active run 就**取消并等待**，然后以 `fresh=True` 起新 run
+
+  **`fresh=True` 不能省**：`runs.start()` 会传 `resume_turn=False` 给 SDK。
+  否则 session 处于 `CANCELLED`（刚被取消）+ 有 pending turn 时，
+  `runner` 的自动判据会把它当成「断点续跑」—— **新消息丢失**，
+  旧任务被接着跑完（实测：用户点「停止后发送」，看到的是旧任务的答案）
+- `steer` / `followup`：投进当前 run 的 `Mailbox`，**不启动新 run**；没有 active run 时
+  退化成 `replace`
+
+WS 的 `send` 帧同理，投递成功会回 `{"type": "queued", "mode": ...}`。
+
+**为什么 `replace` 不报 409**：desktop 的语义就是「停止当前后发送」，
+让用户自己先点停止再重发是多余的两步。
+
+### 响应模型必须是有类型的
+
+`GET /sessions` 之前返回 `dict[str, Any]` —— 后果是 OpenAPI 里**不会出现**
+`SessionSummaryOut`，前端只能手抄一份同名 interface（然后漂移）。
+现在返回 `SessionsOut(items=[...])`。
+
+同理 `ProcessStepOut` / `MessageOut` 的字段**不写 default**：Pydantic 会把有
+default 的字段标成 required（openapi 语义），生成的 TS 就会是必填——
+这样前端构造流式步骤时补全 `detail: ""` / `is_error: false`，比用 `Omit` 放宽更好。
+
+### 为什么 `run_end` 必须在 `approval_required` **之前**
+
+两个帧原来分别由 `_sender()`（队列）和 `asyncio.create_task(_emit_pending)`（直接 send）
+发出 —— 谁先到取决于事件循环调度，测试里表现为「固定顺序失败、随机顺序通过」。
+
+而且 `ws.send_json` **不能并发调用**（Starlette 会卡死）。
+
+修法：待审批检查放一个**哨兵帧**进同一个队列，由 `_sender()` 串行处理。
+`_pending_frame()` 只查询、返回帧，不自己发送。
+
+### 审批续跑前必须 `wait_idle()`
+
+`AGENT_END` 帧发出时 `_drive()` 的 `finally` 还没执行，`_slots[session_id]` 仍在
+—— 直接 `start()` 会撞 `RunConflictError`（偶发，取决于调度）。

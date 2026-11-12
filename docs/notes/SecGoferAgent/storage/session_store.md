@@ -136,7 +136,7 @@ items = await store.list_sessions(user_id="alice", limit=20)
 # tuple[SessionSummary, ...]，按 updated_at 倒序
 ```
 
-`SessionSummary` **不含消息正文**（列表页不需要）：
+`SessionSummary`（含 `preview`：首条用户消息摘要） **不含消息正文**（列表页不需要）：
 
 ```python
 @dataclass(frozen=True, slots=True)

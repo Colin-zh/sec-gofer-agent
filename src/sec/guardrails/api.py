@@ -273,7 +273,8 @@ class Guardrails:
         session.transition(SessionStatus.WAITING_INPUT)
         await store.set_pending_approval(session.id, session.pending_approval)
         await store.update_status(session.id, str(session.status))
-        return Block(reason=result.reason)
+        # 挂起：不写 tool_result（等 approve/deny），否则同一个 tool_use 会有两条结果
+        return Block(reason=result.reason, suspended=True)
 
     async def _suggest_alternative(self, event: Any) -> dict[str, Any] | None:
         """调 provider 生成危险操作的安全替代参数（JSON dict），失败/无 provider 返回 None。"""

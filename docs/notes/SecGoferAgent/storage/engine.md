@@ -34,6 +34,22 @@ class Database:
 
 ## 关键决策
 
+### ① `create_all` 只建表，**不加列**
+
+`Base.metadata.create_all` 对**已存在**的表什么都不做。改了模型加一个字段，
+旧库不会自动多一列 → 新代码 INSERT 时报 500（实测：`feedback.marked`）。
+
+所以 `_add_missing_columns()` 里维护一张登记表：
+
+```python
+(("sessions", "name", "VARCHAR(200) DEFAULT ''"),
+ ("feedback", "marked", "BOOLEAN DEFAULT FALSE NOT NULL"))
+```
+
+**加字段时别忘登记**。补列只做 `ALTER TABLE ... ADD COLUMN`（sqlite / postgres
+都支持），不重建表 —— 已有数据不会丢。
+
+
 ### 决策：SQLAlchemy 异步 ORM，而非纯 SQL 或自建抽象
 
 | 方案 | 思路 | 优点 | 代价 | 扩展性 |

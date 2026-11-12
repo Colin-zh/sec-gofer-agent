@@ -116,6 +116,28 @@ return await run(settings, resolved.registry, resolved.instructions, task, ...)
 
 `aux_usage` property：`model_calls` 里排除 `kind="chat"` 的部分（摘要/抽取/门控/护栏）。
 
+### 审批续跑（`approve` 之后必须再调 `run()`）
+
+SDK 的 `approve()` **只做三件事**：执行这一个工具、写 `tool_result`、状态改 `RUNNING`。
+它**不会**继续跑——续跑靠再调一次 `run()`，命中这段判断：
+
+```python
+resume_turn = (...) or (
+    session.status == SessionStatus.RUNNING
+    and session.pending_turn_start() is not None
+    and _last_is_tool_result(session)
+)
+```
+
+**三个坑（都已修，有回归测试）**：
+
+1. `approve()` 已把状态改成 `RUNNING` → `run()` 里不能再无条件
+   `session.transition(RUNNING)`（`running → running` 非法），必须幂等
+2. `ask` 挂起时 `dispatch` **不能**写 `[blocked]` 结果（见 [[runtime/dispatch]] 的 `suspended`）
+3. `loop` 看到 `outcome.suspended` 要**立刻 break**（否则模型绕过审批继续答）
+
+回归测试：`tests/test_approval_resume.py`。
+
 ## 关键决策
 
 ### 决策 1：`user_id` 是唯一身份入口

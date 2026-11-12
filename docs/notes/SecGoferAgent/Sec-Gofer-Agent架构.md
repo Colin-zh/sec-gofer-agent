@@ -267,7 +267,8 @@ src/sec/
 │
 ├── session/                 会话领域模型
 │   ├── session.py           ✅ Session（树 + 实时建树 + append_and_persist）
-│   └── state.py             ✅ 状态机 + PendingApproval
+│   ├── state.py
+│   └── transcript.py        # 树 → 前端可渲染视图（投影）             ✅ 状态机 + PendingApproval
 │
 ├── storage/                 持久化后端
 │   ├── engine.py            ✅ 异步 DB 引擎（sqlite / postgres / opengauss）

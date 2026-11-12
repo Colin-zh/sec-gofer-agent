@@ -982,3 +982,28 @@ trace 概念——再造一个「运行上下文」就是第三份重复概念�
 
 - [[运行总览]]
 - [[编排总览]]
+
+
+## `Agent.regenerate()`
+
+```python
+result = await agent.regenerate(
+    entry_id, settings=settings, session_id=sid, user_id="local"
+)
+```
+
+**丢弃某条助手回复、从它的 parent 重新生成**（对齐 desktop 的 `retry_message`）。
+
+三个动作：
+
+1. `active_leaf_id` 指回目标的 `parent_id`
+2. 重新加载会话（leaf 变了 → `pending_turn_start()` 变成那条 user 消息）
+3. `run(resume_turn=True)` —— loop 看到 leaf 上有个没收尾的 turn，**不 append 新 prompt**，
+   直接接着生成
+
+**旧回复不删除**：树结构里它只是离开了 leaf 路径，`fork(from_entry_id=旧回复)` 还能找回。
+
+**为什么不用「重发最后一条用户消息」实现**：那会在历史里留下两份相同的提问。
+
+**`runner.run(resume_turn=)` 是显式开关**，不是自动推断 —— 自动推断只看
+「末尾是不是 user 消息」会误判正常的 `run(task=...)`。
