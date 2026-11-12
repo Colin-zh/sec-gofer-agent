@@ -35,6 +35,14 @@ dependencies = [
 harness = [
     "pyyaml>=6.0",
 ]
+# apps/server（HTTP/WS 门面）。Docker 部署用 `uv sync --extra server`。
+server = [
+    "apscheduler>=3.10,<4",
+    "fastapi>=0.115",
+    "pydantic-settings>=2.6",
+    "uvicorn>=0.32",
+    "websockets>=17",
+]
 # OTel 桥接：`sec.observability.otel.attach_otel`
 # 只依赖 api（零传递依赖）；exporter / sdk 由用户的 TracerProvider 配。
 otel = [
@@ -43,6 +51,12 @@ otel = [
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",       # TestClient（apps/server/tests）
+    "apscheduler>=3.10,<4",   # 与 [extra] server 同步，CI 只装 dev group
+    "fastapi>=0.115",
+    "pydantic-settings>=2.6",
+    "uvicorn>=0.32",
+    "websockets>=17",
     "opentelemetry-api>=1.20",
     "opentelemetry-sdk>=1.20",  # tests/test_otel.py 用 InMemorySpanExporter
     "pyyaml>=6.0",       # tests/test_harness_loader.py
@@ -50,6 +64,7 @@ dev = [
     "pyright>=1.1.390",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
+    "websockets>=17.4",
 ]
 
 [build-system]
@@ -83,7 +98,11 @@ select = ["E", "F", "I", "N", "UP", "B", "ASYNC"]
 "src/sec/runtime/__init__.py" = ["F401"]
 
 [tool.pyright]
-include = ["src"]
+include = ["src", "apps/server/src", "apps/server/tests"]
+# `apps/server` 是独立包（src 布局）：只对它加搜索路径，不污染 `sec` 的解析
+executionEnvironments = [
+    { root = "apps/server", extraPaths = ["apps/server/src"] },
+]
 exclude = ["tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"

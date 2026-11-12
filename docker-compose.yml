@@ -1,0 +1,69 @@
+# 一条命令起全套：`docker compose up --build`
+#
+# key 由 compose 从宿主的 `.env` 读（配置示例见 `.env.example` 的「③ Docker 部署」段）。
+# 数据库密码在这里固定，**生产请改成 secrets**。
+
+name: sec
+
+services:
+  db:
+    # pgvector：SDK 的语义记忆用 `vector` 类型，官方 postgres 镜像没有扩展
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: sec
+      POSTGRES_PASSWORD: sec
+      POSTGRES_DB: sec
+    ports:
+      # 只给**本地开发 / DBeaver**用；生产别放这个端口出去。
+      # 默认 5433（本机 5432 往往已被占用），可用 SEC_DB_PORT 覆盖。
+      - "${SEC_DB_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # 首次启动建 pgvector 扩展（`semantic_memories.vector` 依赖它）
+      - ./deploy/init-db.sql:/docker-entrypoint-initdb.d/10-vector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sec -d sec"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    environment:
+      # 容器内走服务名 `db`；**不能**复用宿主的 SEC_DATABASE_URL（那个指向 127.0.0.1，
+      # 在容器里是容器自己）。要连外部库用 `SEC_DOCKER_DATABASE_URL` 覆盖。
+      SEC_DATABASE_URL: ${SEC_DOCKER_DATABASE_URL:-postgresql+asyncpg://sec:sec@db:5432/sec}
+      SEC_STORAGE_BACKEND: database
+      SEC_HOST: 0.0.0.0
+      SEC_PORT: "8000"
+      SEC_WORKSPACE: /data
+      # CORS 不需要：web 由 nginx 同源反代
+      SEC_CORS_ORIGINS: ""
+      # 模型：从宿主 .env 透传（不写进镜像）
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?请在 .env 里设置 OPENAI_API_KEY}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    volumes:
+      # harness 目录（agent 定义）+ 技能；容器重建不丢
+      - workspace:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    # 不对外暴露 8000：只有 nginx 需要它
+
+  web:
+    build:
+      context: apps/web
+    ports:
+      - "${SEC_WEB_PORT:-8080}:80"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  workspace:

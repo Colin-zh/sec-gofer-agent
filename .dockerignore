@@ -1,0 +1,19 @@
+# 仓库根构建上下文（server 需要 `src/sec`）——把能排除的都排除
+.git/
+.github/
+.venv/
+docs/
+tutorial/
+examples/
+tests/
+apps/web/node_modules/
+apps/web/dist/
+**/__pycache__/
+**/*.py[cod]
+*.db
+.env
+.env.*
+!.env.example
+dist/
+build/
+.sec/

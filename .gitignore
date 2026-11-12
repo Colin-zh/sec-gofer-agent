@@ -24,6 +24,19 @@ dist/
 .env.*
 !.env.example
 
+# ── Node / 前端（apps/web）──────────────────────────────
+# 依赖与构建产物不进版本库；**`package-lock.json` 要进**（锁定版本）
+node_modules/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ── 运行期产物 ─────────────────────────────────────────
+# agent 工作区（`ServerSettings.workspace` 的默认值）
+.sec/
+
 # Cache
 .pytest_cache/
 .mypy_cache/
@@ -59,3 +72,5 @@ TODO.md
 ARCHITECTURE.md
 .obsidian/
 tests/
+# `make types` 的中间产物（schema.gen.ts 才是要提交的）
+openapi.json
