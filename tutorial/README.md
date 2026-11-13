@@ -195,6 +195,7 @@ store = SessionStore("database", Database("sqlite+aiosqlite:///sec.db"))  # 显�
 | 12 | 12-persistence.md | Agent 存进数据库 | `AgentDefinition` / `run_definition` | 能重启 |
 | 13 | [13-orchestration.md](13-orchestration.md) | 多个 Agent 协作 | `as_tool` / `handoffs` | 能编排 |
 | 14 | [14-mcp.md](14-mcp.md) | 接外部 MCP 工具（**stdio / SSE / streamable-http 三种传输**） | `McpClient.stdio/sse/http` | 能用生态 |
+| 15 | [15-evaluation.md](15-evaluation.md) | 知道 Agent 有没有变差（**不需要 API key**） | `Dataset` / `evaluate` / `diff` / `HarnessBounds` | 能守住质量 |
 
 ## 每课的统一结构
 

@@ -71,9 +71,13 @@ class Metric(Protocol):
     """指标协议：结构化满足即可，不必继承。
 
     `async` 是为了让 LLM judge 能 `await`；规则式指标直接 return（零成本但签名统一）。
+
+    `name` 声明为**只读属性**：实现方几乎都是 frozen dataclass，可写字段
+    不满足协变要求（pyright 会报 `name is not read-only in protocol`）。
     """
 
-    name: str
+    @property
+    def name(self) -> str: ...
 
     async def measure(self, run: CaseRun) -> MetricResult: ...
 

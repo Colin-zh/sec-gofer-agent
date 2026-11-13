@@ -42,6 +42,8 @@ class FakeProvider:
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AssistantMessage:
         raise NotImplementedError("本示例只用 stream")
 
@@ -50,6 +52,8 @@ class FakeProvider:
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         self.calls += 1
         # 只看**最后一条 user 消息**：流水线里它就是上一段的输出
@@ -147,6 +151,8 @@ async def demo_supervisor() -> None:
             messages: Sequence[AnyMessage],
             tools: Sequence[ToolSpec] = (),
             options: ModelRequestOptions | None = None,
+            *,
+            on_call: Any = None,
         ) -> AsyncIterator[StreamEvent]:
             has_tool_result = any(getattr(m, "role", "") == "tool_result" for m in messages)
             if has_tool_result:
@@ -196,6 +202,8 @@ async def demo_handoff() -> None:
             messages: Sequence[AnyMessage],
             tools: Sequence[ToolSpec] = (),
             options: ModelRequestOptions | None = None,
+            *,
+            on_call: Any = None,
         ) -> AsyncIterator[StreamEvent]:
             has_tool_result = any(getattr(m, "role", "") == "tool_result" for m in messages)
             if has_tool_result:
@@ -269,6 +277,8 @@ async def demo_parallel() -> None:
             messages: Sequence[AnyMessage],
             tools: Sequence[ToolSpec] = (),
             options: ModelRequestOptions | None = None,
+            *,
+            on_call: Any = None,
         ) -> AsyncIterator[StreamEvent]:
             text = " ".join(getattr(m, "text", "") or "" for m in messages)
             if "风险视角" in text:

@@ -37,9 +37,13 @@ class Correction:
 
 @runtime_checkable
 class Remedy(Protocol):
-    """从「失败的一次评估」推导「下一次该怎么说」。"""
+    """从「失败的一次评估」推导「下一次该怎么说」。
 
-    name: str
+    `name` 是只读属性：实现方都是 frozen dataclass，可写字段不满足协议。
+    """
+
+    @property
+    def name(self) -> str: ...
 
     def propose(
         self,

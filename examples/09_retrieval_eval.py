@@ -31,10 +31,12 @@ class HashEmbedder:
 
 
 class AllowProvider:
-    async def complete(self, messages, tools=(), options=None):
+    """假 provider：门控永远说「检索」，其余调用不参与。"""
+
+    async def complete(self, messages, tools=(), options=None, *, on_call=None):
         return Message.assistant('{"retrieve": true, "query": "task"}')
 
-    def stream(self, messages, tools=(), options=None):
+    def stream(self, messages, tools=(), options=None, *, on_call=None):
         raise NotImplementedError  # gate 只用 complete
 
     async def aclose(self) -> None:
