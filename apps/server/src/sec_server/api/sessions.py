@@ -28,6 +28,11 @@ router = APIRouter(tags=["sessions"])
 class CreateSessionBody(BaseModel):
     name: str = ""
     session_id: str | None = None
+    # **建会话时就带上配置**（否则前端得建完立刻 PATCH 一次，多一个来回，
+    # 而且中间的「新建对话」会因为 agent 是 default 而闪一下）。
+    agent_id: str | None = Field(default=None, max_length=64)
+    memory_enabled: bool | None = None
+    knowledge_corpora: list[str] | None = None
 
 
 class SessionSettingsBody(BaseModel):
@@ -79,6 +84,8 @@ class ProcessStepOut(BaseModel):
     """工具参数摘要，结果到了之后追加 `→ 结果`。"""
     tool_use_id: str | None
     is_error: bool
+    running: bool = False
+    """工具**还在执行**（`tool_start` 已到、`tool_end` 未到）。只用于实时展示。"""
 
 
 class MessageOut(BaseModel):
@@ -93,6 +100,8 @@ class MessageOut(BaseModel):
     `process`。否则前端会把工具输出当成一次单独的助手回复渲染（实测很难看）。
     """
     process: list[ProcessStepOut]
+    stop_reason: str = ""
+    """`stop` / `max_steps` / `refrained` … —— 前端据此提示「回答被截断」。"""
     duration_ms: int | None = None
     """这个 turn 的墙钟耗时（毫秒）。流式期由 `run_end.duration_ms` 填，
     刷新后由服务端按时间戳差算出来。"""
@@ -197,6 +206,17 @@ async def create_session(
         await store.create_session(session_id, "idle", user_id=user_id, name=body.name)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    # **建完立刻落配置**：`create_session` 只收 `name`（store 层签名限制），
+    # 其余走现成的 `update_settings`。之前漏了这步，`agent_id` 传进来会被静默丢弃
+    # （实测：选 `zz-supervisor` 建的会话，`sessions.agent_id` 是空串 → 跑的是通用 agent）。
+    if body.agent_id is not None or body.memory_enabled is not None or body.knowledge_corpora:
+        await store.update_settings(
+            session_id,
+            agent_id=body.agent_id,
+            memory_enabled=body.memory_enabled,
+            knowledge_corpora=tuple(body.knowledge_corpora or ()),
+            user_id=user_id,
+        )
     return {"id": session_id}
 
 
@@ -224,6 +244,7 @@ def _serialize_messages(snapshot: Any) -> list[MessageOut]:
                 )
                 for step in message.process
             ],
+            stop_reason=getattr(message, "stop_reason", "") or "",
             duration_ms=message.duration_ms,
         )
         for message in transcript(Session.from_snapshot(snapshot))

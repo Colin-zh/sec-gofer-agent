@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Response, status
@@ -36,6 +37,11 @@ class RuleOut(BaseModel):
     tool_name: str
     agent_id: str | None
     scope: Literal["tool", "exact"]
+    arguments: dict[str, Any] | None = None
+    """`exact` 规则放行的那一组参数（按 key 排序）。
+
+    从 `args_key` 反解出来 —— 它本来就是 `json.dumps(arguments, sort_keys=True)`，
+    直接给前端罗列，不用再存一份。`scope="tool"` 时为 `None`（任意参数都放行）。"""
     created_at: float
 
 
@@ -47,11 +53,21 @@ class RememberBody(BaseModel):
 
 
 def _to_out(rule) -> RuleOut:  # noqa: ANN001
+    arguments: dict[str, Any] | None = None
+    if rule.args_key:
+        try:
+            parsed = json.loads(rule.args_key)
+            if isinstance(parsed, dict):
+                arguments = parsed
+        except ValueError:
+            # 老数据/被截断的指纹 → 当成「有参数但解析不了」，别整个接口 500
+            arguments = {"__raw__": rule.args_key}
     return RuleOut(
         id=rule.id,
         tool_name=rule.tool_name,
         agent_id=rule.agent_id,
         scope="tool" if not rule.args_key else "exact",
+        arguments=arguments,
         created_at=rule.created_at,
     )
 

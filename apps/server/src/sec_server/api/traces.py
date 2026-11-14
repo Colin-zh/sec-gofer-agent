@@ -23,6 +23,17 @@ class TraceOut(BaseModel):
     started_at: float
     ended_at: float | None
     stop_reason: str | None
+    # ── 列表行上直接显示的聚合值（从 spans 汇总，见 `TraceStore.list_traces`）──
+    duration_ms: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None
+    errors: int = 0
+    """出错的 span 数。"""
+    warns: int = 0
+    """被护栏修正（`fix`）的 span 数 —— **不是错**。"""
+    status: str = "ok"
+    """`ok` / `warn`（只有护栏修正）/ `error`（有错误 span 或 stop_reason=error）。"""
 
 
 class SpanOut(BaseModel):
@@ -33,6 +44,8 @@ class SpanOut(BaseModel):
     started_at: float
     ended_at: float | None
     attrs: dict[str, Any]
+    status: str = "ok"
+    """`ok` / `warn` / `error`。"""
     error: str | None
 
 
@@ -48,13 +61,75 @@ class TracesOut(BaseModel):
 async def list_traces(
     store: TraceStoreDep,
     session_id: str | None = Query(default=None),
+    user_id: str | None = Query(default=None),
+    status: str | None = Query(default=None, description="`ok` / `error`"),
+    since: float | None = Query(default=None, description="起始时间（epoch 秒）"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> TracesOut:
     if store is None:
         return TracesOut(items=[])
-    rows = await store.list_traces(session_id=session_id, limit=limit, offset=offset)
+    rows = await store.list_traces(
+        session_id=session_id,
+        user_id=user_id,
+        status=status,
+        since=since,
+        limit=limit,
+        offset=offset,
+    )
     return TracesOut(items=[TraceOut(**row) for row in rows])
+
+
+@router.get("/traces/stats")
+async def trace_stats(
+    store: TraceStoreDep,
+    user_id: str | None = Query(default=None),
+    since: float | None = Query(default=None),
+    session_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """顶部统计卡：runs / p50 / p95 / 错误率 / token / 成本。"""
+    if store is None:
+        return {
+            "runs": 0,
+            "p50_ms": None,
+            "p95_ms": None,
+            "error_rate": 0.0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": 0.0,
+            "warns": 0,
+        }
+    return await store.stats(since=since, user_id=user_id, session_id=session_id)
+
+
+@router.get("/traces/facets")
+async def trace_facets(
+    store: TraceStoreDep, since: float | None = Query(default=None)
+) -> dict[str, Any]:
+    """筛选面板的每组选项 + 命中计数。"""
+    if store is None:
+        return {"users": {}, "status": {}, "kinds": {}, "total": 0}
+    return await store.facets(since=since)
+
+
+@router.get("/traces/histogram")
+async def trace_histogram(
+    store: TraceStoreDep,
+    since: float | None = Query(default=None),
+    buckets: int = Query(default=24, ge=4, le=96),
+) -> dict[str, Any]:
+    """中栏顶部的柱状图（按时间分桶的 run 数）。"""
+    if store is None:
+        return {"items": []}
+    return {"items": await store.histogram(since=since, buckets=buckets)}
+
+
+@router.get("/traces/users")
+async def trace_users(store: TraceStoreDep) -> dict[str, Any]:
+    """筛选下拉：出现过 trace 的用户。"""
+    if store is None:
+        return {"items": []}
+    return {"items": await store.list_users()}
 
 
 @router.get("/traces/{trace_id}")

@@ -19,7 +19,9 @@ from sec import Event, SessionStatus
 from sec.runtime.hooks import (
     AgentEndEvent,
     AgentStartEvent,
+    GuardrailTriggeredEvent,
     HandoffEvent,
+    MemoryMaintenanceEvent,
     MessageEndEvent,
     ModelCallEvent,
     ProviderStreamEvent,
@@ -34,6 +36,8 @@ router = APIRouter()
 # SDK 事件 → 前端帧
 _WATCHED = (
     Event.AGENT_START,  # → run_start 帧（前端据此建流式 buffer）
+    Event.GUARDRAIL_TRIGGERED,  # → guardrail 帧（对话里显示「护栏改了什么」）
+    Event.MEMORY_MAINTENANCE,  # → memory 帧（正文出完后还在整理记忆）
     Event.PROVIDER_STREAM_EVENT,
     Event.MESSAGE_END,  # 一轮模型输出结束 → 前端把 streaming 压入 entries
     Event.TOOL_EXECUTION_START,
@@ -146,6 +150,30 @@ def _frame_of(event: Any, run_id: str) -> dict[str, Any] | None:
                 "input_tokens": (usage.input_tokens or 0) if usage else 0,
                 "output_tokens": (usage.output_tokens or 0) if usage else 0,
                 "cost_usd": (usage.cost_usd if usage else None),
+            }
+        case GuardrailTriggeredEvent():
+            # 护栏触发：告诉前端「这段内容被谁改/拦了」。**纯通知**，不影响流程。
+            return {
+                "type": "guardrail",
+                "run_id": run_id,
+                "validator": event.validator,
+                "on": event.on,
+                "action": event.action,
+                "reason": event.reason,
+                "changed": event.changed,
+                "instance_id": event.instance_id,
+                "text": event.text,
+            }
+        case MemoryMaintenanceEvent():
+            # 记忆整理：正文已经出完了，但还在调 LLM 抽事实 —— 界面要显示进度，
+            # 否则用户只能看着「生成中」干等。
+            return {
+                "type": "memory",
+                "run_id": run_id,
+                "stage": event.stage,
+                "target": event.target,
+                "turns": event.turns,
+                "detail": event.detail,
             }
         case AgentStartEvent():
             # REST `/messages` 和 WS `send` 都会走到这里 —— 前端无论如何都能收到

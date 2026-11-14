@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
@@ -28,6 +29,10 @@ router = APIRouter(tags=["agents"])
 class RuntimeOut(BaseModel):
     max_steps: int | None = None
     max_handoffs: int | None = None
+    read_only: bool = False
+    """`true` = 只加载 read/grep/ls/find 那批内置工具。**前端要能看见** ——
+    否则用户不知道「这个 agent 手里到底有哪些工具」（实测：`lead` 以为是只有
+    ls+read，实际连 bash 都有，模型就自己上手了）。"""
 
 
 class ResourceOut(BaseModel):
@@ -36,6 +41,12 @@ class ResourceOut(BaseModel):
     kind: str
     alias: str
     target: str = ""
+    description: str | None = None
+    """`tools[]` 的说明覆盖。`ref: agent:` 时**必看**——它决定模型何时委托。"""
+    read_only: bool | None = None
+    """仅 `kind="agent"`：目标 agent 是否声明了只读（父据此并行）。"""
+    max_turns: int | None = None
+    """仅 `kind="agent"`：目标的步数上限。"""
 
 
 class AgentSummaryOut(BaseModel):
@@ -48,10 +59,15 @@ class AgentSummaryOut(BaseModel):
     skills: list[ResourceOut]
     handoffs: list[ResourceOut]
     runtime: RuntimeOut
+    as_subagent: ResourceOut | None = None
+    """`None` = 不允许被别的 agent 用 `ref: agent:` 引用（默认）。"""
+    instructions: str = ""
+    """系统提示词全文。**列表里就带** —— 提示词库 tab 需要一次拿到全部，
+    否则要点开每个 agent 各发一次请求（N+1）。"""
 
 
 class AgentDetailOut(AgentSummaryOut):
-    instructions: str
+    """详情 = 摘要 + 全文提示词（父类已经带 `instructions`，这里不再重复声明）。"""
 
 
 class AgentsOut(BaseModel):
@@ -79,27 +95,60 @@ class DiffOut(BaseModel):
 # ── 工具 ────────────────────────────────────────────────
 
 
-def _resources(loaded: LoadedAgent) -> dict[str, list[ResourceOut]]:
+def _resources(
+    loaded: LoadedAgent,
+    agents: dict[str, LoadedAgent] | None = None,
+) -> dict[str, list[ResourceOut]]:
+    """一个 agent 的全部绑定 → 前端可渲染的列表。
+
+    `agents` 用来**反查 `ref: agent:` 的目标**——`read_only` / `max_turns`
+    声明在目标自己的 `as_subagent` 里，不在调用方的 binding 上。
+    """
     bindings = loaded.definition.bindings
+    refs = agents or {}
+
+    def _tool(b: Any) -> ResourceOut:
+        is_agent = b.ref.namespace == "agent"
+        profile = None
+        if is_agent:
+            target = refs.get(b.ref.resource_id)
+            if target is not None:
+                profile = target.definition.as_subagent
+        return ResourceOut(
+            kind="agent" if is_agent else "tool",
+            alias=b.alias,
+            # **之前用 `getattr(b, "target", "")`** —— binding 上根本没有
+            # `target` 这个字段，所以永远是空串（前端看不到指向谁）。
+            target=str(b.ref),
+            description=getattr(b, "description", None),
+            read_only=profile.read_only if profile is not None else None,
+            max_turns=profile.max_turns if profile is not None else None,
+        )
+
     return {
-        "tools": [
-            ResourceOut(kind="tool", alias=b.alias, target=str(getattr(b, "target", "")))
-            for b in bindings.tools
-        ],
+        "tools": [_tool(b) for b in bindings.tools],
         "skills": [
-            ResourceOut(kind="skill", alias=b.alias, target=str(getattr(b, "target", "")))
-            for b in bindings.skills
+            ResourceOut(kind="skill", alias=b.alias, target=str(b.ref)) for b in bindings.skills
         ],
         "handoffs": [
-            ResourceOut(kind="handoff", alias=b.alias, target=str(getattr(b, "target", "")))
+            ResourceOut(
+                kind="handoff",
+                alias=b.alias,
+                target=str(b.ref),
+                description=b.description or None,
+            )
             for b in bindings.handoffs
         ],
     }
 
 
-def _summary(loaded: LoadedAgent) -> AgentSummaryOut:
-    resources = _resources(loaded)
+def _summary(
+    loaded: LoadedAgent,
+    agents: dict[str, LoadedAgent] | None = None,
+) -> AgentSummaryOut:
+    resources = _resources(loaded, agents)
     runtime = loaded.definition.runtime
+    profile = loaded.definition.as_subagent
     return AgentSummaryOut(
         id=loaded.definition.id,
         name=loaded.definition.name,
@@ -108,12 +157,31 @@ def _summary(loaded: LoadedAgent) -> AgentSummaryOut:
         tools=resources["tools"],
         skills=resources["skills"],
         handoffs=resources["handoffs"],
-        runtime=RuntimeOut(max_steps=runtime.max_steps, max_handoffs=runtime.max_handoffs),
+        runtime=RuntimeOut(
+            max_steps=runtime.max_steps,
+            max_handoffs=runtime.max_handoffs,
+            read_only=loaded.definition.policy.read_only,
+        ),
+        as_subagent=(
+            ResourceOut(
+                kind="agent",
+                alias=loaded.definition.name,
+                target=f"agent:{loaded.definition.name}",
+                read_only=profile.read_only,
+                max_turns=profile.max_turns,
+            )
+            if profile is not None
+            else None
+        ),
+        instructions=loaded.definition.instructions,
     )
 
 
-def _detail(loaded: LoadedAgent) -> AgentDetailOut:
-    summary = _summary(loaded)
+def _detail(
+    loaded: LoadedAgent,
+    agents: dict[str, LoadedAgent] | None = None,
+) -> AgentDetailOut:
+    summary = _summary(loaded, agents)
     return AgentDetailOut(**summary.model_dump(), instructions=loaded.definition.instructions)
 
 
@@ -131,14 +199,14 @@ def _require(agents: dict[str, LoadedAgent], agent_id: str) -> LoadedAgent:
 async def list_agents(agents: AgentsDep) -> AgentsOut:
     state = agents
     return AgentsOut(
-        items=[_summary(loaded) for loaded in state.registry.values()],
+        items=[_summary(loaded, state.registry) for loaded in state.registry.values()],
         error=state.error,
     )
 
 
 @router.get("/agents/{agent_id}")
 async def get_agent(agent_id: str, agents: AgentsDep) -> AgentDetailOut:
-    return _detail(_require(agents.registry, agent_id))
+    return _detail(_require(agents.registry, agent_id), agents.registry)
 
 
 @router.put("/agents/{agent_id}")
@@ -173,7 +241,7 @@ async def put_agent(agent_id: str, body: AgentPatch, agents: AgentsDep) -> Agent
     save(LoadedAgent(definition=definition, agent=loaded.agent, root=loaded.root))
     # 写盘后重载整个目录（yaml 是唯一真相，不在内存里改状态）
     agents.reload()
-    return _detail(_require(agents.registry, agent_id))
+    return _detail(_require(agents.registry, agent_id), agents.registry)
 
 
 @router.get("/agents/{agent_id}/diff")

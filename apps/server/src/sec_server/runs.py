@@ -76,6 +76,10 @@ class RunManager:
         trace_store: Any = None,
         cognition: Any = None,
         agents: Any = None,
+        memory_every: int = 0,
+        procedural_every: int = 0,
+        memory_batch: int = 0,
+        procedural: Any = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -96,6 +100,13 @@ class RunManager:
         self._cognition = cognition
         #: `AgentRegistry`：查 agent 配了哪些语料库（会话只能追加）。
         self._agents = agents
+        #: 攒够多少个未整理的 turn 才沉淀记忆（0 = 关闭）。**这是记忆唯一的写入入口**。
+        self._memory_every = memory_every or None
+        self._procedural_every = procedural_every or None
+        #: 单次整理最多补几个 turn（积压时不要一次跑完）
+        self._memory_batch = memory_batch or None
+        #: 程序记忆（每用户一套 `ProceduralStore`）。`None` = 没配模型，整体关闭。
+        self._procedural = procedural
         self._slots: dict[str, _Slot] = {}  # session_id -> slot
         self._by_run: dict[str, str] = {}  # run_id -> session_id
         # **每个 session 一个常驻 EventBus**（不是每个 run 一个）。
@@ -232,6 +243,33 @@ class RunManager:
         )
         # **只增不减**：agent 配的是能力边界，会话只能追加
         corpora = tuple(dict.fromkeys((*agent_corpora, *extra_corpora)))
+        # 三个条件都要满足才沉淀：有 cognition（配了 embedding）、记忆开关开着、
+        # threshold > 0。**`cognition=None` 时传 threshold 会让 runner 直接抛
+        # 「automatic maintenance requires cognition= with a Memory」**（实测：
+        # 没配 embedding 的环境每个 run 都 500）。
+        # 记忆开关是**两档的会话级开关**（web 上就一个「记忆 开/关」）：
+        #   开 → 每轮结束都沉淀（阈值 = 1，两个变量一起）
+        #   关 → 完全不沉淀（阈值 = None）
+        # **全局 `SEC_MEMORY_MAINTENANCE_EVERY` 不参与会话**：它只给
+        # SDK / 脚本直调 `run()` 用（那里没有「会话开关」这个概念）。
+        can_maintain = self._cognition is not None and memory_on
+        memory_threshold = 1 if can_maintain else None
+        # **程序记忆（procedural）这里不能跟着开**：`runner` 要求
+        # `ProceduralMaintainer` + `Procedural` + `ProceduralContext` 三者齐全，
+        # server 只装配了 `Cognition`（含 memory/knowledge）。设 1 会让
+        # `run()` 直接抛 `ValueError: automatic procedural maintenance requires ...`
+        # —— 每个 run 都 500（实测）。
+        # 要开得先把那三件套接上，见 `docs/notes/SecGoferAgent/memory/procedural*.md`。
+        # 程序记忆 store：**只在 cognition 存在时**才有意义（procedural 要挂进
+        # `Cognition`）。`cognition=None`（没配 embedding/model）时传
+        # `procedural_context` 会让 runner 报
+        # `procedural_context requires cognition.procedural`。
+        procedural_store = (
+            self._procedural.for_user(handle.user_id)
+            if (self._procedural is not None and self._cognition is not None)
+            else None
+        )
+        procedural_threshold = 1 if (can_maintain and procedural_store is not None) else None
 
         common: dict[str, Any] = {
             "settings": self._settings,
@@ -242,8 +280,19 @@ class RunManager:
             "provider": self._provider,
             "mailbox": handle.mailbox,
             # 记忆 / 知识：`_cognition_for` 按开关裁剪，`corpora` 限定知识范围
-            "cognition": self._cognition_for(memory_on),
+            "cognition": self._cognition_for(memory_on, handle.user_id),
             "corpora": corpora or None,
+            # **记忆沉淀**：不传这两个就永远不会写记忆（检索侧接好了也没数据）
+            "memory_maintenance_threshold": memory_threshold,
+            "memory_maintenance_batch": self._memory_batch,
+            "procedural_maintenance_threshold": procedural_threshold,
+            "procedural_context": (
+                self._procedural.context_for(handle.user_id)
+                if self._procedural is not None
+                else None
+            )
+            if procedural_store is not None
+            else None,
             # 强制新 turn：不走「断点续跑」的自动判据
             "resume_turn": False if fresh else None,
         }
@@ -279,7 +328,7 @@ class RunManager:
                     del self._slots[handle.session_id]
                 self._by_run.pop(handle.run_id, None)
 
-    def _cognition_for(self, memory_enabled: bool) -> Any:
+    def _cognition_for(self, memory_enabled: bool, user_id: str = "local") -> Any:
         """按会话开关裁剪 `Cognition`。
 
         「关记忆」只关**长期记忆**（事实 / 情节）：知识库和程序记忆（技能）
@@ -288,14 +337,17 @@ class RunManager:
         """
         if self._cognition is None:
             return None
-        if memory_enabled:
+        # **procedural 是 per-user 的**（`RepoStore` 的 scope 构造时定死），
+        # 所以每次 run 都要按当前用户取一份，不能复用全局那个。
+        procedural = self._procedural.for_user(user_id) if self._procedural is not None else None
+        if memory_enabled and procedural is None:
             return self._cognition
         from sec.cognition.api import Cognition
 
         return Cognition(
-            memory=None,
+            memory=self._cognition.memory if memory_enabled else None,
             knowledge=self._cognition.knowledge,
-            procedural=self._cognition.procedural,
+            procedural=procedural,
             # 私有字段（`Cognition` 没暴露 `source_weights` 的 property）
             source_weights=self._cognition._source_weights,  # noqa: SLF001
         )
