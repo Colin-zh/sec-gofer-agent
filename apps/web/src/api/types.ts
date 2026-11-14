@@ -83,7 +83,12 @@ type Schema = components["schemas"];
 
 export type SessionSummary = Schema["SessionSummaryOut"];
 export type SessionList = Schema["SessionsOut"];
-export type SessionDetail = Schema["SessionDetailOut"];
+export type SessionDetail = Schema["SessionDetailOut"] & {
+  /** 排队中的 steer 文本（server 实时汇报，刷新后重建排队栏） */
+  pending_steering: string[];
+  /** 排队中的 followup 文本 */
+  pending_follow_ups: string[];
+};
 export type MessageOut = Omit<Schema["MessageOut"], "stop_reason"> & {
   /** 这段回复期间触发的护栏（`guardrail` 帧）。**只在流式期有**，
    *  DB 里不存 —— 刷新后看不到（要事后查请看 `/api/guardrails` 的计数）。 */
@@ -127,6 +132,18 @@ export type ServerFrame =
   | { type: "run_start"; run_id: string; session_id: string }
   | { type: "text_delta"; run_id: string; data: string }
   | { type: "reasoning_delta"; run_id: string; data: string }
+  | {
+      type: "turn_start";
+      run_id: string;
+      turn: number;
+      input: string;
+    }
+  | {
+      type: "turn_steering";
+      run_id: string;
+      turn: number;
+      text: string;
+    }
   | {
       type: "message_end";
       run_id: string;

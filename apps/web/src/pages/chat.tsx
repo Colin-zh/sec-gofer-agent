@@ -30,7 +30,7 @@ import { useLayout } from "../ui/layout";
 import { SessionChips, type DraftConfig } from "../components/SessionChips";
 import { copyText } from "../ui/clipboard";
 import { rememberSession } from "../ui/last_session";
-import { chatReducer, emptyChat, type StreamBuffer } from "../ws/reducer";
+import { chatReducer, emptyChat, type QueuedInput, type StreamBuffer } from "../ws/reducer";
 
 /** 发送方式（对齐 desktop 的三个修饰键组合）。 */
 export type SendMode = "replace" | "steer" | "followup";
@@ -85,6 +85,23 @@ interface FeedbackEntry {
   /** `""` = 只标记没评价（server 用空串，不是 null） */
   rating: Rating | "";
   marked: boolean;
+}
+
+/** 排队中的 steer / followup：叠成「输入栏」堆在真正输入框上方，run 处理完自动摘掉。 */
+function QueueBar({ items }: { items: QueuedInput[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="queue-bar">
+      {items.map((item) => (
+        <div key={item.id} className="queue-row">
+          <span className={`queue-tag ${item.mode}`}>
+            {item.mode === "steer" ? "引导" : "追加"}
+          </span>
+          <span className="queue-text">{item.text}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** 一行「当前状态」，贴在 composer 上方（sticky）。**没有就完全不占位**。 */
@@ -190,6 +207,9 @@ export function ChatPage() {
       pending: body.pending_approval,
       // REST 里还没有的那条用户消息要留着，否则流式期间它整段消失
       keepPending: true,
+      // 排队中的 steer / followup：刷新后据此重建排队栏
+      pendingSteering: body.pending_steering ?? [],
+      pendingFollowUps: body.pending_follow_ups ?? [],
     });
     const ratings = await api.listFeedback(sessionId);
     const saved: Record<string, FeedbackEntry> = {};
@@ -288,8 +308,15 @@ export function ChatPage() {
       busyRef.current = true;
       setBusy(true);
       setInput("");
-      // 立刻画出来 —— 别让用户对着空输入框等 REST 往返
-      dispatch({ kind: "optimisticUser", text });
+      // steer / followup 在 run 激活时是「排队」语义：**先只进排队栏**，
+      // 不直接进对话 —— 等真正被消费（`turn_steering` / `turn_start` 帧）时才
+      // 在对话里体现出来。
+      if (mode !== "replace" && state.streaming) {
+        dispatch({ kind: "queue", mode, text });
+      } else {
+        // replace（或空闲时的 steer/followup → 起新 run）：立刻画出来
+        dispatch({ kind: "optimisticUser", text });
+      }
 
       try {
         if (isDraft) {
@@ -321,7 +348,7 @@ export function ChatPage() {
         setBusy(false);
       }
     },
-    [input, isDraft, navigate, notifySessions, sessionId],
+    [input, isDraft, navigate, notifySessions, sessionId, state.streaming],
   );
 
   const patch = useCallback(
@@ -610,6 +637,8 @@ export function ChatPage() {
       {/* 当前在干什么：**固定**在输入框上方。
           之前只在消息列表里显示，用户往上/往下滚就看不见了（实测抱怨） */}
       <RunStatus memory={state.memory} streaming={state.streaming} />
+
+      <QueueBar items={state.queued} />
 
       {state.pending.map((pending) => (
         <ApprovalCard

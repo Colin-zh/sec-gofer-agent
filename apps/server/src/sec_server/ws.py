@@ -27,6 +27,8 @@ from sec.runtime.hooks import (
     ProviderStreamEvent,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
+    TurnStartEvent,
+    TurnSteeringEvent,
 )
 from sec.session.transcript import preview_args
 from sec_server.runs import RunHandle, RunManager
@@ -44,6 +46,8 @@ _WATCHED = (
     Event.TOOL_EXECUTION_END,
     Event.MODEL_CALL,
     Event.HANDOFF,
+    Event.TURN_START,  # → turn_start 帧（followup 开新 turn，排队栏该摘掉它）
+    Event.TURN_STEERING,  # → turn_steering 帧（steer 被消费，排队栏该摘掉它）
     Event.AGENT_END,
 )
 
@@ -179,6 +183,22 @@ def _frame_of(event: Any, run_id: str) -> dict[str, Any] | None:
             # REST `/messages` 和 WS `send` 都会走到这里 —— 前端无论如何都能收到
             # `run_start`，不需要它自己猜「这次 run 的 id 是什么」。
             return {"type": "run_start", "run_id": run_id, "session_id": ""}
+        case TurnStartEvent():
+            # followup 被消费 = 新 turn 开始：前端据此把排队栏里那条 followup 摘掉
+            return {
+                "type": "turn_start",
+                "run_id": run_id,
+                "turn": event.turn,
+                "input": event.input,
+            }
+        case TurnSteeringEvent():
+            # steer 被消费：前端据此把排队栏里那条 steer 摘掉
+            return {
+                "type": "turn_steering",
+                "run_id": run_id,
+                "turn": event.turn,
+                "text": event.text,
+            }
         case AgentEndEvent():
             # run 收尾：前端据此清 buffer + 对账（换成事件驱动后不再需要 _finish task）
             return {"type": "run_end", "run_id": run_id, "stop_reason": "stop", "error": None}

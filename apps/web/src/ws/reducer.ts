@@ -34,6 +34,13 @@ export interface StreamBuffer {
   guardrails: GuardrailHit[];
 }
 
+/** 一条已提交、还排队在 run 里没被处理的 steer / followup。 */
+export interface QueuedInput {
+  id: string;
+  mode: "steer" | "followup";
+  text: string;
+}
+
 export interface ChatState {
   /** 已确认的消息（来自 REST 或已 message_end 的流） */
   entries: MessageOut[];
@@ -48,6 +55,8 @@ export interface ChatState {
   streaming: StreamBuffer | null;
   /** 待审批（`approval_required` 帧） */
   pending: PendingApproval[];
+  /** 排队中的 steer / followup（输入栏上方的提示栏用） */
+  queued: QueuedInput[];
   /** 最近一次 `run_end` 的错误 */
   error: string | null;
   /** 正文出完后还在整理记忆（`memory` 帧）。
@@ -79,6 +88,7 @@ export const emptyChat: ChatState = {
   pendingUsers: [],
   streaming: null,
   pending: [],
+  queued: [],
   error: null,
   memory: null,
 };
@@ -90,10 +100,16 @@ export type ChatAction =
       pending: PendingApproval[];
       /** `true` = 保留 REST 里还没出现的那条用户消息（`reload()` 用）。 */
       keepPending?: boolean;
+      /** 排队中的 steer 文本（server 实时汇报） */
+      pendingSteering?: string[];
+      /** 排队中的 followup 文本 */
+      pendingFollowUps?: string[];
     }
   | { kind: "frame"; frame: ServerFrame }
   /** 提交时立刻把用户消息画出来，别等 REST 回来 */
   | { kind: "optimisticUser"; text: string }
+  /** steer / followup 在 run 激活时是「排队」语义，进提示栏 */
+  | { kind: "queue"; mode: "steer" | "followup"; text: string }
   | { kind: "clearError" };
 
 function newBuffer(runId: string): StreamBuffer {
@@ -165,6 +181,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         entries: action.entries,
         pending: action.pending,
         pendingUsers: kept,
+        // 从 server 实时汇报重建排队栏：steer 在前、followup 在后
+        queued: [
+          ...(action.pendingSteering ?? []).map((text, index) => ({
+            id: `steer-${index}-${text}`,
+            mode: "steer" as const,
+            text,
+          })),
+          ...(action.pendingFollowUps ?? []).map((text, index) => ({
+            id: `followup-${index}-${text}`,
+            mode: "followup" as const,
+            text,
+          })),
+        ],
         // **切换会话时必须丢掉上一个会话的流式 buffer**：`ChatPage` 在
         // `/chat/:id` 之间是同一个组件，`streaming` 留着的话顶栏会一直显示
         // 「生成中」——用户以为「所有会话都在生成」（实测反馈）。
@@ -201,6 +230,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         error: null,
       };
 
+    case "queue":
+      return {
+        ...state,
+        queued: [
+          ...state.queued,
+          {
+            id: `queue-${Date.now()}-${state.queued.length}`,
+            mode: action.mode,
+            text: action.text,
+          },
+        ],
+      };
+
     case "clearError":
       return { ...state, error: null };
 
@@ -221,6 +263,71 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
         pending: [],
         error: null,
       };
+
+    case "turn_start": {
+      // turn 1 = 初始 task；turn > 1 = followup（或兑底的 steer）被消费：
+      // 摘掉排队栏对应那条，并把它落进对话（作为 user 消息）。
+      if (frame.turn <= 1) return state;
+      const followupIndex = state.queued.findIndex((q) => q.mode === "followup");
+      if (followupIndex >= 0) {
+        const item = state.queued[followupIndex];
+        if (!item) return state;
+        const message: MessageOut = {
+          id: `followup-${frame.turn}-${Date.now()}`,
+          parent_id: null,
+          role: "user",
+          text: frame.input || item.text,
+          timestamp: Date.now() / 1000,
+          process: [],
+        };
+        return {
+          ...state,
+          queued: state.queued.filter((_, index) => index !== followupIndex),
+          entries: [...state.entries, message],
+        };
+      }
+      // 兑底：turn 的 task 是 steer（steer 到达太晚，被当成新 turn 的 task）
+      const steerIndex = state.queued.findIndex((q) => q.mode === "steer");
+      if (steerIndex >= 0) {
+        const item = state.queued[steerIndex];
+        if (!item) return state;
+        const message: MessageOut = {
+          id: `steer-turn-${frame.turn}-${Date.now()}`,
+          parent_id: null,
+          role: "user",
+          text: frame.input || item.text,
+          timestamp: Date.now() / 1000,
+          process: [],
+        };
+        return {
+          ...state,
+          queued: state.queued.filter((_, index) => index !== steerIndex),
+          entries: [...state.entries, message],
+        };
+      }
+      return state;
+    }
+
+    case "turn_steering": {
+      // steer 被消费：摘掉排队栏第一条 steer，并把它落进对话（作为 user 消息）。
+      const index = state.queued.findIndex((q) => q.mode === "steer");
+      if (index < 0) return state;
+      const item = state.queued[index];
+      if (!item) return state;
+      const message: MessageOut = {
+        id: `steer-${frame.turn}-${Date.now()}`,
+        parent_id: null,
+        role: "user",
+        text: frame.text || item.text,
+        timestamp: Date.now() / 1000,
+        process: [],
+      };
+      return {
+        ...state,
+        queued: state.queued.filter((_, itemIndex) => itemIndex !== index),
+        entries: [...state.entries, message],
+      };
+    }
 
     case "text_delta": {
       // 双保险：REST 触发的 run 可能让 `run_start` 迟到（甚至缺失），
@@ -403,6 +510,7 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
         // 这里兜底清一次，否则状态条会一直挂着（实测：第二轮结束还在转）
         memory: null,
         pendingUsers: [],
+        queued: [],
         // **正常结束的几种「没答完」**要显式说 —— 否则用户只看到模型突然
         // 不说话了（实测：「max_steps」时整轮没有任何提示）
         error: frame.error ?? stopNotice(frame.stop_reason),

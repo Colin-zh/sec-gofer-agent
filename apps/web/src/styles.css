@@ -2160,6 +2160,29 @@ button:disabled {
   box-shadow: 0 2px 10px rgb(15 23 42 / 8%);
 }
 
+/* 排队提示栏：steer / followup 提交后、还没被 run 处理完时叠在输入框上方。
+   每一条都长成「输入栏」的样子，和真正 composer 同宽同圆角。 */
+.queue-bar {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 0 28px 4px;
+}
+.queue-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px;
+  background: var(--card); border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  font-size: 13px; color: var(--text-secondary);
+}
+.queue-tag {
+  flex: 0 0 auto; padding: 1px 7px; border-radius: 4px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.queue-tag.steer { background: var(--accent-soft); color: var(--accent); }
+.queue-tag.followup { background: var(--warn-bg); color: var(--warn); }
+.queue-text {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 /* ── Trace session 视图 ── */
 .trace-runbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .run-select { display: flex; align-items: center; gap: 6px; font-size: 12px; }

@@ -155,6 +155,9 @@ class SessionDetailOut(BaseModel):
     tokens_output: int = 0
     cost_usd: float = 0.0
     running_run_id: str | None = None
+    # ── 排队中的 steer / followup（刷新后也要能重建排队栏）──
+    pending_steering: list[str] = Field(default_factory=list)
+    pending_follow_ups: list[str] = Field(default_factory=list)
 
 
 class RunStartedOut(BaseModel):
@@ -291,6 +294,9 @@ async def get_session(
         tokens_output=totals.output_tokens or 0,
         cost_usd=totals.cost_usd or 0.0,
         running_run_id=handle.run_id if handle else None,
+        # 排队中的 steer / followup：前端刷新时据此重建排队栏
+        pending_steering=(handle.mailbox.pending_steering_texts() if handle else []),
+        pending_follow_ups=(handle.mailbox.pending_follow_up_texts() if handle else []),
     )
 
 
