@@ -720,13 +720,13 @@ L2 Episodic / L3 Semantic / L4 Procedural（窗口外）→ 长期记忆
 session（会话）→ run（运行）→ turn（轮次）→ step（步骤）→ tool call（工具调用）
 ```
 
-| 粒度        | 定义                                                | 生命周期     |
-| --------- | ------------------------------------------------- | -------- |
-| session   | 跨多次 run 的会话树                                      | 跨 run    |
-| run       | 当前指一次入口调用；目标指一次持久任务，恢复创建新 attempt 而非新 run | 任务生命周期 |
-| turn      | 一次「用户消息→完整响应」；steering 属于原 turn，follow-up 开新 turn | 外层循环     |
-| step      | 一次「模型调用→工具执行」；一个 turn 可包含多个 step                  | 内层循环     |
-| tool call | 一次工具执行                                            | step 内   |
+| 粒度        | 定义                                                | 生命周期   |
+| --------- | ------------------------------------------------- | ------ |
+| session   | 跨多次 run 的会话树                                      | 跨 run  |
+| run       | 当前指一次入口调用；目标指一次持久任务，恢复创建新 attempt 而非新 run         | 任务生命周期 |
+| turn      | 一次「用户消息→完整响应」；steering 属于原 turn，follow-up 开新 turn | 外层循环   |
+| step      | 一次「模型调用→工具执行」；一个 turn 可包含多个 step                  | 内层循环   |
+| tool call | 一次工具执行                                            | step 内 |
 
 ### 交互控制（turn 内的中途插入 vs 新 turn）
 

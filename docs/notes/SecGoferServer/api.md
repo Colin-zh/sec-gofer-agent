@@ -12,7 +12,7 @@ status: planned
 
 | 约定 | 说明 |
 | --- | --- |
-| 身份 | `X-Sec-User` 头（缺省 `"local"`）；反代注入 |
+| 身份 | `X-Sec-User` 头（缺省 `"local"`）；值走 `encodeURIComponent` + server `unquote`（非 ASCII user id 也能透传）；反代注入 |
 | 错误 | `{"error": {"code": "...", "message": "..."}}`；SDK 的 `StorageError` → 404/409 |
 | 分页 | `?limit=&offset=`；返回 `{"items": [...], "total": N}` |
 | 时间 | Unix 秒（float），与 SDK 的 `SessionRow.created_at` 一致 |

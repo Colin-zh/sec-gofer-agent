@@ -221,6 +221,25 @@ if memory_maintenance_threshold is not None:
 **为什么挂在事件上**：维护只在 `stop_reason == "stop"` 的 turn 之后做——
 被拦/失败的 turn 不该写进长期记忆。写进循环体就得在循环里判断 6 种结束原因。
 
+### 决策 6：早事件也要裹 `bind_run_session`（否则 trace 只剩 run）
+
+`EventBus.dispatch` 对缺 `session_id` 的事件用 `_current_run_session`（由
+`bind_run_session` 设置）自动补；`TraceRecorder` 按事件的 `session_id` 分 run
+状态。**`agent_start` 发生在主循环的 `with bind_run_session(session.id)` 之前**，
+不裹的话：
+
+| 事件 | session_id | recorder 落到哪 |
+| --- | --- | --- |
+| `agent_start` | `""`（空，子 run 是父的 session） | 建根 span |
+| `turn_start` / `tool_*` | `session.id`（在 bind 内） | 另一个 state，`root is None` → 丢弃 |
+
+结果 trace 只剩 `run` 一个 span（事件日志齐全，但树是空的）。`input` /
+`before_agent_start` 触发的护栏事件同理——它们也在 bind 之前，得和
+`agent_start` 落在同一个 state，否则「input 护栏」span 也挂不上根。
+
+**修复**：把 `input` / `before_agent_start` / `agent_start` 整段裹进
+`with bind_run_session(session.id):`。回归测试：`tests/test_trace_session_id.py`。
+
 ## 参考分析
 
 | 框架 | 运行入口 | 借鉴点 | 差异 |

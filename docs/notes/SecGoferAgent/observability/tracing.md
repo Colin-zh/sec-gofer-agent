@@ -235,6 +235,53 @@ result = await asyncio.to_thread(ctx.run, functools.partial(self._function, **ar
 
 用户可能在热路径打点，进日志会刷屏。tracing 消费即可。
 
+### 决策 8：按 `session_id` 分 run 状态（`_state`）
+
+`TraceRecorder._runs` 是 `session_id → _RunState`，`session_id` 由
+`EventBus.dispatch` 在派发前从 `_current_run_session` 自动补（见
+[[runtime/hooks]]）。子 run（`as_tool`）是独立 session，天然隔离。
+
+**坑**：`agent_start` 若在 `bind_run_session` 之外 dispatch（空 session_id），
+会和 `turn_start` / `tool_*`（带 session.id）分到两个 state，后者 `root is None`
+被丢弃 → trace 只剩 run 一个 span（见 [[runtime/runner]] 决策 6）。
+
+### 决策 9：`run_starts()` —— 每根 run 自己的 `trace_start`
+
+`freeze_all()` 里每个 `Span.start_ms` 都是相对**它自己那根 run** 的
+`trace_start`（子 run 的 `agent_start` 时间）。落库转绝对时间时必须按 span
+所属的 run 取各自基准——不能全用主 run 的 `started_at`，否则子 run 的 span
+全被平移到主 run 起点（实测：子 run 的 `run` span 落在 off=0，而它的父
+`agent:*` 在 off≈8s，时间线关系错位）。`run_starts()` 暴露
+`session_id → trace_start`，`trace_store._flatten_entities` 给每个 span 打
+`run_key`，`_write` 按 `run_key` 取各自基准。
+
+### 决策 10：`_add` 挂到最内层自定义 span 下（`span()` 内部发生的 llm）
+
+`TraceRecorder._add` 决定 llm / retrieve span 挂哪：之前只认
+`current_tool() > turn > root`。但 maintenance 阶段（`span("maintenance ·
+procedural")`）里发生的 `model_call`（`procedural.extract`）既不在工具里、也不在
+turn 里，就被回落到 `root` —— 变成 maintenance span 的**兄弟**，树和时间线都对
+不上（实测：maintenance span 的末端顶到 timeline 结尾，`procedural.extract` 却
+排在它后面）。
+
+修复：`_add` 里先看 `_CUSTOM_STACK`（`span()` 的 contextvar 栈）的最内层
+span，优先级 `自定义 span > 当前工具 > turn > root`。回归测试：
+`tests/test_trace_custom_span_nesting.py`。
+
+### 决策 11：turn 的用户输入与 steer 要有结构化落点
+
+之前只有根 run 的 `attrs.input`（来自 `agent_start.task`）有落点：follow-up
+（turn #2 的 prompt）和 steer（turn 中途注入）都只在 LLM prompt 里顺带出现，
+trace 里找不到（实测：session 三次用户输入，只看到第一个）。
+
+修复：
+- `turn_start` 事件带上 `input`（= 本轮 `turn_prompt`），recorder 写进 turn span
+  的 `attrs.input` → follow-up 有着落。
+- 新增 `turn_steering` 事件（loop 里 `_drain(user_messages)` 拿到 steer 时派发），
+  recorder 追加到当前 turn span 的 `attrs.steering` 列表 → steer 有着落。
+
+回归测试：`tests/test_trace_user_inputs.py`。
+
 ## 使用方式速查
 
 | 场景 | 写法 |

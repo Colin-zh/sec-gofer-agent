@@ -131,6 +131,28 @@ async def dispatch(self, event):
 | `Block` 短路 | 安全问题不该被后续 handler 覆盖 |
 | 非 `Block` 的返回值**不短路** | 多个 handler 都想改参数时，最后一个生效 |
 
+### `bind_run_session` / `_current_run_session`（session_id 自动注入）
+
+多数事件工厂不传 `session_id`（20 多个工厂 + 几十个调用点，漏一个就丢 span），
+`dispatch` 用 contextvar `_current_run_session` 在派发前自动补：
+
+```python
+_current_run_session: ContextVar[str] = ContextVar("current_run_session", default="")
+
+@contextmanager
+def bind_run_session(session_id: str):
+    token = _current_run_session.set(session_id)
+    try:
+        yield
+    finally:
+        _current_run_session.reset(token)
+```
+
+`bind_run_session` 是 task-local：子 run（`as_tool`）嵌套时会覆盖父的、结束后恢复，
+并行子 run 各看各的。**坑**：`agent_start` / `input` / `before_agent_start` 发生在
+主循环的 `bind_run_session` 之前，不裹就会拿到空 session_id，和 `turn_start` /
+`tool_*` 分到 recorder 的两个 state（见 [[runtime/runner]] 决策 6）。
+
 ## 事件清单（按阶段）
 
 ### 运行级（agent）

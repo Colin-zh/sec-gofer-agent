@@ -104,6 +104,33 @@ def _sink(event: SpanEndEvent) -> None:
 **trace 落库失败不能影响 agent 运行**——这是观测的铁律（和 SDK 里
 `compact_failed` 不中断 run 同理）。
 
+### ④ 子 run 的 span 用各自 `trace_start` 当基准（不能全用主 run 的 `started_at`）
+
+`TraceRecorder.freeze_all()` 里每个 `Span.start_ms` 是相对**它自己那根 run** 的
+`trace_start`（子 run 的 `agent_start` 时间）。落库时若全拿主 run 的
+`started_at` 当基准：
+
+```
+子 run 的 `run` span  → off=0（错，应=父 `agent:*` 的 off）
+它的父 `agent:*`      → off≈8s
+→ 子 run 的时间线整体被平移到主 run 起点，时间关系错位
+```
+
+**修复**：`run_starts()` 暴露 `session_id → trace_start`，`_flatten_entities`
+给每个 span 打 `run_key`，`_write` 按 `run_key` 取 `starts[run_key]` 当基准。
+回归测试：`apps/server/tests/test_trace_store.py`。
+
+### ⑤ 聚合指标反规范化到 `traces`（列表页免扫 spans）
+
+`traces` 表加 `duration_ms / input_tokens / output_tokens / cache_read_tokens /
+cost_usd / errors / warns / status` 列。`flush()` 写库时顺带从 span 树聚合好，
+`list_traces` 直接单表读，不再「拉全量 spans + Python 解析 JSON」。
+`status` 也能直接下推 SQL（`?status=error`）。
+
+升级兼容：`engine._add_missing_columns` 登记新列（`ADD COLUMN`）；
+`ensure_tables()` 里跑一次幂等的 `_backfill_aggregates()`，给老数据补算聚合，
+顺带把 0 时长的老 trace 用 spans 的最晚结束时间重算 `duration_ms` / `ended_at`。
+
 ## 与 SDK `TraceRecorder` 的关系
 
 | | SDK `TraceRecorder` | server `TraceStore` |
