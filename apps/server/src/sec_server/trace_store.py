@@ -146,7 +146,7 @@ _WATCHED_EVENTS = (
     # embedding 调用都走这条。之前漏了这两个，所有手工打点就都没落库。
     "span_start",
     "span_end",
-    # TTFT / TTFR 只在 `message_end` 里（`model_call` 拿到时流已结束）。
+    # TTFT / 首正文 token 只在 `message_end` 里（`model_call` 拿到时流已结束）。
     # 不订阅的话 `TraceRecorder` 收不到这条事件，那两个指标永远不回填。
     "message_end",
 )

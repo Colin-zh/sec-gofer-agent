@@ -62,8 +62,8 @@ def _attach_metrics(bus: EventBus, registry: MetricsRegistry) -> None: ...
 | `sec.llm.cost_usd` | counter | kind | `model_call` |
 | `sec.llm.retries` | counter | kind | `model_call`（`usage.retries`） |
 | `sec.llm.latency_ms` | histogram | kind | `model_call` |
-| `sec.message.ttft_ms` | histogram | — | `message_end` |
-| `sec.message.ttfr_ms` | histogram | — | `message_end` |
+| `sec.message.ttft_ms` | histogram | — | `message_end`（首 token，任意） |
+| `sec.message.ttfr_ms` | histogram | — | `message_end`（首正文 token） |
 | `sec.tool.calls` | counter | tool, is_error | `tool_execution_end` |
 | `sec.retrieval.latency_ms` | histogram | source, status | `retrieve_completed` |
 | `sec.retrieval.results` | histogram | source | `retrieve_completed` |
@@ -81,8 +81,8 @@ sec.llm.tokens{kind="chat",type="cache_read"} 896
 sec.llm.tokens{kind="chat",type="input"} 1981
 sec.llm.tokens{kind="chat",type="output"} 175
 sec.loop.turns{stop_reason="stop"} 1
-sec.message.ttfr_ms count=2 avg=981.0 p50=1000 p90=1900
-sec.message.ttft_ms count=1 avg=1257.2 p50=1500 p90=1900
+sec.message.ttft_ms count=2 avg=981.0 p50=1000 p90=1900
+sec.message.ttfr_ms count=1 avg=1257.2 p50=1500 p90=1900
 sec.tool.calls{is_error="false",tool="ls"} 1
 ```
 
