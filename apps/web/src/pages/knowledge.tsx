@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api/client";
-import type { CorpusOut, SearchHitOut } from "../api/types";
+import type { ChunkOut, CorpusOut, DocumentOut, SearchHitOut } from "../api/types";
 import { Panel } from "../components/Panel";
 import { IconButton } from "../components/IconButton";
 
@@ -16,6 +16,11 @@ export function KnowledgePage() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHitOut[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // 预览：点语料库 → 文档列表 → 点文档 → 分块
+  const [docs, setDocs] = useState<DocumentOut[]>([]);
+  const [activeCorpus, setActiveCorpus] = useState<string | null>(null);
+  const [chunks, setChunks] = useState<ChunkOut[]>([]);
+  const [activeDoc, setActiveDoc] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -88,20 +93,87 @@ export function KnowledgePage() {
             </thead>
             <tbody>
               {corpora.map((item) => (
-                <tr key={item.corpus}>
+                <tr
+                  key={item.corpus}
+                  className={
+                    activeCorpus === item.corpus ? "clickable active-row" : "clickable"
+                  }
+                  onClick={async () => {
+                    setActiveDoc(null);
+                    setChunks([]);
+                    setActiveCorpus(item.corpus);
+                    setDocs((await api.listDocuments(item.corpus)).items);
+                  }}
+                >
                   <td>
                     <code>{item.corpus}</code>
                   </td>
                   <td>{item.documents}</td>
                   <td>{item.chunks}</td>
                   <td>{new Date(item.updated_at * 1000).toLocaleString()}</td>
-                  <td />
+                  <td className="menu-hint">点开看文档 →</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </section>
+
+      {activeCorpus && (
+        <section>
+          <h3>
+            预览 · <code>{activeCorpus}</code>
+          </h3>
+          {docs.length === 0 && <p className="panel-hint">这个语料库下还没有文档。</p>}
+          <ul className="memory-list">
+            {docs.map((doc) => (
+              <li key={doc.document_id}>
+                <div className="memory-head">
+                  <button
+                    type="button"
+                    className="btn btn-link"
+                    onClick={async () => {
+                      setActiveDoc(doc.document_id);
+                      setChunks((await api.listChunks(doc.document_id)).items);
+                    }}
+                  >
+                    <code>{doc.document_id}</code>
+                  </button>
+                  <span className="tag">{doc.chunks} 块</span>
+                  <span className="tag ok">{doc.version}</span>
+                  <span className="tag">{doc.scope}</span>
+                  <span className="spacer" />
+                  <time>{new Date(doc.updated_at * 1000).toLocaleString()}</time>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={async () => {
+                      await api.deleteDocument(doc.document_id);
+                      setActiveCorpus(null);
+                      setDocs([]);
+                      setChunks([]);
+                      await reload();
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+                {activeDoc === doc.document_id && (
+                  <ol className="chunk-list">
+                    {chunks.map((chunk, index) => (
+                      <li key={chunk.id || index}>
+                        <span className="chunk-index">#{index + 1}</span>
+                        {chunk.locator && <span className="tag">{chunk.locator}</span>}
+                        <p>{chunk.content}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section>
         <h3>录入文档</h3>

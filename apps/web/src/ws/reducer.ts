@@ -14,6 +14,7 @@
  */
 
 import type {
+  GuardrailHit,
   MessageOut,
   PendingApproval,
   ProcessStep,
@@ -29,6 +30,8 @@ export interface StreamBuffer {
   reasoning: string;
   startedAt: number;
   handoffs: { from: string; to: string }[];
+  /** 这段回复期间触发的护栏（`guardrail` 帧）。 */
+  guardrails: GuardrailHit[];
 }
 
 export interface ChatState {
@@ -36,14 +39,39 @@ export interface ChatState {
   entries: MessageOut[];
   /** 刚提交、还没被服务端确认的用户消息（乐观渲染）。
    *
-   * **是数组**：steer / followup 可以在同一轮里追加多条。 */
-  pendingUsers: MessageOut[];
+   * **是数组**：steer / followup 可以在同一轮里追加多条。
+   * `atIndex` = 提交那一刻的 `entries.length` —— 渲染时按它插，
+   * 否则会追加到末尾、**跑到它触发的 assistant 之后**（实测：流式中一瞬
+   * 「处理过程」出现在用户输入上方）。 */
+  pendingUsers: (MessageOut & { atIndex: number; baselineUsers: number })[];
   /** 正在生成的那条 */
   streaming: StreamBuffer | null;
   /** 待审批（`approval_required` 帧） */
   pending: PendingApproval[];
   /** 最近一次 `run_end` 的错误 */
   error: string | null;
+  /** 正文出完后还在整理记忆（`memory` 帧）。
+   *
+   * **不能挂 `streaming`**：`message_end` 已经把 buffer 压成 entry 并清空了，
+   * 那时再收到 memory 帧会凭空多出一个空 assistant 行。
+   *
+   * `stage` 用来区分两个阶段：`running`（正在调模型抽取）→ `settling`
+   * （抽取完了，run 还在收尾）。不区分的话那个十几秒的窗口会显示「思考中…」。
+   */
+  memory: { target: string; turns: number; stage: "running" | "settling" } | null;
+}
+
+/** `stop_reason` → 给用户看的一句话（`stop` 正常结束返回 null）。 */
+function stopNotice(reason: string | undefined | null): string | null {
+  if (!reason || reason === "stop") return null;
+  if (reason === "max_steps") {
+    return "已达到最大步数，回答没有写完。可以调大 agent 的 max_steps，或把任务拆小一点。";
+  }
+  if (reason === "blocked") return "这条消息被护栏拦下了。";
+  if (reason === "refrain") return "护栏判定不该回答这条消息。";
+  if (reason === "cancelled" || reason === "cancel") return null; // 用户自己停的
+  if (reason === "tool_use") return "模型停在工具调用上，没有产出最终回答。";
+  return `run 以 ${reason} 结束`;
 }
 
 export const emptyChat: ChatState = {
@@ -52,10 +80,17 @@ export const emptyChat: ChatState = {
   streaming: null,
   pending: [],
   error: null,
+  memory: null,
 };
 
 export type ChatAction =
-  | { kind: "hydrate"; entries: MessageOut[]; pending: PendingApproval[] }
+  | {
+      kind: "hydrate";
+      entries: MessageOut[];
+      pending: PendingApproval[];
+      /** `true` = 保留 REST 里还没出现的那条用户消息（`reload()` 用）。 */
+      keepPending?: boolean;
+    }
   | { kind: "frame"; frame: ServerFrame }
   /** 提交时立刻把用户消息画出来，别等 REST 回来 */
   | { kind: "optimisticUser"; text: string }
@@ -69,6 +104,7 @@ function newBuffer(runId: string): StreamBuffer {
     reasoning: "",
     startedAt: Date.now(),
     handoffs: [],
+    guardrails: [],
   };
 }
 
@@ -81,6 +117,7 @@ function flushReasoning(buffer: StreamBuffer): StreamBuffer {
     detail: "",
     tool_use_id: null,
     is_error: false,
+    running: false,
   };
   return { ...buffer, steps: [...buffer.steps, step], reasoning: "" };
 }
@@ -100,6 +137,7 @@ function flushBuffer(
     text: settled.text,
     timestamp: (timestamp ?? Date.now()) / 1000,
     process: settled.steps,
+    guardrails: settled.guardrails,
     duration_ms: durationMs ?? Date.now() - settled.startedAt,
   };
   return message;
@@ -107,15 +145,35 @@ function flushBuffer(
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.kind) {
-    case "hydrate":
+    case "hydrate": {
+      // **不能无条件清空**：`POST /messages` 一返回 run 就在后台跑，而
+      // `GET /sessions/{id}` 那一刻可能还看不到刚发的 user 消息（写入和 run
+      // 启动是异步的）。全清会让用户消息在整个流式期间从界面上消失（实测）。
+      //
+      // **也不能按正文对账**：`input` 挂载点的护栏会把用户输入 `fix` 掉
+      // （「这里有违禁词」→「这里有***」），改后的文本永远匹配不上原文 →
+      // 乐观副本撤不掉，界面上同一条消息出现两遍（原文 + 改后）。
+      //
+      // 用**基线增量**：每条乐观消息记了自己提交时 entries 里有几条 user，
+      // REST 里 user 数超过该基线 = 它已落库 → 撤掉；否则保留。
+      const userCount = action.entries.filter((m) => m.role === "user").length;
+      const kept = action.keepPending
+        ? state.pendingUsers.filter((item) => userCount <= (item.baselineUsers ?? 0))
+        : [];
       return {
         ...state,
         entries: action.entries,
         pending: action.pending,
+        pendingUsers: kept,
+        // **切换会话时必须丢掉上一个会话的流式 buffer**：`ChatPage` 在
+        // `/chat/:id` 之间是同一个组件，`streaming` 留着的话顶栏会一直显示
+        // 「生成中」——用户以为「所有会话都在生成」（实测反馈）。
+        // 同一会话的 `run_end` 后 `reload()` 里 `streaming` 本来就是 null，无副作用。
+        streaming: null,
+        memory: null,
         error: null,
-        // REST 已经包含这些消息 → 乐观副本全部撤掉
-        pendingUsers: [],
       };
+    }
 
     case "optimisticUser":
       return {
@@ -129,6 +187,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             text: action.text,
             timestamp: Date.now() / 1000,
             process: [],
+            // **记下提交那一刻的 entries 长度**：它是「这条用户消息该插在哪」。
+            // 流式期间 `entries` 只会在末尾追加 assistant（message_end），
+            // 所以按这个下标插就能保证「用户消息永远在它触发的回复之前」。
+            atIndex: state.entries.length,
+            // **对账基线**：提交时 entries 里已经有几条 user。REST 带回来的
+            // user 数超过这个基线 = 本轮那条已经落库了 → 撤掉乐观副本。
+            // 用绝对条数会误伤：上一轮 1 条 user 时，本轮乐观副本会被当成
+            // 「已确认」直接切掉（实测：用户输入整段不显示，AI 就开跑了）。
+            baselineUsers: state.entries.filter((m) => m.role === "user").length,
           },
         ],
         error: null,
@@ -196,6 +263,7 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
               detail,
               tool_use_id: frame.tool_use_id,
               is_error: false,
+              running: true,
             },
           ],
         },
@@ -203,6 +271,7 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
     }
 
     case "tool_end": {
+      // 结果到了 → 这一条不再是「执行中」
       const buffer = state.streaming;
       if (!buffer || buffer.runId !== frame.run_id) return state;
       const steps = [...buffer.steps];
@@ -216,9 +285,75 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
           ...target,
           detail: [target.detail, frame.preview].filter(Boolean).join(" → "),
           is_error: frame.is_error,
+          running: false,
         };
       }
       return { ...state, streaming: { ...buffer, steps } };
+    }
+
+    case "memory": {
+      // `done` / `failed` 之后就不再显示，只留 `start` 那段时间
+      // `done` / `failed` 之后**不清空，降级成 settling** —— 那时 run 还要
+      // 走收尾（flush / 状态改回 idle），这十几秒不该显示「思考中…」。
+      return {
+        ...state,
+        memory:
+          frame.stage === "start"
+            ? { target: frame.target, turns: frame.turns, stage: "running" }
+            : { target: frame.target, turns: frame.turns, stage: "settling" },
+      };
+    }
+
+    case "guardrail": {
+      // **用户输入被 `fix` 改写时，就地换掉待确认气泡**：
+      // 用户提交完立刻看到「实际发给模型的是什么」，不用等 run_end 再拉 DB。
+      if (frame.on === "input" && frame.changed && frame.text) {
+        const users = [...state.pendingUsers];
+        const lastIndex = users.length - 1;
+        if (lastIndex >= 0) {
+          const target = users[lastIndex];
+          if (target) {
+            users[lastIndex] = { ...target, text: frame.text };
+          }
+        }
+        const buffer = state.streaming ?? newBuffer(frame.run_id);
+        return {
+          ...state,
+          pendingUsers: users,
+          streaming: {
+            ...buffer,
+            guardrails: [
+              ...buffer.guardrails,
+              {
+                validator: frame.validator,
+                on: frame.on ?? "",
+                action: frame.action,
+                reason: frame.reason,
+                changed: frame.changed,
+                instance_id: frame.instance_id ?? "",
+              },
+            ],
+          },
+        };
+      }
+      const buffer = state.streaming ?? newBuffer(frame.run_id);
+      if (buffer.runId !== frame.run_id) return state;
+      return {
+        ...state,
+        streaming: {
+          ...buffer,
+          guardrails: [
+            ...buffer.guardrails,
+            {
+              validator: frame.validator,
+              on: frame.on,
+              action: frame.action,
+              reason: frame.reason,
+              changed: frame.changed,
+            },
+          ],
+        },
+      };
     }
 
     case "handoff": {
@@ -264,7 +399,13 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
           frame.duration_ms ?? null,
         ),
         streaming: null,
-        error: frame.error ?? null,
+        // 记忆整理提示要收掉：`memory done` 帧可能比 `run_end` 早/晚到，
+        // 这里兜底清一次，否则状态条会一直挂着（实测：第二轮结束还在转）
+        memory: null,
+        pendingUsers: [],
+        // **正常结束的几种「没答完」**要显式说 —— 否则用户只看到模型突然
+        // 不说话了（实测：「max_steps」时整轮没有任何提示）
+        error: frame.error ?? stopNotice(frame.stop_reason),
       };
     }
 

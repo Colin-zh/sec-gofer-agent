@@ -4,7 +4,12 @@ import type {
   AgentDetail,
   AgentSummary,
   ApprovalRule,
+  ChunkOut,
   CommandOut,
+  DocumentOut,
+  GuardrailOut,
+  GuardrailSpec,
+  UserOut,
   CorpusOut,
   FeedbackOut,
   McpServer,
@@ -16,6 +21,11 @@ import type {
   SessionSummary,
   ToolOut,
   TraceDetail,
+  TraceFacets,
+  TraceQuery,
+  ScoreOut,
+  CommentOut,
+  TraceStats,
   TraceOut,
 } from "./types";
 
@@ -45,7 +55,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-Sec-User": currentUser(),
+      // `fetch` 的 header 只能是 ISO-8859-1：非 ASCII 的 user id（如中文名）会
+      // 让 fetch 直接抛 `TypeError`（实测）。这里 `encodeURIComponent`，server
+      // 侧 `current_user` 再 `unquote` 还原 —— 和 WS 的 `?user=` 保持一致。
+      "X-Sec-User": encodeURIComponent(currentUser()),
       ...init.headers,
     },
   });
@@ -197,10 +210,117 @@ export const api = {
 
   listCommands: () => request<{ items: CommandOut[] }>("/commands"),
 
-  listTraces: (sessionId?: string) =>
-    request<{ items: TraceOut[] }>(
-      `/traces${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`,
+  listGuardrails: () => request<{ items: GuardrailOut[] }>("/guardrails"),
+  /** `id` 是**实例 id**（`BanList@1`），不是 validator 名 —— 同一个 validator
+   *  可以有多条实例（挂不同事件 / 配不同参数）。 */
+  patchGuardrail: (
+    id: string,
+    body: {
+      enabled?: boolean;
+      values?: Record<string, unknown>;
+      on?: string[];
+      on_fail?: string;
+    },
+  ) =>
+    request<GuardrailOut>(`/guardrails/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  /** 可新建的 validator 清单（「+ 新建护栏」选择器用）。 */
+  listGuardrailSpecs: () =>
+    request<{ items: GuardrailSpec[] }>("/guardrails/specs"),
+  /** 给同一个 validator 再加一个实例。 */
+  createGuardrail: (validator: string) =>
+    request<GuardrailOut>("/guardrails", {
+      method: "POST",
+      body: JSON.stringify({ validator }),
+    }),
+  deleteGuardrail: (id: string) =>
+    request<void>(`/guardrails/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listUsers: () => request<{ items: UserOut[] }>("/users"),
+  deleteUser: (userId: string) =>
+    request<{ user_id: string; sessions: number; memories: number; documents: number }>(
+      `/users/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
     ),
+
+  listDocuments: (corpus?: string) =>
+    request<{ items: DocumentOut[] }>(
+      `/knowledge/documents${corpus ? `?corpus=${encodeURIComponent(corpus)}` : ""}`,
+    ),
+  listChunks: (documentId: string) =>
+    request<{ document_id: string; items: ChunkOut[] }>(
+      `/knowledge/documents/${documentId}/chunks`,
+    ),
+
+  listTraces: (query: TraceQuery = {}) => {
+    const search = new URLSearchParams();
+    if (query.sessionId) search.set("session_id", query.sessionId);
+    if (query.userId) search.set("user_id", query.userId);
+    if (query.status) search.set("status", query.status);
+    if (query.since) search.set("since", String(query.since));
+    search.set("limit", String(query.limit ?? 50));
+    return request<{ items: TraceOut[] }>(`/traces?${search.toString()}`);
+  },
+  /** 顶部 5 个统计卡 */
+  traceStats: (query: { userId?: string; since?: number; sessionId?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (query.userId) search.set("user_id", query.userId);
+    if (query.since) search.set("since", String(query.since));
+    if (query.sessionId) search.set("session_id", query.sessionId);
+    return request<TraceStats>(`/traces/stats?${search.toString()}`);
+  },
+  /** 筛选下拉：出现过 trace 的用户 */
+  traceUsers: () => request<{ items: string[] }>("/traces/users"),
+  /** 打分（NUMERIC / BOOLEAN / CATEGORICAL） */
+  listScores: (query: { traceId?: string; spanId?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (query.traceId) search.set("trace_id", query.traceId);
+    if (query.spanId) search.set("span_id", query.spanId);
+    return request<{ items: ScoreOut[] }>(`/scores?${search.toString()}`);
+  },
+  createScore: (body: {
+    trace_id: string;
+    span_id?: string | null;
+    name: string;
+    data_type: string;
+    value?: number | null;
+    string_value?: string | null;
+    comment?: string;
+  }) =>
+    request<ScoreOut>("/scores", { method: "POST", body: JSON.stringify(body) }),
+  deleteScore: (id: string) =>
+    request<void>(`/scores/${id}`, { method: "DELETE" }),
+
+  listComments: (query: { traceId?: string; spanId?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (query.traceId) search.set("trace_id", query.traceId);
+    if (query.spanId) search.set("span_id", query.spanId);
+    return request<{ items: CommentOut[] }>(`/comments?${search.toString()}`);
+  },
+  createComment: (body: { trace_id: string; span_id?: string | null; text: string }) =>
+    request<CommentOut>("/comments", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteComment: (id: string) =>
+    request<void>(`/comments/${id}`, { method: "DELETE" }),
+
+  /** 筛选面板：每组选项 + 命中计数 */
+  traceFacets: (query: { since?: number } = {}) =>
+    request<TraceFacets>(
+      `/traces/facets${query.since ? `?since=${query.since}` : ""}`,
+    ),
+  /** 中栏顶部柱状图 */
+  traceHistogram: (query: { since?: number; buckets?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (query.since) search.set("since", String(query.since));
+    search.set("buckets", String(query.buckets ?? 24));
+    return request<{ items: { start: number; count: number }[] }>(
+      `/traces/histogram?${search.toString()}`,
+    );
+  },
   getTrace: (id: string) => request<TraceDetail>(`/traces/${id}`),
   deleteTrace: (id: string) =>
     request<void>(`/traces/${id}`, { method: "DELETE" }),

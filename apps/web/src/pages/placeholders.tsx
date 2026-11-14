@@ -59,7 +59,7 @@ export function MemoryPage() {
 export function ToolsPage() {
   return (
     <PlaceholderPage
-      title="扩展能力"
+      title="智能体组件"
       icon="components"
       source="GET /api/tools · /api/mcp/servers（P2）"
       desktop="tool_page.py"

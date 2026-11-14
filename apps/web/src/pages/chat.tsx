@@ -27,10 +27,10 @@ import { MessageList } from "../components/MessageList";
 import { SessionSocket } from "../ws/connection";
 import { statusLabel } from "../ui/labels";
 import { useLayout } from "../ui/layout";
-import { SessionChips } from "../components/SessionChips";
+import { SessionChips, type DraftConfig } from "../components/SessionChips";
 import { copyText } from "../ui/clipboard";
 import { rememberSession } from "../ui/last_session";
-import { chatReducer, emptyChat } from "../ws/reducer";
+import { chatReducer, emptyChat, type StreamBuffer } from "../ws/reducer";
 
 /** 发送方式（对齐 desktop 的三个修饰键组合）。 */
 export type SendMode = "replace" | "steer" | "followup";
@@ -87,6 +87,42 @@ interface FeedbackEntry {
   marked: boolean;
 }
 
+/** 一行「当前状态」，贴在 composer 上方（sticky）。**没有就完全不占位**。 */
+function RunStatus({
+  memory,
+  streaming,
+}: {
+  memory: { target: string; turns: number; stage: "running" | "settling" } | null;
+  streaming: StreamBuffer | null;
+}) {
+  const text = statusText(memory, streaming);
+  if (!text) return null;
+  return (
+    <div className="run-status">
+      <span className="memory-spinner" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+/** 优先「整理记忆」→「调工具」→「思考中」；正文在流就不打扰。 */
+function statusText(
+  memory: { target: string; turns: number; stage: "running" | "settling" } | null,
+  streaming: StreamBuffer | null,
+): string | null {
+  if (memory) {
+    if (memory.stage === "settling") return "正在收尾…";
+    const label = memory.target === "procedural" ? "技能" : "事实";
+    const count = memory.turns > 0 ? ` ${memory.turns} 轮` : "";
+    return `正在整理${label}记忆${count}…`;
+  }
+  if (!streaming) return null;
+  const last = streaming.steps.at(-1);
+  if (last?.kind === "tool" && last.running) return `正在调用 ${last.label}…`;
+  if (!streaming.text.trim()) return "思考中…";
+  return null;
+}
+
 export function ChatPage() {
   const { sessionId = "" } = useParams();
   /** `/chat/new` = 草稿：**不建会话**，第一次提交时才落库。 */
@@ -104,8 +140,13 @@ export function ChatPage() {
   // entry_id → { rating, marked }。两个维度分开存：只标记不该清掉赞踩。
   const [feedback, setFeedback] = useState<Record<string, FeedbackEntry>>({});
   const [busy, setBusy] = useState(false);
+  //: `busy` 的**同步**版本。`useState` 在同一个事件循环里读到的还是旧值，
+  //: 快速双击「发送」/「重新生成」会各起一个 run（实测：2 次输入产生 4 个 run）。
+  const busyRef = useRef(false);
   /** 下拉里选中的发送模式（desktop 的 `_send_mode`） */
   const [sendMode, setSendMode] = useState<SendMode>("replace");
+  /** 草稿态下改的会话级配置（agent / 记忆 / 知识），建会话时一次性 PATCH */
+  const [draftConfig, setDraftConfig] = useState<DraftConfig>({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const socketRef = useRef<SessionSocket | null>(null);
@@ -130,12 +171,25 @@ export function ChatPage() {
   }, []);
 
   const reload = useCallback(async () => {
-    const body = await api.getSession(sessionId);
+    let body: SessionDetail;
+    try {
+      body = await api.getSession(sessionId);
+    } catch (error) {
+      // 会话不存在 = 删掉了 / 不属于当前用户（切换用户后 URL 还停在旧会话）
+      // → 落回新对话，而不是把红字报错糊在页面上
+      if (String(error).includes("session not found")) {
+        navigate("/chat/new", { replace: true });
+        return;
+      }
+      throw error;
+    }
     setDetail(body);
     dispatch({
       kind: "hydrate",
       entries: body.messages,
       pending: body.pending_approval,
+      // REST 里还没有的那条用户消息要留着，否则流式期间它整段消失
+      keepPending: true,
     });
     const ratings = await api.listFeedback(sessionId);
     const saved: Record<string, FeedbackEntry> = {};
@@ -183,6 +237,39 @@ export function ChatPage() {
     };
   }, [sessionId, isDraft, reload, notifySessions]);
 
+  /**
+   * 斜杠命令。**和 desktop 一样：命令是前端行为**，server 端没有执行器。
+   *
+   * 返回 `true` 表示「已消费掉这次输入」，不再当普通消息发出去。
+   */
+  const runCommand = useCallback(
+    (text: string): boolean => {
+      const [head, ...rest] = text.trim().split(/\s+/);
+      const arg = rest.join(" ").trim();
+      switch (head) {
+        case "/new":
+          navigate("/chat/new");
+          return true;
+        case "/stop":
+          socketRef.current?.send({ type: "cancel" });
+          return true;
+        case "/help":
+          navigate("/commands");
+          return true;
+        case "/steer":
+        case "/followup":
+          if (arg) {
+            setSendMode(head === "/steer" ? "steer" : "followup");
+            setInput(arg);
+          }
+          return true;
+        default:
+          return false;
+      }
+    },
+    [navigate],
+  );
+
   const send = useCallback(
     async (mode: SendMode = "replace") => {
       const text = input.trim();
@@ -191,7 +278,14 @@ export function ChatPage() {
       //   空闲时 → server 投递失败，自动起一个新 run（行为同 replace）
       // 之前这里写成 `steering ? mode : "replace"`，导致空闲时选「引导/追加」
       // 请求体里全是 `replace` —— 用户看到的「选了没生效」就是这个。
-      if (!text || busy) return;
+      if (!text) return;
+      // 斜杠命令优先：它是前端行为，不该变成一条普通消息
+      if (text.startsWith("/") && runCommand(text)) {
+        setInput("");
+        return;
+      }
+      if (busyRef.current) return;
+      busyRef.current = true;
       setBusy(true);
       setInput("");
       // 立刻画出来 —— 别让用户对着空输入框等 REST 往返
@@ -202,6 +296,12 @@ export function ChatPage() {
           // **新建会话只在第一次提交时发生**：否则每点一次「新对话」就在侧栏
           // 留一条空记录（用户实测抱怨过）。
           const { id } = await api.createSession();
+          // 草稿态改过的配置（比如关掉记忆）在建完会话后补一次 PATCH ——
+          // 之前草稿态点了没反应，只能建完会话再关（实测反馈）。
+          if (Object.keys(draftConfig).length > 0) {
+            await api.patchSession(id, draftConfig);
+            setDraftConfig({});
+          }
           notifySessions();
           await api.sendMessage(id, text, "replace");
           navigate(`/chat/${id}`, { replace: true });
@@ -217,10 +317,11 @@ export function ChatPage() {
           frame: { type: "error", message: String(error) },
         });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     },
-    [input, busy, isDraft, navigate, notifySessions, sessionId],
+    [input, isDraft, navigate, notifySessions, sessionId],
   );
 
   const patch = useCallback(
@@ -265,6 +366,10 @@ export function ChatPage() {
   /** 重新生成：服务端把 leaf 指回这条之前的 user 消息再跑。 */
   const retry = useCallback(
     async (entryId: string) => {
+      // **重新生成会起一个新 run，但不写新的 user 消息** —— 之前这里没有
+      // 任何防护，连点两下就是两个 run（用户看到「2 次输入 4 个 run」）。
+      if (busyRef.current) return;
+      busyRef.current = true;
       setBusy(true);
       try {
         await api.retryMessage(sessionId, entryId);
@@ -274,6 +379,7 @@ export function ChatPage() {
           frame: { type: "error", message: String(error) },
         });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     },
@@ -450,15 +556,9 @@ export function ChatPage() {
 
         <span className="spacer" />
 
-        {state.streaming && (
-          <IconButton
-            icon="stop"
-            label="停止"
-            title="停止生成"
-            onClick={() => socketRef.current?.send({ type: "cancel" })}
-          />
-        )}
-        {/* 最右：执行 Trace（desktop 的 `_trace_button`） */}
+        {/* 右上角只留 trace。**停止在输入栏**：发送按钮在「正在跑且输入框为空」
+            时就地变成「停止」（对齐 desktop 的 `_update_send_button`）——
+            两个口子都能取消，用户会不知道点哪个。 */}
         <IconButton
           icon="trace"
           title="观测 · 查看执行 Trace"
@@ -507,6 +607,10 @@ export function ChatPage() {
         onCopy={(text) => void doCopy(text)}
       />
 
+      {/* 当前在干什么：**固定**在输入框上方。
+          之前只在消息列表里显示，用户往上/往下滚就看不见了（实测抱怨） */}
+      <RunStatus memory={state.memory} streaming={state.streaming} />
+
       {state.pending.map((pending) => (
         <ApprovalCard
           key={pending.tool_use_id}
@@ -543,7 +647,11 @@ export function ChatPage() {
 
         <div className="composer-toolbar">
           {/* agent / 记忆 / 知识：都是**会话级**配置，改一次整轮生效 */}
-          <SessionChips detail={detail} onChanged={() => void reload()} />
+          <SessionChips
+            detail={detail}
+            onChanged={() => void reload()}
+            onDraftChange={setDraftConfig}
+          />
           <button
             type="button"
             className="composer-chip"

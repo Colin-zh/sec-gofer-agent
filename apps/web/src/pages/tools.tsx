@@ -1,4 +1,4 @@
-/** 扩展能力：智能体 / 工具 / MCP 三个分类。 */
+/** 智能体组件：智能体 / 工具 / MCP 三个分类。 */
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -7,7 +7,103 @@ import type { AgentSummary, McpServer, ToolOut } from "../api/types";
 import { Panel } from "../components/Panel";
 import { IconButton } from "../components/IconButton";
 
-type Tab = "agents" | "tools" | "mcp";
+type Tab = "agents" | "prompts" | "tools" | "mcp" | "skills";
+
+const TABS: Tab[] = ["agents", "prompts", "tools", "mcp", "skills"];
+const TAB_LABEL: Record<Tab, string> = {
+  agents: "智能体",
+  prompts: "提示词库",
+  tools: "工具",
+  mcp: "MCP",
+  skills: "技能",
+};
+
+/** tab 上的计数：提示词 = 有非空 instructions 的 agent 数；技能 = 去重后的技能数。 */
+function countOf(
+  key: Tab,
+  agents: AgentSummary[],
+  tools: ToolOut[],
+  mcp: McpServer[],
+): number {
+  if (key === "agents") return agents.length;
+  if (key === "tools") return tools.length;
+  if (key === "mcp") return mcp.length;
+  if (key === "prompts") {
+    return agents.filter((agent) => agent.instructions.trim()).length;
+  }
+  return new Set(agents.flatMap((agent) => agent.skills.map((s) => s.alias))).size;
+}
+
+/** 提示词库：每个 agent 的系统提示词（harness 的 `instructions`）。 */
+function PromptLibrary({ agents }: { agents: AgentSummary[] }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const items = agents.filter((agent) => agent.instructions.trim());
+  if (items.length === 0) {
+    return <p className="panel-hint">还没有任何 agent 配置系统提示词。</p>;
+  }
+  return (
+    <div className="prompt-list">
+      {items.map((agent) => (
+        <article key={agent.id} className="card prompt-card">
+          <header>
+            <h3>{agent.name}</h3>
+            <span className="tag">{agent.instructions.length} 字</span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setOpenId(openId === agent.id ? null : agent.id)}
+            >
+              {openId === agent.id ? "收起" : "查看全文"}
+            </button>
+          </header>
+          <p className="card-meta">{agent.description}</p>
+          <pre className={`prompt-preview ${openId === agent.id ? "expanded" : ""}`}>
+            {agent.instructions}
+          </pre>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+/** 技能库：各 agent 绑定的技能（同一个技能可能被多个 agent 用）。 */
+function SkillLibrary({ agents }: { agents: AgentSummary[] }) {
+  const rows = agents.flatMap((agent) =>
+    agent.skills.map((skill) => ({ agent: agent.name, ...skill })),
+  );
+  if (rows.length === 0) {
+    return (
+      <p className="panel-hint">
+        还没有绑定技能。在 agent 的 <code>agent.yaml</code> 里写 <code>skills:</code>。
+      </p>
+    );
+  }
+  return (
+    <table className="table">
+      <thead>
+        <tr>
+          <th>技能</th>
+          <th>别名</th>
+          <th>来源</th>
+          <th>所属智能体</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, index) => (
+          <tr key={`${row.agent}-${row.alias}-${index}`}>
+            <td>
+              <code>{row.alias}</code>
+            </td>
+            <td className="muted">{row.kind}</td>
+            <td className="muted">{row.target || "—"}</td>
+            <td>{row.agent}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 export function ToolsPage() {
   const [tab, setTab] = useState<Tab>("agents");
@@ -62,9 +158,9 @@ export function ToolsPage() {
 
   return (
     <Panel
-      title="扩展能力"
+      title="智能体组件"
       icon="components"
-      subtitle="智能体来自 harness 目录；工具 = 内置 + 已连接的 MCP"
+      subtitle="智能体 / 提示词 / 技能都来自 harness 目录；工具 = 内置 + 已连接的 MCP"
       actions={
         <IconButton
           icon="reload"
@@ -74,18 +170,14 @@ export function ToolsPage() {
       }
     >
       <div className="tabs">
-        {(["agents", "tools", "mcp"] as Tab[]).map((key) => (
+        {TABS.map((key) => (
           <button
             key={key}
             type="button"
             className={tab === key ? "active" : ""}
             onClick={() => setTab(key)}
           >
-            {key === "agents"
-              ? `智能体 ${agents.length}`
-              : key === "tools"
-                ? `工具 ${tools.length}`
-                : `MCP ${mcp.length}`}
+            {TAB_LABEL[key]} {countOf(key, agents, tools, mcp)}
           </button>
         ))}
       </div>
@@ -105,29 +197,95 @@ export function ToolsPage() {
             </p>
           )}
           <div className="card-grid">
-            {agents.map((agent) => (
-              <article key={agent.id} className="card">
-                <h3>{agent.name}</h3>
-                <p className="card-desc">
-                  {agent.description || "（没有描述）"}
-                </p>
-                <dl className="card-meta">
-                  <div>
-                    <dt>工具</dt>
-                    <dd>{agent.tools.length}</dd>
-                  </div>
-                  <div>
-                    <dt>技能</dt>
-                    <dd>{agent.skills.length}</dd>
-                  </div>
-                  <div>
-                    <dt>max_steps</dt>
-                    <dd>{agent.runtime.max_steps ?? "继承"}</dd>
-                  </div>
-                </dl>
-                <code className="card-path">{agent.root}</code>
-              </article>
-            ))}
+            {agents.map((agent) => {
+              // 「委派」= `tools` 里的 `ref: agent:`（调完回来，父汇总）；
+              // 「交接」= `handoffs`（控制权转给子，不回来）。两者都是引用别的 agent，
+              // 但控制权归属不同——UI 上必须分开，否则用户以为可以收尾子结果。
+              const links = [
+                ...agent.tools
+                  .filter((t) => t.kind === "agent")
+                  .map((t) => ({ ...t, mode: "委派" })),
+                ...agent.handoffs.map((t) => ({ ...t, mode: "交接" })),
+              ];
+              const delegatedBy = agents
+                .filter(
+                  (other) =>
+                    other.tools.some(
+                      (t) => t.kind === "agent" && t.target === `agent:${agent.name}`,
+                    ) ||
+                    other.handoffs.some((h) => h.target === `agent:${agent.name}`),
+                )
+                .map((other) => other.name);
+              const toolCount = agent.tools.filter((t) => t.kind !== "agent").length;
+              return (
+                <article key={agent.id} className="card">
+                  <h3>
+                    {agent.name}
+                    {agent.as_subagent && (
+                      <span
+                        className="badge agent-card-badge"
+                        title={`可以被别的 agent 用 ref: agent:${agent.name} 引用${
+                          agent.as_subagent.read_only ? "（声明只读，父可并行）" : ""
+                        }`}
+                      >
+                        可被委派
+                        {agent.as_subagent.read_only ? " · 只读" : ""}
+                        {agent.as_subagent.max_turns
+                          ? ` · ≤${agent.as_subagent.max_turns} 步`
+                          : ""}
+                      </span>
+                    )}
+                  </h3>
+                  <p className="card-desc">
+                    {agent.description || "（没有描述）"}
+                  </p>
+                  <dl className="card-meta">
+                    <div>
+                      <dt>工具</dt>
+                      <dd>{toolCount}</dd>
+                    </div>
+                    <div>
+                      <dt>技能</dt>
+                      <dd>{agent.skills.length}</dd>
+                    </div>
+                    <div>
+                      <dt>max_steps</dt>
+                      <dd>{agent.runtime.max_steps ?? "继承"}</dd>
+                    </div>
+                  </dl>
+                  {/* 委派 / 交接关系：这是「多 agent」在 UI 上唯一要看得见的东西 */}
+                  {links.length > 0 && (
+                    <ul className="agent-links">
+                      {links.map((t) => (
+                        <li key={`${t.mode}-${t.alias}`}>
+                          <span className="agent-links-kind">{t.mode}</span>
+                          <code>{t.alias}</code>
+                          <span className="agent-links-arrow">→</span>
+                          <code>{t.target.replace(/^agent:/, "")}</code>
+                          {t.read_only && (
+                            <span className="badge badge-quiet">并行</span>
+                          )}
+                          {t.description && (
+                            <span className="agent-links-desc">{t.description}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {delegatedBy.length > 0 && (
+                    <ul className="agent-links">
+                      <li>
+                        <span className="agent-links-kind">被委派</span>
+                        {delegatedBy.map((n) => (
+                          <code key={n}>{n}</code>
+                        ))}
+                      </li>
+                    </ul>
+                  )}
+                  <code className="card-path">{agent.root}</code>
+                </article>
+              );
+            })}
           </div>
         </>
       )}
@@ -172,6 +330,10 @@ export function ToolsPage() {
           </tbody>
         </table>
       )}
+
+      {tab === "prompts" && <PromptLibrary agents={agents} />}
+
+      {tab === "skills" && <SkillLibrary agents={agents} />}
 
       {tab === "mcp" && (
         <>

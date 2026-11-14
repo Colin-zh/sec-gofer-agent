@@ -5,8 +5,8 @@
  *   新对话
  *   快捷指令
  *   定时任务
- *   知识·记忆·产物（可展开）→ 知识管理 / 长期记忆
- *   扩展能力（可展开）→ 6 个分类
+ *   智能体组件（**不展开**，进去是整页 5 个 tab）
+ *   知识·记忆（可展开）→ 知识管理 / 长期记忆
  *   [最近会话] + 刷新
  *   搜索框
  *   会话列表
@@ -20,18 +20,9 @@ import { api } from "../api/client";
 import type { SessionSummary } from "../api/types";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { UserSwitcher } from "../components/UserSwitcher";
 import { statusLabel } from "../ui/labels";
 import { useLayout } from "../ui/layout";
-
-/** desktop 的 `TOOL_CATEGORIES`（tool_page.py） */
-const TOOL_CATEGORIES: { key: string; title: string }[] = [
-  { key: "agent", title: "智能体" },
-  { key: "prompt", title: "提示词库" },
-  { key: "tool", title: "工具" },
-  { key: "skill", title: "技能" },
-  { key: "mcp", title: "MCP" },
-  { key: "extension", title: "插件" },
-];
 
 export function SessionSidebar() {
   // ⚠️ **不能用 `useParams()`**：侧栏渲染在 `<Routes>` **外面**，那里没有路由上下文
@@ -43,7 +34,6 @@ export function SessionSidebar() {
   const [items, setItems] = useState<SessionSummary[]>([]);
   const [query, setQuery] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
 
   const reload = useCallback(async () => {
     setItems(await api.listSessions());
@@ -106,7 +96,13 @@ export function SessionSidebar() {
         定时任务
       </Link>
 
-      {/* ── 知识·记忆·产物（可展开，对齐 desktop）── */}
+      {/* ── 智能体组件（**不展开**：进去就是整页 5 个 tab）── */}
+      <Link className="side-action" to="/tools">
+        <Icon name="components" size={17} />
+        智能体组件
+      </Link>
+
+      {/* ── 知识·记忆（可展开）── */}
       <button
         type="button"
         className={`side-action expandable ${memoryOpen ? "open" : ""}`}
@@ -121,28 +117,6 @@ export function SessionSidebar() {
         <div className="side-group">
           <Link to="/knowledge">知识管理</Link>
           <Link to="/memory">长期记忆</Link>
-        </div>
-      )}
-
-      {/* ── 扩展能力（可展开）── */}
-      <button
-        type="button"
-        className={`side-action expandable ${toolsOpen ? "open" : ""}`}
-        aria-expanded={toolsOpen}
-        onClick={() => setToolsOpen((open) => !open)}
-      >
-        <Icon name="components" size={17} />
-        扩展能力
-        <Icon name="more" size={14} className={toolsOpen ? "rotated" : ""} />
-      </button>
-      {toolsOpen && (
-        <div className="side-group">
-          {TOOL_CATEGORIES.map((category) => (
-            <Link key={category.key} to={`/tools?kind=${category.key}`}>
-              {category.title}
-              <span className="group-count">—</span>
-            </Link>
-          ))}
         </div>
       )}
 
@@ -213,13 +187,14 @@ export function SessionSidebar() {
       {/* ── 底部：入口（desktop 是工作区路径 + ? 按钮）── */}
       <div className="sidebar-foot">
         <Link to="/rules" className="foot-link">
-          <Icon name="pass" size={15} />
-          已放行的工具
+          <Icon name="security" size={18} />
+          安全护栏
         </Link>
         <a href="/docs" target="_blank" rel="noreferrer" className="foot-link">
-          <Icon name="help" size={15} />
+          <Icon name="help" size={18} />
           API 文档
         </a>
+        <UserSwitcher />
       </div>
     </aside>
   );

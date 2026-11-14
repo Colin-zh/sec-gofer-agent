@@ -21,9 +21,53 @@ export type ToolOut = S["ToolOut"];
 export type McpServer = S["McpServerOut"];
 export type TraceOut = S["TraceOut"];
 export type TraceDetail = S["TraceDetailOut"];
+export type SpanOut = S["SpanOut"];
+export type ScoreOut = S["ScoreOut"];
+export type CommentOut = S["CommentOut"];
+export type ScoreType = "NUMERIC" | "BOOLEAN" | "CATEGORICAL";
+export type TraceStats = {
+  runs: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  error_rate: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  warns?: number;
+};
+export interface TraceFacets {
+  users: Record<string, number>;
+  status: Record<string, number>;
+  kinds: Record<string, number>;
+  total: number;
+}
+
+export interface TraceQuery {
+  sessionId?: string;
+  userId?: string;
+  status?: "ok" | "error";
+  since?: number;
+  limit?: number;
+}
 export type MemoryEntry = S["MemoryEntryOut"];
 export type CorpusOut = S["CorpusOut"];
 export type SearchHitOut = S["SearchHitOut"];
+
+export type UserOut = Schema["UserOut"];
+export type GuardrailOut = Schema["GuardrailOut"];
+
+/** 「+ 新建护栏」选择器的条目（`/guardrails/specs`）。 */
+export interface GuardrailSpec {
+  validator: string;
+  title: string;
+  summary: string;
+  is_llm: boolean;
+  on: string[];
+  param_count: number;
+}
+export type GuardrailParam = Schema["ParamOut"];
+export type DocumentOut = Schema["DocumentOut"];
+export type ChunkOut = Schema["ChunkOut"];
 
 /** `GET /commands` 的项（server 侧是手写的 Pydantic 模型，不在 components 里按名导出）。 */
 export interface CommandOut {
@@ -40,7 +84,27 @@ type Schema = components["schemas"];
 export type SessionSummary = Schema["SessionSummaryOut"];
 export type SessionList = Schema["SessionsOut"];
 export type SessionDetail = Schema["SessionDetailOut"];
-export type MessageOut = Schema["MessageOut"];
+export type MessageOut = Omit<Schema["MessageOut"], "stop_reason"> & {
+  /** 这段回复期间触发的护栏（`guardrail` 帧）。**只在流式期有**，
+   *  DB 里不存 —— 刷新后看不到（要事后查请看 `/api/guardrails` 的计数）。 */
+  guardrails?: GuardrailHit[];
+  /** 这条 assistant 怎么结束的（`stop` / `max_steps` …）。
+   *  **历史上老消息没有这个字段**，所以是可选的。 */
+  stop_reason?: string;
+};
+
+/** 一次护栏触发。 */
+export interface GuardrailHit {
+  /** 哪个实例（`local@BanList@2`） */
+  instance_id?: string;
+  validator: string;
+  on: string;
+  /** `fix` / `reject` / `refrain` / `ask` / `noop` */
+  action: string;
+  reason: string;
+  /** `fix` 时内容是否真的变了。 */
+  changed: boolean;
+}
 export type ProcessStep = Schema["ProcessStepOut"];
 export type PendingApproval = Schema["PendingOut"];
 export type RunStarted = Schema["RunStartedOut"];
@@ -86,6 +150,29 @@ export type ServerFrame =
       preview: string;
     }
   | { type: "handoff"; run_id: string; from_agent: string; to_agent: string }
+  | {
+      type: "guardrail";
+      run_id: string;
+      validator: string;
+      on: string;
+      action: string;
+      reason: string;
+      changed: boolean;
+      /** 哪个实例（`BanList@2`） */
+      instance_id?: string;
+      /** `fix` 之后的新内容 —— 前端用它就地替换用户那条气泡 */
+      text?: string;
+    }
+  | {
+      type: "memory";
+      run_id: string;
+      /** `start` / `done` / `failed` */
+      stage: string;
+      /** `facts`（长期事实）/ `procedural`（程序记忆） */
+      target: string;
+      turns: number;
+      detail: string;
+    }
   | {
       type: "usage";
       run_id: string;

@@ -13,14 +13,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import type { MessageOut, ProcessStep, Rating } from "../api/types";
+import type { GuardrailHit, MessageOut, ProcessStep, Rating } from "../api/types";
 import type { StreamBuffer } from "../ws/reducer";
 import { Icon } from "./Icon";
 
 interface Props {
   entries: MessageOut[];
   /** 刚提交、还没被服务端确认的用户消息（可能多条：steer / followup 可追加） */
-  pendingUsers: MessageOut[];
+  pendingUsers: (MessageOut & { atIndex: number; baselineUsers: number })[];
   streaming: StreamBuffer | null;
   feedback: Record<string, { rating: Rating | ""; marked: boolean }>;
   onRate: (entryId: string, rating: Rating) => void;
@@ -43,10 +43,27 @@ export function MessageList({
   onShare,
   onCopy,
 }: Props) {
-  const visible = useMemo(
-    () => (pendingUsers.length > 0 ? [...entries, ...pendingUsers] : entries),
-    [entries, pendingUsers],
-  );
+  const visible = useMemo(() => {
+    if (pendingUsers.length === 0) return entries;
+    // REST 已经把它带回来了 → 不要插重复的一份。
+    // **按基线增量**判断（不能按正文：`input` 护栏会 `fix` 文本；也不能按
+    // 绝对条数：上一轮的 user 会让本轮的被误判成「已确认」直接切掉）。
+    const userCount = entries.filter((entry) => entry.role === "user").length;
+    const fresh = pendingUsers.filter(
+      (item) => userCount <= (item.baselineUsers ?? 0),
+    );
+    if (fresh.length === 0) return entries;
+    // **按 `atIndex` 插，不追加到末尾**：流式期间 `entries` 可能已经有了
+    // 这条输入触发的 assistant（`message_end` 先于 REST 对账到达），
+    // 追加到末尾会让它排到 assistant 后面 —— 表现为「处理过程跑到用户输入上方」。
+    const out = [...entries];
+    let offset = 0;
+    for (const item of [...fresh].sort((a, b) => a.atIndex - b.atIndex)) {
+      out.splice(Math.min(item.atIndex + offset, out.length), 0, item);
+      offset += 1;
+    }
+    return out;
+  }, [entries, pendingUsers]);
   const pendingIds = useMemo(
     () => new Set(pendingUsers.map((message) => message.id)),
     [pendingUsers],
@@ -252,6 +269,10 @@ function MessageRow({
             </ReactMarkdown>
           </div>
         )}
+        {(entry.guardrails?.length ?? 0) > 0 && (
+          <GuardrailHits hits={entry.guardrails ?? []} />
+        )}
+
         {entry.text.trim() !== "" && (
           <div className="agent-actions">
             <ActionButton
@@ -301,6 +322,11 @@ function MessageRow({
               title="导出这段对话为 Markdown 文件"
               onClick={() => onShare(entry)}
             />
+            {entry.stop_reason && entry.stop_reason !== "stop" && (
+              <span className={`stop-notice ${entry.stop_reason}`}>
+                {stopNoticeText(entry.stop_reason)}
+              </span>
+            )}
             {/* 耗时 / 时间在**所有图标之后**，整组靠左（不推到最右） */}
             <span className="actions-divider" />
             <span className="agent-footnote">
@@ -330,6 +356,7 @@ function StreamingRow({ buffer }: { buffer: StreamBuffer }) {
           detail: "",
           tool_use_id: null,
           is_error: false,
+          running: false,
         },
       ]
     : buffer.steps;
@@ -338,6 +365,7 @@ function StreamingRow({ buffer }: { buffer: StreamBuffer }) {
     <div className="row row-agent">
       <div className="agent-body">
         {steps.length > 0 && <ProcessGroup steps={steps} live />}
+        {buffer.guardrails.length > 0 && <GuardrailHits hits={buffer.guardrails} />}
         {buffer.text ? (
           <div className="markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -359,6 +387,28 @@ function StreamingRow({ buffer }: { buffer: StreamBuffer }) {
   );
 }
 
+/** 护栏触发提示：挂在回复正文上方（比「埋在详情里」容易被看见）。 */
+function GuardrailHits({ hits }: { hits: GuardrailHit[] }) {
+  return (
+    <ul className="guardrail-hits">
+      {hits.map((hit, index) => (
+        <li key={`${hit.validator}-${index}`} className={hit.action === "fix" ? "fix" : "block"}>
+          <Icon name="security" size={13} />
+          <strong>{hit.validator}</strong>
+          <span>
+            {hit.action === "fix"
+              ? hit.changed
+                ? "已修正内容"
+                : "检查未通过（内容已是安全形式）"
+              : "已拦截"}
+          </span>
+          {hit.reason && <span className="hit-reason">{hit.reason}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // ── 处理过程（可折叠）────────────────────────────────────
 
 function ProcessGroup({
@@ -371,6 +421,9 @@ function ProcessGroup({
   const [open, setOpen] = useState(false);
   // 耗时只放在底部（`agent-footnote`）：同一个数字出现在两处会让人以为是两件事。
   const toolCount = steps.filter((step) => step.kind === "tool").length;
+  const running = steps.filter((step) => step.kind === "tool" && step.running).length;
+  // 折叠状态下显示**当前动作**而不是笼统的「处理中」——用户要知道现在在干嘛
+  const headline = live ? describeActivity(steps) : `处理过程 · ${steps.length} 条记录`;
 
   return (
     <div className="process">
@@ -381,16 +434,21 @@ function ProcessGroup({
         onClick={() => setOpen((value) => !value)}
       >
         <span className={`caret-glyph ${open ? "open" : ""}`}>▸</span>
-        处理过程 · {steps.length} 条记录
-        {toolCount > 0 ? `（${toolCount} 次工具调用）` : ""}
-        {live && <span className="live-hint">进行中</span>}
+        {headline}
+        {!live && toolCount > 0 ? `（${toolCount} 次工具调用）` : ""}
+        {live && <span className="live-hint">{running > 0 ? "执行中" : "进行中"}</span>}
       </button>
       {open && (
         <ol className="process-steps">
           {steps.map((step, index) => (
             <li
               key={`${step.kind}-${index}`}
-              className={step.kind === "tool" ? "step-tool" : ""}
+              className={[
+                step.kind === "tool" ? "step-tool" : "step-reasoning",
+                step.running ? "step-running" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
             >
               {step.kind === "tool" ? (
                 <>
@@ -401,7 +459,7 @@ function ProcessGroup({
                   {step.is_error && <span className="step-error">失败</span>}
                 </>
               ) : (
-                <span className="step-thought">{step.label}</span>
+                <span className="step-thought">{summarize(step.label)}</span>
               )}
             </li>
           ))}
@@ -409,6 +467,32 @@ function ProcessGroup({
       )}
     </div>
   );
+}
+
+/** 非 `stop` 结束的原因 → 一句话。刷新后看历史也要能看出来。 */
+function stopNoticeText(reason: string): string {
+  if (reason === "max_steps") return "已达到最大步数，回答没有写完";
+  if (reason === "refrained") return "护栏判定不该回答";
+  if (reason === "blocked") return "被护栏拦下";
+  if (reason === "tool_use") return "停在工具调用上，没有最终回答";
+  if (reason === "cancelled") return "已取消";
+  return `以 ${reason} 结束`;
+}
+
+/** 折叠条的「现在在做什么」：从最后一条 step 推出来。 */
+function describeActivity(steps: ProcessStep[]): string {
+  const last = steps[steps.length - 1];
+  if (!last) return "思考中…";
+  if (last.kind === "tool") {
+    return last.running ? `正在调用 ${last.label}` : `${last.label} 完成`;
+  }
+  return "思考中…";
+}
+
+/** 思考记录可能几千字，折叠列表里只留第一行。 */
+function summarize(text: string): string {
+  const firstLine = text.trim().split("\n").find((line) => line.trim()) ?? text;
+  return firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine;
 }
 
 // ── 小组件 ──────────────────────────────────────────────
