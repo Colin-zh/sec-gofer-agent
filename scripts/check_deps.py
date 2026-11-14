@@ -58,6 +58,21 @@ KNOWN_LAYER_EXCEPTIONS: dict[tuple[str, str], str] = {
         "observability",
     ): "runner 用 metering/tracing；observability 混了基础工具和上层装配",
     ("storage", "session"): "SessionStatus 枚举住在 session",
+    (
+        "storage",
+        "observability",
+    ): "vector_store 给 embedding 调用打 `span()` —— 不打点的话记忆写入在 trace 里是纯空白",
+    (
+        "cognition",
+        "observability",
+    ): "procedural maintenance 给 git 操作打 `span()` —— git 子进程是主要耗时但原本无事件",
+    (
+        "orchestration",
+        "observability",
+    ): (
+        "as_tool 给委托打 `span('agent:<name>')` —— 子 run 是独立 trace 树，"
+        "父树只靠这个 span 知道「委托过」"
+    ),
 }
 
 

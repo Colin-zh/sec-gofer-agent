@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 #
 # 两阶段：node 构建 → nginx 托管静态文件 + 反代 /api 与 /ws
 #

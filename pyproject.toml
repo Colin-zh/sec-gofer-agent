@@ -18,6 +18,7 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "anthropic>=1.13.0",
     "asyncpg>=0.32.0",
+    "httpx>=0.28",
     "jieba>=0.42.1",
     "jsonschema>=4.23.0",
     "mcp>=1.30.0,<2",

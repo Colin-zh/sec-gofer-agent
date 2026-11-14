@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 #
 # 构建上下文必须是**仓库根**（要拷 `src/sec` 这个 editable 依赖）：
 #
@@ -28,7 +27,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ── 运行时 ─────────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
-# 非 root 运行；`/data` 是 workspace（harness 目录 / 技能）
+# **必须装 git**：程序记忆（`RepoStore`）是「git-as-memory」，`git init --bare`
+# 直接调二进制。缺了它 `ProceduralManager` 会静默降级（`git: not found`），
+# 表现为「程序记忆永远不积累」—— 排查起来很隐蔽。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+# 非 root 运行；`/data` 是 workspace（harness 目录 / 技能 / procedural 仓库）
 RUN useradd --create-home --uid 10001 sec \
     && mkdir -p /data \
     && chown sec:sec /data

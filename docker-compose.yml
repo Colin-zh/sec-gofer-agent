@@ -33,9 +33,12 @@ services:
       context: .
       dockerfile: apps/server/Dockerfile
     environment:
-      # 容器内走服务名 `db`；**不能**复用宿主的 SEC_DATABASE_URL（那个指向 127.0.0.1，
-      # 在容器里是容器自己）。要连外部库用 `SEC_DOCKER_DATABASE_URL` 覆盖。
-      SEC_DATABASE_URL: ${SEC_DOCKER_DATABASE_URL:-postgresql+asyncpg://sec:sec@db:5432/sec}
+      # **只认 `SEC_DATABASE_URL`，一处配置两边跑**：
+      # - 不配 → 落到本项目自带的 `db` 服务（容器互联，`db:5432`）
+      # - 配了 → 原样传入；如果写的是 `127.0.0.1` / `localhost`，
+      #   server 启动时自动改写成 `host.docker.internal`
+      #   （容器里的回环地址是容器自己，不改写就连不上宿主，见 `config.py::_containerize`）
+      SEC_DATABASE_URL: ${SEC_DATABASE_URL:-postgresql+asyncpg://sec:sec@db:5432/sec}
       SEC_STORAGE_BACKEND: database
       SEC_HOST: 0.0.0.0
       SEC_PORT: "8000"
@@ -55,6 +58,12 @@ services:
       EMBEDDING_BASE_URL: ${SEC_DOCKER_EMBEDDING_BASE_URL:-http://host.docker.internal:8001/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      # 记忆沉淀节奏（攒够 N 个「未整理 turn」才跑一次整理）。
+      # `0` = 关闭自动沉淀；`1` = 每轮都整理（每轮多一次 LLM 调用）。
+      # **不在这里透传的话，改 .env 是没用的** —— 容器只看 compose 里列出的变量。
+      SEC_MAX_STEPS: ${SEC_MAX_STEPS:-40}
+      SEC_MEMORY_MAINTENANCE_EVERY: ${SEC_MEMORY_MAINTENANCE_EVERY:-4}
+      SEC_PROCEDURAL_MAINTENANCE_EVERY: ${SEC_PROCEDURAL_MAINTENANCE_EVERY:-0}
     extra_hosts:
       # 让容器能用 `host.docker.internal` 访问宿主（Linux 也要显式声明）
       - "host.docker.internal:host-gateway"
@@ -73,7 +82,10 @@ services:
     ports:
       - "${SEC_WEB_PORT:-8080}:80"
     depends_on:
-      - server
+      server:
+        # 等 server **健康**再起 nginx，否则重建时 nginx 先就位、server 还在
+        # 启动 → 请求全 502（`connect() failed: Connection refused`，实测）。
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
