@@ -1,0 +1,14 @@
+# ── lead 作为**主 agent** 时的步数上限 ──────────────────────────
+#
+# 两个旋钮，互不影响：
+#   runtime.max_steps          → 它当**主 agent** 时用（这个）
+#   as_subagent.max_turns      → 它**被别的 agent 委派**时用
+# 不写就都用 `Settings.max_steps`（默认 40）。
+#
+# 30 的理由：两轮委派 + 每轮可能重试一次工具调用 + 最后汇总。
+# 10 会在一轮重试后就用尽（实测：`stop_reason=max_steps` 且没写到答案）。
+max_steps: 30
+
+# **必须 true**：`false` 会加载全部内置工具（含 edit/write/bash），
+# 模型看到 bash 就自己动手了，子 agent 完全不会被调用（实测）。
+read_only: true

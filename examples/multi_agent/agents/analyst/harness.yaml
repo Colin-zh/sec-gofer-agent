@@ -1,0 +1,29 @@
+# ─────────────────────────────────────────────────────────────
+# analyst：只读的调研员。给事实 + 出处，不做评价。
+# 被 lead 通过 `ref: agent:analyst` 当工具调用。
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: analyst
+name: analyst
+description: 读代码/文件/搜索，给出事实和出处。只描述「是什么」，不做评价。
+instructions: instructions.md
+runtime: runtime.yaml
+
+# 允许被别的 agent 当工具用；声明只读 → 父可以并行调它
+#
+# `max_turns` 只在**被委派时**生效（= 子 run 的 `max_steps`）。
+# 它当**主 agent** 时用的是 `runtime.yaml` 的 `max_steps`（25）—— 两个旋钮独立。
+# 不写 `max_turns` 就继承 `Settings.max_steps`（默认 40，对子 agent 通常太大）。
+as_subagent:
+  read_only: true
+  max_turns: 12
+
+tools:
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:find
+    alias: find

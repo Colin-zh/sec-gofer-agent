@@ -1,0 +1,26 @@
+# ─────────────────────────────────────────────────────────────
+# lead：协调者。自己不查不审，把活派给 analyst / critic，最后汇总。
+# 这是「协调者—专家」模式：最终回答归 lead（不是子 agent）。
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: lead
+name: lead
+description: 技术负责人：先派 analyst 查事实，再派 critic 挑错，最后自己汇总成结论。
+instructions: instructions.md
+runtime: runtime.yaml
+
+# lead 自己不需要太多步：它的工作是「派活 + 汇总」，不是自己查
+# （`max_steps` 是 lead 自己的循环上限，子 agent 各算各的）
+
+
+# **一个内置工具都不列** = `builtin_tools=()` = 它手里只有下面两个委派工具。
+# 这意味着它**不可能**自己查（没有 read/grep/ls/find/bash）—— 只能派活。
+# 实测：只要给它 `read`，模型就会自己读，子 agent 一次都不被调。
+tools:
+  # **委派**：调完回来，结果归 lead
+  - ref: agent:analyst
+    alias: investigate
+    description: 查代码/文档/事实。你掌握的信息不足时**必须**先调它，不要自己猜。它只读，可以和其他只读子 agent 同一次并行调用。
+  - ref: agent:critic
+    alias: critique
+    description: 对已有结论挑错（边界条件、反例、隐含假设）。有了初步结论就调它一次，可以和 investigate 同一次并行调用。

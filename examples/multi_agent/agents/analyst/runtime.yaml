@@ -1,0 +1,8 @@
+# analyst 作为**主 agent**（用户直接在 Web 上选它）时的步数上限。
+# 25 = 查 5~8 个文件 + 交叉验证，比子 agent 模式宽松得多。
+# 被委派时用 `harness.yaml` 的 `as_subagent.max_turns`（12），不看这里。
+max_steps: 25
+
+# 必须和 `as_subagent.read_only: true` 一致（加载期会校验）。
+# 这条同时决定加载哪批内置工具：只有 read/grep/ls/find 那批。
+read_only: true

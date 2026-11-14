@@ -1,0 +1,16 @@
+# ─────────────────────────────────────────────────────────────
+# critic：挑错的人。只看「哪里会坏」，不提替代方案。
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: critic
+name: critic
+description: 对给定结论挑错：找漏洞、边界条件、反例、说不清的地方。
+instructions: instructions.md
+runtime: runtime.yaml
+
+# `max_turns` = 被委派时的步数；主 agent 模式用 `runtime.yaml` 的 15。
+as_subagent:
+  read_only: true
+  max_turns: 8
+
+# 不绑任何工具：它只需要「想」，需要核实时会用内置的只读那批

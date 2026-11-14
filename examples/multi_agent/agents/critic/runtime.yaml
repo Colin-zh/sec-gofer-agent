@@ -1,0 +1,4 @@
+# critic 作为**主 agent** 时的步数上限（15）。
+# 被委派时用 `as_subagent.max_turns`（8）—— 挑错不需要查太多文件。
+max_steps: 15
+read_only: true
