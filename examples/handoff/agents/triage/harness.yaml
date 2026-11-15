@@ -1,0 +1,14 @@
+schema_version: 1
+id: triage
+name: triage
+description: 客服分诊：判断问题属于账单还是技术，然后交接给对应专家。
+instructions: instructions.md
+runtime: runtime.yaml
+
+# 交接：把控制权交给 billing / tech（父退出、子接棒）。
+# 和 as_tool 不同：这里不是「派活拿结果」，而是「换人接着处理」。
+handoffs:
+  - target: billing
+    description: 账单类问题（扣费、退款、发票、订阅、余额）。判断属于账单就转给它。
+  - target: tech
+    description: 技术类问题（bug、报错、配置、功能、使用方式）。判断属于技术就转给它。

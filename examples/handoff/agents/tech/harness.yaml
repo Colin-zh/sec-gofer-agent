@@ -1,0 +1,6 @@
+schema_version: 1
+id: tech
+name: tech
+description: 技术专家：处理 bug、报错、配置、功能、使用方式类问题。
+instructions: instructions.md
+runtime: runtime.yaml

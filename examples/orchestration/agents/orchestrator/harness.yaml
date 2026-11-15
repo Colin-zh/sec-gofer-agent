@@ -1,0 +1,17 @@
+schema_version: 1
+id: orchestrator
+name: orchestrator
+description: 先派 analyst 查事实，再交接给 billing 处理账单。
+instructions: instructions.md
+runtime: runtime.yaml
+
+# 委派：查事实，调完回来，结果归 orchestrator（父继续）
+tools:
+  - ref: agent:analyst
+    alias: investigate
+    description: 查代码/文档/事实。掌握的信息不足时必须先调它。
+
+# 交接：把控制权交给 billing（父退出、子接棒）
+handoffs:
+  - target: billing
+    description: 账单类问题（扣费、退款、发票、订阅）。判断属于账单就交接给它。

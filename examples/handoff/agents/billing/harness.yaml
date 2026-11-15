@@ -1,0 +1,6 @@
+schema_version: 1
+id: billing
+name: billing
+description: 账单专家：处理扣费、退款、发票、订阅类问题。
+instructions: instructions.md
+runtime: runtime.yaml
