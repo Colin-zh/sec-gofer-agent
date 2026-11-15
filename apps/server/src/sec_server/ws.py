@@ -25,6 +25,7 @@ from sec.runtime.hooks import (
     MessageEndEvent,
     ModelCallEvent,
     ProviderStreamEvent,
+    SpanStartEvent,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
     TurnStartEvent,
@@ -48,6 +49,7 @@ _WATCHED = (
     Event.HANDOFF,
     Event.TURN_START,  # → turn_start 帧（followup 开新 turn，排队栏该摘掉它）
     Event.TURN_STEERING,  # → turn_steering 帧（steer 被消费，排队栏该摘掉它）
+    Event.SPAN_START,  # → delegate 帧（`agent:*` 自定义 span = as_tool 委派）
     Event.AGENT_END,
 )
 
@@ -199,6 +201,15 @@ def _frame_of(event: Any, run_id: str) -> dict[str, Any] | None:
                 "turn": event.turn,
                 "text": event.text,
             }
+        case SpanStartEvent() if event.name.startswith("agent:"):
+            # as_tool 委派：子 agent 跑的时候在父树里开一个 `agent:<name>` span。
+            # 只在「委派」类 span 发帧，其余自定义 span（git/embedding/maintenance）
+            # 太多太吵，不进对话。
+            return {
+                "type": "delegate_start",
+                "run_id": run_id,
+                "agent": event.name[len("agent:") :],
+            }
         case AgentEndEvent():
             # run 收尾：前端据此清 buffer + 对账（换成事件驱动后不再需要 _finish task）
             return {"type": "run_end", "run_id": run_id, "stop_reason": "stop", "error": None}
@@ -227,6 +238,13 @@ async def ws_endpoint(ws: WebSocket, session_id: str, user: str = "local") -> No
         # **run_id 动态取**：run 可能由 REST `/messages` 触发（前端走 REST），
         # 那时 `sink_holder` 里没有 run_id —— 用 `active()` 现场查。
         if not sink_holder.get("alive", True):
+            return
+        # **滤掉子 run 的事件**：as_tool 子 run 和主 run 共享同一个 bus，子 run 的
+        # 事件（agent_start/turn_start/tool_*/agent_end）带子 session 的 session_id。
+        # 不滤的话，子 run 的 agent_end 会被当成主 run 的 run_end —— 前端提前清流、
+        # 通知侧栏刷新，委派提示也一闪而没（实测）。
+        event_sid = getattr(event, "session_id", "") or ""
+        if event_sid and event_sid != session_id:
             return
         handle = manager.active(session_id)
         if handle is None:
@@ -399,7 +417,7 @@ async def _resolve_approval(
     )
     try:
         if kind == "approve":
-            agent = manager.agent_factory("")
+            agent = manager.agent_factory(snapshot.agent_id or "")
             await approve(
                 store,
                 agent.registry(),

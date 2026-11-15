@@ -86,6 +86,9 @@ class ProcessStepOut(BaseModel):
     is_error: bool
     running: bool = False
     """工具**还在执行**（`tool_start` 已到、`tool_end` 未到）。只用于实时展示。"""
+    delegate_to: str | None = None
+    """委派目标 agent 名（该工具是 `ref: agent:` 的 as_tool 委派时）。
+    前端据此渲染「委派 X」，否则 as_tool 委派在对话里只是一个普通工具调用。"""
 
 
 class MessageOut(BaseModel):
@@ -105,6 +108,9 @@ class MessageOut(BaseModel):
     duration_ms: int | None = None
     """这个 turn 的墙钟耗时（毫秒）。流式期由 `run_end.duration_ms` 填，
     刷新后由服务端按时间戳差算出来。"""
+    handoff: dict[str, str] | None = None
+    """交接说明（`metadata.sec.handoff`）：`{from, to}`。只有交接产生的
+    user 消息有 —— 前端据此渲染「交接」标记。"""
 
 
 class PendingOut(BaseModel):
@@ -223,13 +229,26 @@ async def create_session(
     return {"id": session_id}
 
 
-def _serialize_messages(snapshot: Any) -> list[MessageOut]:
+def _delegation_map(agents: Any) -> dict[str, str]:
+    """工具别名 → 委派目标 agent 名（`ref: agent:` 的 tools）。"""
+    mapping: dict[str, str] = {}
+    if agents is None:
+        return mapping
+    for loaded in agents.registry.values():
+        for binding in loaded.definition.bindings.tools:
+            if getattr(binding.ref, "namespace", "") == "agent":
+                mapping[binding.alias] = binding.ref.resource_id
+    return mapping
+
+
+def _serialize_messages(snapshot: Any, agents: Any = None) -> list[MessageOut]:
     """`SessionSnapshot` → 前端可渲染列表。
 
     **投影逻辑在 SDK**（`sec.session.transcript`）：只取 leaf 路径、`tool_result`
     合并进 assistant 的 `process`、按 turn 算耗时、工具参数压成一行。
     这里只做字段名映射（Pydantic 模型负责给出 OpenAPI schema）。
     """
+    delegation = _delegation_map(agents)
     return [
         MessageOut(
             id=message.id,
@@ -244,11 +263,15 @@ def _serialize_messages(snapshot: Any) -> list[MessageOut]:
                     detail=step.detail,
                     tool_use_id=step.tool_use_id,
                     is_error=step.is_error,
+                    delegate_to=(
+                        delegation.get(step.label) if step.kind == "tool" else None
+                    ),
                 )
                 for step in message.process
             ],
             stop_reason=getattr(message, "stop_reason", "") or "",
             duration_ms=message.duration_ms,
+            handoff=message.handoff,
         )
         for message in transcript(Session.from_snapshot(snapshot))
     ]
@@ -280,7 +303,7 @@ async def get_session(
         version=snapshot.version,
         active_leaf_id=snapshot.active_leaf_id,
         user_id=snapshot.user_id,
-        messages=_serialize_messages(snapshot),
+        messages=_serialize_messages(snapshot, agents),
         pending_approval=[
             PendingOut(
                 tool_use_id=p.tool_use_id,
@@ -497,7 +520,7 @@ async def approve_tool(
                 arguments=body.arguments or target.arguments,
                 scope=body.remember,
             )
-    agent: Agent = runs.agent_factory("")
+    agent: Agent = runs.agent_factory(snapshot.agent_id or "")
     try:
         await approve(
             store,

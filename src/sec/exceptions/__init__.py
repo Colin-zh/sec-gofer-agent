@@ -5,6 +5,7 @@
 
 from sec.exceptions.errors import (
     EmbedderError,
+    JevError,
     ProceduralError,
     ProviderProtocolError,
     RetryableProviderError,
@@ -18,6 +19,7 @@ __all__ = [
     "RetryableProviderError",
     "ProviderProtocolError",
     "EmbedderError",
+    "JevError",
     "ProceduralError",
     "VersionConflictError",
     "StorageError",

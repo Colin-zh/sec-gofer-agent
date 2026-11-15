@@ -33,6 +33,10 @@ class EmbedderError(SecError):
     """Embedding 调用失败。"""
 
 
+class JevError(SecError):
+    """Jev 兼容决策服务调用失败或响应不符合协议。"""
+
+
 class ProceduralError(SecError):
     """行为资源加载、技能选择或上下文预算失败。"""
 

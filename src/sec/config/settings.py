@@ -58,6 +58,10 @@ class Settings:
     embedding_base_url: str | None = None
     embedding_model: str | None = None
     embedding_api_key: str | None = None
+    # Jev 兼容结构化决策服务（独立于聊天模型）
+    jev_base_url: str | None = None
+    jev_api_key: str | None = None
+    jev_model: str | None = None
     # 运行
     max_steps: int = 10
     max_output_tokens: int | None = None
@@ -98,6 +102,9 @@ class Settings:
             embedding_base_url=_first(overrides, "embedding_base_url", "EMBEDDING_BASE_URL", None),
             embedding_model=_first(overrides, "embedding_model", "EMBEDDING_MODEL", None),
             embedding_api_key=_first(overrides, "embedding_api_key", "EMBEDDING_API_KEY", None),
+            jev_base_url=_first(overrides, "jev_base_url", "JEV_BASE_URL", None),
+            jev_api_key=_first(overrides, "jev_api_key", "JEV_API_KEY", None),
+            jev_model=_first(overrides, "jev_model", "JEV_MODEL", None),
             max_steps=_as_int(_first(overrides, "max_steps", "SEC_MAX_STEPS", 10), 10),
             max_output_tokens=_as_optional_int(
                 _first(
