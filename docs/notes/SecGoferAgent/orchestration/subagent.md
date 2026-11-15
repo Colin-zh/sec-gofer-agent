@@ -178,6 +178,35 @@ as_tool(researcher, settings=s, read_only=True)   # 多个只读委托会 asynci
 | 子 run 用**独立 `UsageLedger`**，父 `RunResult.model_calls` 不含子调用 | 成本归因不完整（`bus.metrics` 能看到计数） | 后续（需改 `run()` 允许注入 ledger） |
 | 子 run 会**嵌套 trace**（run 里套 run） | trace 树变深，排查稍复杂 | 接受（OpenAI 也有同样问题，见其 issue #2348） |
 | 子 Agent 之间**不能互相调用**（无环形检测） | 递归 `as_tool` 会无限嵌套 | 后续（成本低，但收益也低） |
+| 子 run 的 HITL 之前被吞（独立 session，主会话不可见） | 见下方**决策 9** | ✅ 已修（决策 9） |
+
+## 关键决策（续）
+
+### 决策 9：子 run 的 HITL 上抛到父 session（`ApprovalSignal`）
+
+as_tool 子 run 是**独立 session**，但子 run 命中审批（`ask` 挂起）时，审批必须
+在**主会话**可见、可审批——否则父 agent 只拿到一个「子未返回内容」的占位串，
+子 run 悬在 `WAITING_INPUT` 无人能救。
+
+设计：
+
+1. `PendingApproval` 加三个**路由字段**：`sub_session_id` / `sub_tool_use_id` / `sub_agent`。
+2. `RunResult` 加 `pending_approval`（子 run 挂起时带上自己的 pending）。
+3. `as_tool.delegate` 检测 `result.approval_pending` → 抛 `ApprovalSignal`（携带子 pending + 子 session id + 子 agent 名）。
+4. `dispatch_tools` 捕 `ApprovalSignal` → 把当前委派工具标记为 `suspended`，并把子 pending
+   **改写进父 session**（`tool_use_id` 换成父委派工具的 id，保留子路由字段）。
+5. 父 loop 见 suspended → `waiting_input` → 父 session 挂起，前端看到 pending。
+6. `approve`/`deny` 看到 `sub_session_id` → 把审批**路由回子 session**（执行子工具、写子 session、
+   子 session 转 RUNNING），再清父 session 的对应 pending + 父转 RUNNING。
+7. 父 `run(resume_turn=True)` 时，loop 先**重派发**上一轮挂起后无 tool_result 的委派工具
+   （`_incomplete_assistant` 检出）→ `as_tool` 带 `session_id=子 session` 续跑子 run，
+   子 run 回最终答案后父再调模型收尾。
+
+配套修的两个坑：
+- `as_tool` 的 `destructive` 必须是 `False`（委派不是破坏性操作，否则审批护栏把委派这一步也拦了）。
+- `LocalExecutor` 要重抛 `HandoffSignal` / `ApprovalSignal`（否则被 `except Exception` 当成工具报错吞掉）。
+
+关键点：审批只上抛**一层**（子 run 的 pending 直接进父 session，不再递归上抛）。
 
 ## 分期
 
