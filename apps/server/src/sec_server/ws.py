@@ -406,8 +406,6 @@ async def _resolve_approval(
     queue: asyncio.Queue[dict[str, Any]],
 ) -> None:
     """审批后**必须再跑一次 run()**（SDK 的 approve 只写 tool_result）。"""
-    from sec import approve, deny
-
     snapshot = await store.load(session_id, user_id=user_id)
     if snapshot is None:
         await ws.send_json({"type": "error", "message": "session not found"})
@@ -417,17 +415,11 @@ async def _resolve_approval(
     )
     try:
         if kind == "approve":
-            agent = manager.agent_factory(snapshot.agent_id or "")
-            await approve(
-                store,
-                agent.registry(),
-                session_id,
-                tool_use_id,
-                frame.get("arguments"),
-                user_id=user_id,
+            await manager.approve_routed(
+                store, session_id, tool_use_id, frame.get("arguments"), user_id=user_id
             )
         else:
-            await deny(store, session_id, tool_use_id, user_id=user_id)
+            await manager.deny_routed(store, session_id, tool_use_id, user_id=user_id)
     except Exception as exc:  # noqa: BLE001
         await ws.send_json({"type": "error", "message": str(exc)})
         return

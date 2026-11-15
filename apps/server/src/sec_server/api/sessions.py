@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
-from sec import Agent, SessionStatus, approve, deny
+from sec import SessionStatus
 from sec.exceptions import StorageError
 from sec.messages.message import UserMessage
 from sec.session.session import Session
@@ -520,15 +520,10 @@ async def approve_tool(
                 arguments=body.arguments or target.arguments,
                 scope=body.remember,
             )
-    agent: Agent = runs.agent_factory(snapshot.agent_id or "")
     try:
-        await approve(
-            store,
-            agent.registry(),
-            session_id,
-            tool_use_id,
-            body.arguments,
-            user_id=user_id,
+        # 子 run（as_tool）pending 会路由到子 session 审批
+        await runs.approve_routed(
+            store, session_id, tool_use_id, body.arguments, user_id=user_id
         )
     except (ValueError, StorageError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
@@ -549,7 +544,7 @@ async def deny_tool(
     user_id: UserDep,
 ) -> RunStartedOut:
     try:
-        await deny(store, session_id, tool_use_id, user_id=user_id)
+        await runs.deny_routed(store, session_id, tool_use_id, user_id=user_id)
     except (ValueError, StorageError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     resumed = await _resume(store, runs, session_id, user_id)

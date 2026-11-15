@@ -354,6 +354,65 @@ class RunManager:
 
     # ── 控制 ──
 
+    async def approve_routed(
+        self,
+        store: Any,
+        session_id: str,
+        tool_use_id: str,
+        arguments: dict[str, Any] | None,
+        *,
+        user_id: str,
+    ) -> None:
+        """审批：普通 pending 直接批；子 run（as_tool）pending 路由到子 session。"""
+        from sec.runtime.runner import approve, clear_pending_approval
+
+        snapshot = await store.load(session_id, user_id=user_id)
+        if snapshot is None:
+            raise ValueError(f"session not found: {session_id}")
+        target = next(
+            (p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None
+        )
+        if target is None:
+            raise ValueError(f"pending approval not found: {tool_use_id}")
+        if target.sub_session_id and target.sub_tool_use_id:
+            # 子 run 审批：用子 agent 的 registry，路由到子 session
+            sub_agent = self._agent_factory(target.sub_agent or "")
+            await approve(
+                store,
+                sub_agent.registry(),
+                target.sub_session_id,
+                target.sub_tool_use_id,
+                arguments,
+                user_id=user_id,
+            )
+            # 清父 session 的这条 + 父转 RUNNING（之后父 resume 续跑）
+            await clear_pending_approval(store, session_id, tool_use_id, user_id=user_id)
+        else:
+            agent = self._agent_factory(snapshot.agent_id or "")
+            await approve(
+                store, agent.registry(), session_id, tool_use_id, arguments, user_id=user_id
+            )
+
+    async def deny_routed(
+        self, store: Any, session_id: str, tool_use_id: str, *, user_id: str
+    ) -> None:
+        """拒绝：普通 pending 直接拒；子 run pending 路由到子 session。"""
+        from sec.runtime.runner import clear_pending_approval, deny
+
+        snapshot = await store.load(session_id, user_id=user_id)
+        if snapshot is None:
+            raise ValueError(f"session not found: {session_id}")
+        target = next(
+            (p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None
+        )
+        if target is None:
+            raise ValueError(f"pending approval not found: {tool_use_id}")
+        if target.sub_session_id and target.sub_tool_use_id:
+            await deny(store, target.sub_session_id, target.sub_tool_use_id, user_id=user_id)
+            await clear_pending_approval(store, session_id, tool_use_id, user_id=user_id)
+        else:
+            await deny(store, session_id, tool_use_id, user_id=user_id)
+
     def deliver(self, session_id: str, text: str, mode: str) -> bool:
         """往正在跑的 run 投一条用户消息（`steer` / `followup`）。
 
