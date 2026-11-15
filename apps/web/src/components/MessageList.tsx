@@ -78,7 +78,9 @@ export function MessageList({
   const userIndex = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of visible) {
-      if (entry.role === "user") map.set(entry.id, map.size + 1);
+      // **交接说明不是用户输入**：它是 role=user 但带 `handoff`，不该算作
+      // 一个导航锚点（否则一条用户输入 + 一次交接会显示两个跳转点）。
+      if (entry.role === "user" && !entry.handoff) map.set(entry.id, map.size + 1);
     }
     return map;
   }, [visible]);
@@ -91,7 +93,7 @@ export function MessageList({
     const marked = new Set<string>();
     let lastUser: string | null = null;
     for (const entry of visible) {
-      if (entry.role === "user") {
+      if (entry.role === "user" && !entry.handoff) {
         lastUser = entry.id;
       } else if (lastUser !== null && feedback[entry.id]?.marked) {
         marked.add(lastUser);
@@ -239,6 +241,22 @@ function MessageRow({
     !entry.id.startsWith("stream-");
 
   if (isUser) {
+    // 交接说明：不是真正的用户输入，渲染成独立的系统卡片，别当用户气泡
+    if (entry.handoff) {
+      return (
+        <div className="row row-handoff" ref={registerNode}>
+          <div className="handoff-card">
+            <div className="handoff-head">
+              <span className="handoff-label">交接</span>
+              <code>{entry.handoff.from}</code>
+              <span className="handoff-arrow">→</span>
+              <code>{entry.handoff.to}</code>
+            </div>
+            <p className="handoff-task">{entry.text}</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="row row-user" ref={registerNode}>
         <div className="bubble-col">
@@ -364,6 +382,28 @@ function StreamingRow({ buffer }: { buffer: StreamBuffer }) {
   return (
     <div className="row row-agent">
       <div className="agent-body">
+        {buffer.handoffs.length > 0 && (
+          <div className="handoff-note">
+            {buffer.handoffs.map((h, index) => (
+              <div key={`${h.from}-${h.to}-${index}`} className="handoff-item">
+                <span className="handoff-label">交接</span>
+                <code>{h.from}</code>
+                <span className="handoff-arrow">→</span>
+                <code>{h.to}</code>
+              </div>
+            ))}
+          </div>
+        )}
+        {buffer.delegates.length > 0 && (
+          <div className="delegate-note">
+            {buffer.delegates.map((agent, index) => (
+              <div key={`${agent}-${index}`} className="delegate-item">
+                <span className="delegate-label">委派</span>
+                <code>{agent}</code>
+              </div>
+            ))}
+          </div>
+        )}
         {steps.length > 0 && <ProcessGroup steps={steps} live />}
         {buffer.guardrails.length > 0 && <GuardrailHits hits={buffer.guardrails} />}
         {buffer.text ? (
@@ -452,7 +492,11 @@ function ProcessGroup({
             >
               {step.kind === "tool" ? (
                 <>
+                  {step.delegate_to && (
+                    <span className="delegate-label">委派</span>
+                  )}
                   <code>{step.label}</code>
+                  {step.delegate_to && <code className="delegate-to">{step.delegate_to}</code>}
                   {step.detail && (
                     <span className="step-detail">{step.detail}</span>
                   )}

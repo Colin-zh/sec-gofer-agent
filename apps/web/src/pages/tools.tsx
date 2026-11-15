@@ -208,12 +208,15 @@ export function ToolsPage() {
                 ...agent.handoffs.map((t) => ({ ...t, mode: "交接" })),
               ];
               const delegatedBy = agents
-                .filter(
-                  (other) =>
-                    other.tools.some(
-                      (t) => t.kind === "agent" && t.target === `agent:${agent.name}`,
-                    ) ||
-                    other.handoffs.some((h) => h.target === `agent:${agent.name}`),
+                .filter((other) =>
+                  other.tools.some(
+                    (t) => t.kind === "agent" && t.target === `agent:${agent.name}`,
+                  ),
+                )
+                .map((other) => other.name);
+              const handedOffBy = agents
+                .filter((other) =>
+                  other.handoffs.some((h) => h.target === `agent:${agent.name}`),
                 )
                 .map((other) => other.name);
               const toolCount = agent.tools.filter((t) => t.kind !== "agent").length;
@@ -258,7 +261,11 @@ export function ToolsPage() {
                     <ul className="agent-links">
                       {links.map((t) => (
                         <li key={`${t.mode}-${t.alias}`}>
-                          <span className="agent-links-kind">{t.mode}</span>
+                          <span
+                            className={`agent-links-kind ${t.mode === "交接" ? "handoff" : "delegation"}`}
+                          >
+                            {t.mode}
+                          </span>
                           <code>{t.alias}</code>
                           <span className="agent-links-arrow">→</span>
                           <code>{t.target.replace(/^agent:/, "")}</code>
@@ -275,8 +282,18 @@ export function ToolsPage() {
                   {delegatedBy.length > 0 && (
                     <ul className="agent-links">
                       <li>
-                        <span className="agent-links-kind">被委派</span>
+                        <span className="agent-links-kind delegation">被委派</span>
                         {delegatedBy.map((n) => (
+                          <code key={n}>{n}</code>
+                        ))}
+                      </li>
+                    </ul>
+                  )}
+                  {handedOffBy.length > 0 && (
+                    <ul className="agent-links">
+                      <li>
+                        <span className="agent-links-kind handoff">被交接</span>
+                        {handedOffBy.map((n) => (
                           <code key={n}>{n}</code>
                         ))}
                       </li>

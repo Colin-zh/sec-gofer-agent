@@ -30,6 +30,8 @@ export interface StreamBuffer {
   reasoning: string;
   startedAt: number;
   handoffs: { from: string; to: string }[];
+  /** as_tool 委派的子 agent（`delegate_start` 帧） */
+  delegates: string[];
   /** 这段回复期间触发的护栏（`guardrail` 帧）。 */
   guardrails: GuardrailHit[];
 }
@@ -120,6 +122,7 @@ function newBuffer(runId: string): StreamBuffer {
     reasoning: "",
     startedAt: Date.now(),
     handoffs: [],
+    delegates: [],
     guardrails: [],
   };
 }
@@ -475,6 +478,16 @@ function applyFrame(state: ChatState, frame: ServerFrame): ChatState {
             { from: frame.from_agent, to: frame.to_agent },
           ],
         },
+      };
+    }
+
+    case "delegate_start": {
+      const buffer = state.streaming ?? newBuffer(frame.run_id);
+      if (buffer.runId !== frame.run_id) return state;
+      if (buffer.delegates.includes(frame.agent)) return state;
+      return {
+        ...state,
+        streaming: { ...buffer, delegates: [...buffer.delegates, frame.agent] },
       };
     }
 

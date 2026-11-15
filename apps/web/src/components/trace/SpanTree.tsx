@@ -183,6 +183,9 @@ export function SpanTree({
                             {STATUS_TEXT[block.status] ?? block.status}
                           </em>
                         )}
+                        {node.attrs?.agent ? (
+                          <em className="tn-agent" title="所属 agent">{String(node.attrs.agent)}</em>
+                        ) : null}
                         {subline}
                       </span>
                       <span className="tn-gauge">

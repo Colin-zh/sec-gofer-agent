@@ -2060,6 +2060,11 @@ button:disabled {
   font-size: 9.5px; color: var(--text-muted); text-transform: uppercase;
   letter-spacing: 0.04em; flex: 0 0 42px;
 }
+.tn-agent {
+  font-style: normal; font-size: 10px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  padding: 0 5px; border-radius: 3px; margin-right: 6px;
+}
 .tn-badge {
   font-style: normal; padding: 0 5px; border-radius: 3px;
   font-size: 10px; flex: 0 0 auto;
@@ -2181,6 +2186,60 @@ button:disabled {
 .queue-tag.followup { background: var(--warn-bg); color: var(--warn); }
 .queue-text {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 交接提示：流式期间在对话里标一条「A 交接给 B」 */
+.handoff-note {
+  display: flex; flex-direction: column; gap: 3px;
+  margin: 4px 0;
+}
+.handoff-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-secondary);
+}
+.handoff-label {
+  font-weight: 600; color: var(--warn);
+  background: var(--warn-bg); padding: 1px 7px; border-radius: 4px;
+}
+.handoff-arrow { color: var(--text-muted); }
+
+/* 交接说明卡片：不是用户输入，渲染成系统提示（虚线边框 + 浅琥珀底，左对齐） */
+.row-handoff {
+  display: flex; justify-content: flex-start;
+  margin: 8px 0;
+}
+.handoff-card {
+  max-width: 78%;
+  padding: 8px 12px;
+  border: 1px dashed var(--warn);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  font-size: 12.5px;
+}
+.handoff-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 4px;
+}
+.handoff-task {
+  margin: 0; color: var(--text-secondary);
+  white-space: pre-wrap; word-break: break-word;
+}
+
+/* 委派提示（as_tool）：蕼青，和智能体组件页「委派」同色 */
+.delegate-note {
+  display: flex; flex-direction: column; gap: 3px;
+  margin: 4px 0;
+}
+.delegate-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-secondary);
+}
+.delegate-label {
+  font-weight: 600; color: #4338ca;
+  background: #eef2ff; padding: 1px 7px; border-radius: 4px;
+}
+.delegate-to {
+  color: #4338ca; font-weight: 600;
 }
 
 /* ── Trace session 视图 ── */
@@ -2338,6 +2397,11 @@ button:disabled {
   font-family: var(--mono); font-size: 11px; font-weight: 400;
   color: var(--text-muted); background: var(--bg);
   padding: 1px 6px; border-radius: 4px; user-select: all;
+}
+.span-head-agent {
+  font-size: 11px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  padding: 1px 7px; border-radius: 4px;
 }
 .span-head-meta {
   display: flex; flex-wrap: wrap; gap: 10px;
@@ -2604,6 +2668,11 @@ button:disabled {
   border-radius: 4px;
   background: #eef2ff;
   color: #4338ca;
+}
+/* 交接（控制权转移）用琥珀色，委派（调完回来）用上面的蕼青 —— 两组一眼可分 */
+.agent-links-kind.handoff {
+  background: #fef3e2;
+  color: #b45309;
 }
 .agent-links-arrow {
   color: #9ca3af;

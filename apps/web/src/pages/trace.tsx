@@ -366,6 +366,11 @@ export function TracePage() {
                 <div className="span-head-main">
                   <div className="span-head-title">
                     {currentSpan?.name ?? "（未选中 span）"}
+                    {currentSpan?.attrs?.agent ? (
+                      <span className="span-head-agent" title="当前 span 所属 agent">
+                        {String(currentSpan.attrs.agent)}
+                      </span>
+                    ) : null}
                     {currentSpan && (
                       <code className="span-head-id" title="span_id（落库主键）">
                         {currentSpan.id}
@@ -498,6 +503,7 @@ const ATTR_LABELS: Record<string, string> = {
   attempts: "尝试次数",
   ttft_ms: "TTFT（首 token）",
   ttfr_ms: "TTFR（首正文 token，答案开始）",
+  agent: "agent",
   validator: "validator",
   on: "挂载点",
   action: "动作",

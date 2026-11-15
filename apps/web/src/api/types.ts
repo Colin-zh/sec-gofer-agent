@@ -96,6 +96,8 @@ export type MessageOut = Omit<Schema["MessageOut"], "stop_reason"> & {
   /** 这条 assistant 怎么结束的（`stop` / `max_steps` …）。
    *  **历史上老消息没有这个字段**，所以是可选的。 */
   stop_reason?: string;
+  /** 交接说明（`metadata.sec.handoff`）：`{from, to}`。只有交接产生的 user 消息有。 */
+  handoff?: { from: string; to: string } | null;
 };
 
 /** 一次护栏触发。 */
@@ -110,7 +112,10 @@ export interface GuardrailHit {
   /** `fix` 时内容是否真的变了。 */
   changed: boolean;
 }
-export type ProcessStep = Schema["ProcessStepOut"];
+export type ProcessStep = Schema["ProcessStepOut"] & {
+  /** 委派目标 agent 名（as_tool 委派的工具步骤才有）。 */
+  delegate_to?: string | null;
+};
 export type PendingApproval = Schema["PendingOut"];
 export type RunStarted = Schema["RunStartedOut"];
 export type FeedbackOut = Schema["FeedbackOut"];
@@ -143,6 +148,11 @@ export type ServerFrame =
       run_id: string;
       turn: number;
       text: string;
+    }
+  | {
+      type: "delegate_start";
+      run_id: string;
+      agent: string;
     }
   | {
       type: "message_end";
