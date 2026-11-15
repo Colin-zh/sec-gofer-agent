@@ -8,6 +8,29 @@ import re
 
 from sec.tools.tool import tool
 
+#: 递归搜索**默认跳过**的目录。
+#:
+#: 不加的话，一句「情况」会命中 `.venv/.../jieba/dict.txt` 里**几万行词条**
+#: （实测：模型据此回答了「介绍一下我的情况」，结果 prompt 里全是 jieba 的
+#: `上述情况 3 n` / `用户 7103 n` 之类的噪音，真正的对话被挤没了）。
+_SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    "dist",
+    "build",
+    ".next",
+    ".turbo",
+    "target",
+    "vendor",
+}
+
 
 @tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def grep(
@@ -29,7 +52,9 @@ def grep(
 
     results: list[str] = []
     count = 0
-    for root, _dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(path):
+        # **就地剪枝**：`os.walk` 会读这个列表，改它就不会往下走
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
         for name in files:
             if include and not fnmatch.fnmatch(name, include):
                 continue

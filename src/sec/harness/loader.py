@@ -31,7 +31,13 @@ from sec.agent.bindings import (
     SkillBinding,
     ToolBinding,
 )
-from sec.agent.definition import AgentDefinition, AgentId, AgentPolicy, RuntimePolicy
+from sec.agent.definition import (
+    AgentDefinition,
+    AgentId,
+    AgentPolicy,
+    RuntimePolicy,
+    SubagentProfile,
+)
 from sec.runtime.resolver import DefaultToolResolver, ToolResolver
 from sec.tools.tool import Tool
 
@@ -153,6 +159,28 @@ def _read_runtime(path: Path | None) -> RuntimeConfig:
     )
 
 
+def _read_as_subagent(raw: object, where: Path) -> SubagentProfile | None:
+    """`as_subagent:` 块 → `SubagentProfile`。
+
+    **没写 = `None` = 不允许被 `ref: agent:` 引用**（默认关闭，因为递归装配
+    子 agent 会拉起它全部的工具/技能/MCP）。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise HarnessError(f"{where}: as_subagent must be a mapping")
+    max_turns = raw.get("max_turns")
+    if max_turns is not None and (not isinstance(max_turns, int) or max_turns < 1):
+        raise HarnessError(f"{where}: as_subagent.max_turns must be a positive integer")
+    other = set(raw) - {"read_only", "max_turns"}
+    if other:
+        raise HarnessError(f"{where}: as_subagent has unknown keys: {sorted(other)}")
+    try:
+        return SubagentProfile(read_only=bool(raw.get("read_only", False)), max_turns=max_turns)
+    except ValueError as exc:
+        raise HarnessError(f"{where}: {exc}") from exc
+
+
 def _split_ref(raw: str, *, where: Path) -> ResourceRef:
     """`builtin:read` → `ResourceRef("builtin", "read")`。"""
     namespace, sep, resource_id = raw.partition(":")
@@ -191,15 +219,34 @@ def _read_spec(
     # ── 工具 ──
     tool_bindings: list[ToolBinding] = []
     extra_tools: list[Tool] = []
+    #: `harness.yaml` 里**显式列出的**内置工具。一个都没列 → `None`（按 `read_only`）。
+    #: 列了 → **只加载列出来的那些**（显式声明胜过 `read_only` 的批量语义）。
+    declared_builtins: list[str] = []
     for index, item in enumerate(cfg.get("tools") or ()):
         if not isinstance(item, dict) or "ref" not in item:
             raise HarnessError(f"{directory}/harness.yaml: tools[{index}] must have 'ref'")
         ref = _split_ref(str(item["ref"]), where=directory / "harness.yaml")
         alias = str(item.get("alias") or ref.resource_id)
-        tool_bindings.append(ToolBinding(binding_id=f"tool-{alias}", ref=ref, alias=alias))
+        raw_desc = item.get("description")
+        tool_bindings.append(
+            ToolBinding(
+                binding_id=f"tool-{alias}",
+                ref=ref,
+                alias=alias,
+                # 只为 `ref: agent:` 而设：决定模型何时委托子 agent
+                description=str(raw_desc) if raw_desc is not None else None,
+            )
+        )
+        if ref.namespace == "agent":
+            # **子 agent 不进 `Agent.tools`**：`as_tool` 需要 `Settings`/provider，
+            # 只能在装配期（持有这些的那一层）创建。这里只留下引用。
+            continue
         if ref.namespace == "builtin":
-            # 内置工具由 `Agent.read_only` 决定加载哪一批，**不能**再进 `Agent.tools`
-            # （`ToolRegistry.register` 重名会抛 ValueError）。
+            # 内置工具**不进 `Agent.tools`**（那会重复注册）。但要把名字记下来：
+            # 显式列了 `builtin:xxx` 就只加载这些 —— 否则「我在 yaml 里写了
+            # `tools: [builtin:ls]`」会以为只给 ls，实际全给了（实测：`lead`
+            # 连 `bash` 都有，模型自己动手，子 agent 一次没被调）。
+            declared_builtins.append(ref.resource_id)
             if runtime.read_only and ref.resource_id not in _READ_ONLY_BUILTINS:
                 raise HarnessError(
                     f"{directory}/harness.yaml: builtin tool {ref.resource_id!r} "
@@ -257,6 +304,20 @@ def _read_spec(
             f"{sorted(clash)}"
         )
 
+    as_subagent = _read_as_subagent(cfg.get("as_subagent"), directory / "harness.yaml")
+    if as_subagent is not None and as_subagent.read_only and not runtime.read_only:
+        # **两个 `read_only` 必须一致**：`AgentPolicy.read_only` 决定加载哪批内置工具，
+        # `as_subagent.read_only` 只是「我保证只读，调用方可以并行」的声明。
+        # 不自相矛盾要在**加载期**就抦住（用户看得懂哪份 yaml 错了），
+        # 不能拖到装配期才报。
+        raise HarnessError(
+            f"{directory}/harness.yaml: as_subagent.read_only=true requires "
+            f"runtime read_only: true (otherwise it still binds edit/write/bash). "
+            f"Put `read_only: true` in a runtime.yaml and reference it via "
+            f"`runtime: runtime.yaml` in harness.yaml — **a runtime.yaml that is not "
+            f"referenced is silently ignored**."
+        )
+
     definition = AgentDefinition(
         id=AgentId(str(cfg.get("id") or name)),
         name=name,
@@ -267,8 +328,17 @@ def _read_spec(
             skills=tuple(skill_bindings),
             handoffs=tuple(handoff_bindings),
         ),
-        policy=AgentPolicy(read_only=runtime.read_only),
+        policy=AgentPolicy(
+            read_only=runtime.read_only,
+            # **判据是「有没有写 `tools:` 这一节」，不是「列了几个 builtin」**：
+            # `tools: [ref: agent:xxx]`（纯协调者）也是「写了 tools 但一个
+            # builtin 都没列」→ 必须给 `()`（零内置工具）。
+            # 按 `declared_builtins` 是否非空判断会把这种情况当成「没写 tools」
+            # → 回落 `read_only` 批量给 4 个 → 模型自己查，委派形同虚设（实测）。
+            builtin_tools=tuple(declared_builtins) if cfg.get("tools") else None,
+        ),
         runtime=runtime.to_policy(),
+        as_subagent=as_subagent,
     )
 
     return _Spec(
@@ -381,6 +451,8 @@ def _load_one(
         tools=spec.tools,
         handoffs=tuple(targets),
         read_only=spec.runtime.read_only,
+        # `builtin_tools=()` → 纯协调者（只能委派）。`None` → 按 read_only 批量。
+        builtin_tools=spec.definition.policy.builtin_tools,
         skills=spec.skills_dir,
         runtime=spec.definition.runtime,
     )

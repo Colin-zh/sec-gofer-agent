@@ -70,10 +70,11 @@ def _fields(definition: AgentDefinition) -> dict[str, str]:
     return {
         "description": definition.description,
         "instructions": definition.instructions,
-        "bindings.tools": str([(x.alias, str(x.ref)) for x in b.tools]),
+        "bindings.tools": str([(x.alias, str(x.ref), x.description or "") for x in b.tools]),
         "bindings.skills": str([(x.alias, x.load_mode) for x in b.skills]),
         "bindings.knowledge": str([(x.ref.resource_id, x.top_k) for x in b.knowledge]),
         "bindings.handoffs": str([(x.alias, x.ref.resource_id, x.description) for x in b.handoffs]),
+        "as_subagent": str(definition.as_subagent),
         "policy.memory": str(definition.policy.memory),
         "policy.read_only": str(definition.policy.read_only),
         "runtime.max_steps": str(definition.runtime.max_steps),

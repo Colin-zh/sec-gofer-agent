@@ -281,13 +281,23 @@ class Memory:
         store: SessionStore,
         *,
         scope: str,
+        max_turns: int | None = None,
     ) -> MaintenanceResult:
+        """把未整理的 turn 沉淀成记忆。
+
+        `max_turns`：**单次最多补几个 turn**。关记忆很久之后重新打开会积压
+        一堆待整理 turn，一次全跑完会让那一轮响应卡几十秒到几分钟 ——
+        所以按批处理，剩下的留给下次（`consolidated` 标记保证不重复）。
+        """
         self.validate_maintenance(store, scope)
         completed: list[MaintenanceTurnResult] = []
         stage = "source"
         end_id = None
         try:
             turns = session.unconsolidated_turns(scope)
+            if max_turns is not None and max_turns > 0:
+                # 只取**最早的**几个：按时间顺序补，和「重新打开后从头补」的直觉一致
+                turns = turns[:max_turns]
             await self._validate_persisted(session, store, turns)
             for turn in turns:
                 end = turn[-1]

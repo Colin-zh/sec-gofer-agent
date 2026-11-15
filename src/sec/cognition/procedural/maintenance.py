@@ -20,6 +20,7 @@ from sec.exceptions.errors import ProceduralError
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message, UserMessage
+from sec.observability.tracing import span
 from sec.session.session import Session
 from sec.storage.repo_store import RepoStore
 from sec.storage.session_store import SessionEntry, SessionStore
@@ -399,8 +400,19 @@ class ProceduralMaintainer:
                 "applies_to": target.applies_to,
             },
             "published": existing,
+            # **只给 user / assistant 的正文**：`tool_result` 是工具输出
+            # （文件列表、grep 结果），和「用户偏好/方法」无关。
+            # 实测：`grep 蓬蓬|棒棒|用户|情况` 命中 jieba 词典几万行，
+            # 真正的对话被挤得只剩几个字，提取出来的全是噪音。
+            # `assistant` 的空 text（tool_call 那一轮）也没信息，一并过滤。
             "turn": [
-                {"entry_id": e.id, "role": e.message.role, "text": e.message.text} for e in turn
+                {
+                    "entry_id": e.id,
+                    "role": e.message.role,
+                    "text": e.message.text,
+                }
+                for e in turn
+                if e.message.role in ("user", "assistant") and (e.message.text or "").strip()
             ],
         }
         with call_kind(CallKind.PROCEDURAL_EXTRACT):
@@ -564,14 +576,21 @@ class ProceduralMaintainer:
                     expected_leaf = session.active_leaf_id
                     stage = "prepare"
                     source = self._source(session, end, target)
-                    receipt = await asyncio.to_thread(self.repository.receipt, source)
+                    async with span("git.receipt", kind="maintenance") as sp:
+                        receipt = await asyncio.to_thread(self.repository.receipt, source)
+                        # 有 receipt = 这段已经处理过（幂等恢复）；没有 = 新内容
+                        sp.attrs["result"] = receipt[:12] if receipt else "（未处理过）"
                     recovered = receipt is not None
                     changed = recovered
                     if receipt is not None:
                         revision = receipt
                     else:
-                        revision = await asyncio.to_thread(lambda: self.repository.revision)
-                        existing = await asyncio.to_thread(self._existing, target, revision)
+                        async with span("git.revision", kind="maintenance") as sp:
+                            revision = await asyncio.to_thread(lambda: self.repository.revision)
+                            sp.attrs["result"] = revision[:12]
+                        async with span("git.read", kind="maintenance", target=target.name) as sp:
+                            existing = await asyncio.to_thread(self._existing, target, revision)
+                            sp.attrs["entries"] = len(existing)
                         extraction = await self._extract(turn, target, existing)
                         changes = self._changes(target, existing, extraction["operations"])
                         if changes:

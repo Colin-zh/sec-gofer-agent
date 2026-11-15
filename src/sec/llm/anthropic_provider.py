@@ -74,15 +74,19 @@ class AnthropicProvider:
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AssistantMessage:
-        """完整响应：消费 stream 取最终消息。"""
-        return await complete_from_stream(self, messages, tools, options)
+        """完整响应：消费 stream 取最终消息（`on_call` 按调用覆盖计量钩子）。"""
+        return await complete_from_stream(self, messages, tools, options, on_call=on_call)
 
     async def stream(
         self,
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         """流式响应：转发文本/思维链增量，结束时产出完整消息。"""
         started_at = time.monotonic()
@@ -126,7 +130,7 @@ class AnthropicProvider:
             _from_anthropic_message(response),
             usage=_with_attempts(_from_anthropic_message(response).usage, attempts),
         )
-        await _report_call(self._on_call, self._model, message.usage, started_at)
+        await _report_call(on_call or self._on_call, self._model, message.usage, started_at)
         yield Completed(message)
 
     async def aclose(self) -> None:

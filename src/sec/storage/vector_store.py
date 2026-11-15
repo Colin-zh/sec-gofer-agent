@@ -17,6 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sec.llm.embedding import Embedder
+from sec.observability.tracing import span
 from sec.storage.engine import Database
 from sec.utils.id import new_id
 
@@ -170,7 +171,24 @@ class SqliteVectorStore:
         self._table = row_cls.__table__
 
     async def prepare(self, content: str) -> Vector:
-        return _normalize((await self._embedder.embed([content]))[0])
+        # embedding 调用**不产生 `model_call` 事件**（那是 LLM 的），
+        # 不打点的话记忆写入那段在 trace 里是纯空白。
+        #
+        # `kind="maintenance"` 是**有意的近似**：维护时的 embedding（沉淀事实/技能，
+        # 一次 7 个）占绝大多数；检索时的那一次被 `retrieve` span 包着，视觉上能看出
+        # 是检索阶段。单独开一个 `embedding` kind 会让左栏筛选器变 8 个、一行放不下，
+        # 收益不抵成本（讨论过 A/B/C 三方案，选 A）。
+        async with span(
+            "embedding",
+            kind="maintenance",
+            chars=len(content),
+            # 前 120 字：能看出「嵌的是哪段记忆/知识」，不然只有一个字符数
+            preview=content[:120],
+        ) as sp:
+            vector = _normalize((await self._embedder.embed([content]))[0])
+            # 维度是**退出时才知道**的（要等 embedding 返回）
+            sp.attrs["dims"] = len(vector)
+            return vector
 
     def _embedding_value(self, embedding: Vector) -> Any:
         return json.dumps(embedding)
@@ -509,7 +527,15 @@ class NativeVectorStore(SqliteVectorStore):
     """
 
     async def prepare(self, content: str) -> Vector:
-        return tuple((await self._embedder.embed([content]))[0])
+        async with span(
+            "embedding",
+            kind="maintenance",
+            chars=len(content),
+            preview=content[:120],
+        ) as sp:
+            vector = tuple((await self._embedder.embed([content]))[0])
+            sp.attrs["dims"] = len(vector)
+            return vector
 
     def _embedding_value(self, embedding: Vector) -> Any:
         return list(embedding)

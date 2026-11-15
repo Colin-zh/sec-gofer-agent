@@ -136,6 +136,19 @@ def _add_missing_columns(sync_conn: Any) -> None:
         ("sessions", "agent_id", "VARCHAR(64) DEFAULT ''"),
         ("sessions", "memory_enabled", "BOOLEAN DEFAULT TRUE NOT NULL"),
         ("sessions", "knowledge_corpora", "TEXT DEFAULT '[]'"),
+        # 护栏 per-user：主键自带用户前缀，这列只用于过滤/索引
+        ("guardrail_instances", "user_id", "VARCHAR(64) DEFAULT 'local'"),
+        # span 状态三档：ok / warn（护栏修正）/ error
+        ("trace_spans", "status", "VARCHAR(10) DEFAULT 'ok'"),
+        # traces 反规范化聚合（列表页免扫 spans + 解析 JSON）
+        ("traces", "duration_ms", "FLOAT DEFAULT 0"),
+        ("traces", "input_tokens", "BIGINT DEFAULT 0"),
+        ("traces", "output_tokens", "BIGINT DEFAULT 0"),
+        ("traces", "cache_read_tokens", "BIGINT DEFAULT 0"),
+        ("traces", "cost_usd", "FLOAT DEFAULT 0"),
+        ("traces", "errors", "INTEGER DEFAULT 0"),
+        ("traces", "warns", "INTEGER DEFAULT 0"),
+        ("traces", "status", "VARCHAR(10) DEFAULT 'ok'"),
     ):
         if table not in existing:
             continue

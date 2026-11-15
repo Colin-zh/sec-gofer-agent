@@ -33,6 +33,7 @@ class LLMValidator(Validator):
             return None
         with call_kind(CallKind.GUARDRAILS_VALIDATE):
             reply = await self.provider.complete(
+                # 护栏在 `input` 阶段跑，`current_bus()` 还是空的 —— 必须由
                 [
                     Message.system(
                         "你是内容安全校验器。判断待校验文本是否命中给定的风险条件，"

@@ -197,6 +197,18 @@ class Cognition:
 
     # ---- 读：门控 + 跨源融合 ----
 
+    async def decide(self, query: str, *, context: Sequence[AnyMessage] = ()) -> Any:  # noqa: ANN401 — MemoryGateDecision | None
+        """门控判断「要不要检索」。`None` = 没有可用的 gate（只有知识库）。
+
+        **抽出来是为了让调用方先判再搜**：门控本身要调一次 LLM，
+        如果和检索包在同一个 span 里，`retrieve` 的耗时就包含了判定时间，
+        trace 上看起来像「先检索才发现不该检索」。
+        """
+        gate = self._memory.gate if self._memory is not None else None
+        if gate is None:
+            return None
+        return await gate.decide(query, context=context)
+
     async def retrieve(
         self,
         query: str,
@@ -218,14 +230,10 @@ class Cognition:
         if not self._retriever.sources:
             return EvidenceBundle(status="empty")
         # 门控属于事实记忆；没有 memory 时（只有知识库/技能）直接查
-        gate = self._memory.gate if self._memory is not None else None
-        if use_gate and gate is not None:
-            decision = await gate.decide(query, context=context)
-            if not decision.retrieve:
-                return EvidenceBundle(status="empty")
-            search_query = decision.query
-        else:
-            search_query = query
+        decision = await self.decide(query, context=context) if use_gate else None
+        if decision is not None and not decision.retrieve:
+            return EvidenceBundle(status="empty")
+        search_query = decision.query if decision is not None else query
         filters = SearchFilters(scopes=scopes, corpora=corpora)
         # 有知识库时并入 `public`：BM25 是**跨源共享分支**（一张 keyword_fts 表
         # 一次查），不经过 Knowledge.keyword_search 的包装；不在这里并入，
@@ -261,10 +269,18 @@ class Cognition:
         self._facts().validate_maintenance(store, scope)
 
     async def maintain(
-        self, session: Session, store: SessionStore, *, scope: str
+        self,
+        session: Session,
+        store: SessionStore,
+        *,
+        scope: str,
+        max_turns: int | None = None,
     ) -> MaintenanceResult:
-        """从会话树提取事实 + 情景片段（逐 turn 原子提交）。"""
-        return await self._facts().maintain(session, store, scope=scope)
+        """从会话树提取事实 + 情景片段（逐 turn 原子提交）。
+
+        `max_turns`：单次最多补几个 turn（积压时按批处理，见 `Memory.maintain`）。
+        """
+        return await self._facts().maintain(session, store, scope=scope, max_turns=max_turns)
 
     # ---- 程序记忆 ----
 

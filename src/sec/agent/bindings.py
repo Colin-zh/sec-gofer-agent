@@ -87,11 +87,18 @@ def _validate_alias(alias: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class ToolBinding:
-    """绑定一个工具；`alias` 是模型可见名字（可重命名资源）。"""
+    """绑定一个工具；`alias` 是模型可见名字（可重命名资源）。
+
+    `description` 覆盖资源自带的描述。**对 `ref: agent:<id>` 尤其重要**：
+    `as_tool` 的描述决定模型何时委托，而那是**调用方的决策**——
+    "查资料时叫它" 和子 agent 自己的 "我是研究员" 常常要分开写。
+    `None` = 用资源自带的。
+    """
 
     binding_id: str
     ref: ResourceRef
     alias: str
+    description: str | None = None
 
     def __post_init__(self) -> None:
         _validate_binding_id(self.binding_id)

@@ -105,7 +105,40 @@ class AgentPolicy:
 
     memory: MemoryUsePolicy = field(default_factory=MemoryUsePolicy)
     read_only: bool = False
+    #: **精确指定**加载哪些内置工具。
+    #:
+    #: - `None`（默认）→ 按 `read_only` 走：`false` 全量 7 个，`true` 只读 4 个
+    #: - `()` → **一个都不给**（纯协调者：只能靠委派/自定义工具）
+    #: - `("ls", "read")` → 只给这两个
+    #:
+    #: 为什么需要它：`read_only` 只有两档，做不出「我完全不查、只派活」的
+    #: 协调者 —— 实测模型拿到 `read` 就自己读了，子 agent 一次都不会被调。
+    builtin_tools: tuple[str, ...] | None = None
     """只加载只读内置工具（read / ls / grep / find）。"""
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentProfile:
+    """别的 agent 通过 `ref: agent:<id>` 引用我时生效的**接口契约**。
+
+    为什么不放在调用方：
+    - `read_only` / `max_turns` 是「**我怎么被用**」，不是「我要用谁」。
+      A、D、E 都引用 B 时只写一次，避免三份声明不一致。
+    - 调用方无从校验（B 说只读但绑了 `write`？只有 B 自己知道）。
+
+    `read_only=True` 是**声明 + 装配期强制校验**：`expand_agent_refs()` 会检查
+    子 agent 的 registry 里有没有写类工具，有就报错——否则父 loop 会并行执行
+    两个都在写文件的子 run。
+    """
+
+    read_only: bool = False
+    max_turns: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_turns is not None and self.max_turns < 1:
+            raise ValueError(
+                "SubagentProfile.max_turns must be >= 1 (got " + repr(self.max_turns) + ")"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +155,10 @@ class AgentDefinition:
     bindings: AgentBindings = field(default_factory=AgentBindings)
     policy: AgentPolicy = field(default_factory=AgentPolicy)
     runtime: RuntimePolicy = field(default_factory=RuntimePolicy)
+    #: **`None`（默认）= 不允许被 `ref: agent:` 引用。**
+    #: 递归装配子 agent 是有代价的（它的 tools/skills/MCP 全要装、MCP 要连），
+    #: 不能让任何一个 agent 都被意外拉起来。
+    as_subagent: SubagentProfile | None = None
     schema_version: int = 1
 
     def __post_init__(self) -> None:

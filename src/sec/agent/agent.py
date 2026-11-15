@@ -88,6 +88,8 @@ class Agent:
     # 内置工具默认全加载（read/ls/grep/find/bash/write/edit）。
     # read_only=True → 只加载只读的（read/ls/grep/find），适合只读场景。
     read_only: bool = False
+    # builtin_tools=() → 一个内置工具都不给（纯协调者，只能派活）。
+    builtin_tools: tuple[str, ...] | None = None
     # 技能目录（渐进式披露）：传路径就自动注册 load_skill / read_skill_file，
     # 并把技能目录注入 system prompt。不用再手写 make_skill_tool。
     skills: str | Path | SkillSource | None = None
@@ -112,7 +114,12 @@ class Agent:
         破坏性的 `bash` / `write` / `edit` 默认可用，但**护栏的审批闸门**会拦住
         （见 [[agent]] 决策 8）：默认能调 ≠ 默认能乱写。
         """
-        names = READ_ONLY_BUILTINS if self.read_only else ALL_BUILTINS
+        if self.builtin_tools is not None:
+            # **显式声明胜过批量语义**：`()` = 一个都不给。
+            # 不在 ALL_BUILTINS 里的名字由 `resolve_builtins` 报错，别静默丢。
+            names = self.builtin_tools
+        else:
+            names = READ_ONLY_BUILTINS if self.read_only else ALL_BUILTINS
         skill_tools: tuple[Tool, ...] = ()
         if self.skills is not None:
             assert isinstance(self.skills, SkillSource)  # __post_init__ 已归一化
@@ -177,6 +184,7 @@ class Agent:
         mailbox: Mailbox | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
+        memory_maintenance_batch: int | None = None,
         procedural_maintenance_threshold: int | None = None,
         cancel: Any = None,
         resume_turn: bool | None = None,
@@ -202,6 +210,7 @@ class Agent:
             task,
             max_steps=resolved_max_steps,
             max_handoffs=(resolved_max_handoffs if resolved_max_handoffs is not None else 3),
+            agent=self.name,
             bus=bus,
             provider=provider,
             session_id=session_id,
@@ -215,6 +224,7 @@ class Agent:
             user_id=user_id,
             corpora=corpora,
             memory_maintenance_threshold=memory_maintenance_threshold,
+            memory_maintenance_batch=memory_maintenance_batch,
             procedural_maintenance_threshold=procedural_maintenance_threshold,
             cancel=cancel,
             resume_turn=resume_turn,
@@ -288,6 +298,7 @@ class Agent:
         mailbox: Mailbox | None = None,
         procedural_context: ProceduralContext | None = None,
         memory_maintenance_threshold: int | None = None,
+        memory_maintenance_batch: int | None = None,
         procedural_maintenance_threshold: int | None = None,
         cancel: Any = None,
         resume_turn: bool | None = None,
@@ -331,6 +342,7 @@ class Agent:
                     extra_tools=extra_tools,
                     procedural_context=procedural_context,
                     memory_maintenance_threshold=memory_maintenance_threshold,
+                    memory_maintenance_batch=memory_maintenance_batch,
                     procedural_maintenance_threshold=procedural_maintenance_threshold,
                     cancel=cancel,
                 )

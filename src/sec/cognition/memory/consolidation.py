@@ -220,7 +220,11 @@ class MemoryConsolidator:
 
     async def _extract(self, messages: list[AnyMessage]) -> list[MemoryEntry]:
         """模型失败或非法结果明确传播，不伪装成空候选。"""
-        conversation = "\n".join(f"[{m.role}]: {m.text}" for m in messages)
+        # **只给 user / assistant 的正文**：`tool_result` 是工具输出，
+        # 和「用户的事实/偏好」无关 —— 一次 `grep` 就能把 prompt 塞满
+        # 文件列表和词典命中，真正的对话反而被挤掉。
+        usable = [m for m in messages if m.role in ("user", "assistant") and (m.text or "").strip()]
+        conversation = "\n".join(f"[{m.role}]: {m.text}" for m in usable)
         with call_kind(CallKind.MEMORY_EXTRACT):
             response = await self._provider.complete(
                 [Message.system(_EXTRACT_SYSTEM), Message.user(conversation)]

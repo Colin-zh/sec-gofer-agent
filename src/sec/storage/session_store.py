@@ -205,6 +205,14 @@ class SessionStoreProtocol(Protocol):
         offset: int = 0,
     ) -> tuple[SessionSummary, ...]: ...
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None: ...
+    async def list_users(self) -> tuple[str, ...]:
+        """出现过的 `user_id`（去重、按最近活跃倒序）。
+
+        管理界面的「切换用户」靠它 —— **不新建 users 表**：身份由反代/登录层
+        决定，SDK 只知道「哪些 id 建过会话」。凭空造一张 users 表会让两边不一致。
+        """
+        ...
+
     async def update_settings(
         self,
         session_id: str,
@@ -371,6 +379,10 @@ class SessionStore:
             self._store = DatabaseSessionStore(database, ensure_schema=ensure_schema)
         else:
             raise ValueError(f"unsupported backend: {backend!r}")
+        #: 实际生效的后端（`in_memory` / `database`）。
+        #: 调用方用它判断「数据会不会在重启后消失」—— 不设这个属性的话，
+        #: 只能去 `isinstance(store._store, ...)` 猜实现。
+        self.backend = backend
 
     @classmethod
     def from_settings(
@@ -416,6 +428,9 @@ class SessionStore:
 
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
         return await self._store.rename(session_id, name, user_id=user_id)
+
+    async def list_users(self) -> tuple[str, ...]:
+        return await self._store.list_users()
 
     async def update_settings(
         self,
@@ -938,6 +953,24 @@ class DatabaseSessionStore:
             row.name = _normalize_name(name)
             await s.commit()
 
+    async def list_users(self) -> tuple[str, ...]:
+        """按最近活跃倒序的去重 user_id（含零会话用户不可能出现，见协议注释）。"""
+        await self._ready()
+        try:
+            async with self._db.session() as s:
+                rows = (
+                    await s.execute(
+                        select(SessionRow.user_id, func.max(SessionRow.updated_at))
+                        .group_by(SessionRow.user_id)
+                        .order_by(func.max(SessionRow.updated_at).desc())
+                    )
+                ).all()
+        except Exception as exc:  # noqa: BLE001 — 缺表 = 还没有任何用户
+            if self._is_missing_table(exc):
+                return ()
+            raise
+        return tuple(str(row[0]) for row in rows)
+
     async def update_settings(
         self,
         session_id: str,
@@ -947,7 +980,7 @@ class DatabaseSessionStore:
         knowledge_corpora: tuple[str, ...] | None = None,
         user_id: str | None = None,
     ) -> None:
-        """改会话级配置（agent / 记忆开关 / 追加语料库）。
+        """改会话级配置（agent / 记忆开关 / 记忆节奏 / 追加语料库）。
 
         **不做乐观锁**：和 `rename` 同理，配置冲突无所谓（后写赢），
         而且它不是树写入（不碰 `version` / `active_leaf_id`）。
@@ -1113,6 +1146,12 @@ class InMemorySessionStore:
             )
         items.sort(key=lambda item: (-item.updated_at, item.id))
         return tuple(items[offset : offset + limit])
+
+    async def list_users(self) -> tuple[str, ...]:
+        counts: dict[str, float] = {}
+        for session_id, owner in self._owners.items():
+            counts[owner] = max(counts.get(owner, 0.0), self._updated.get(session_id, 0.0))
+        return tuple(owner for owner, _ in sorted(counts.items(), key=lambda kv: -kv[1]))
 
     async def update_settings(
         self,

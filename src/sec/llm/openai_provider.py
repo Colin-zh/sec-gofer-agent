@@ -93,15 +93,23 @@ class OpenAIProvider:
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AssistantMessage:
-        """完整响应：消费 stream 取最终消息。"""
-        return await complete_from_stream(self, messages, tools, options)
+        """完整响应：消费 stream 取最终消息。
+
+        `on_call` **按调用覆盖**计量钩子：并发时不能改实例属性（会互相覆盖），
+        而护栏这类「在 run 之外也要上报」的调用方需要绑自己的 bus。
+        """
+        return await complete_from_stream(self, messages, tools, options, on_call=on_call)
 
     async def stream(
         self,
         messages: Sequence[AnyMessage],
         tools: Sequence[ToolSpec] = (),
         options: ModelRequestOptions | None = None,
+        *,
+        on_call: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         """流式响应：转发文本/思维链增量，结束时产出完整消息。"""
         started_at = time.monotonic()
@@ -208,7 +216,14 @@ class OpenAIProvider:
             usage=_with_attempts(_from_openai_usage(usage_raw), attempts),
             stop_reason=_openai_stop_reason(finish_reason),
         )
-        await _report_call(self._on_call, self._model, completed.usage, started_at)
+        await _report_call(
+            on_call or self._on_call,
+            self._model,
+            completed.usage,
+            started_at,
+            messages=messages,
+            reply=completed.text,
+        )
         yield Completed(completed)
 
     async def aclose(self) -> None:
@@ -275,15 +290,54 @@ def _to_openai_tools(tools: Sequence[ToolSpec]) -> list[dict[str, Any]]:
     ]
 
 
+def _io_text(value: Any, limit: int | None = None) -> str:
+    """messages / reply → 可读文本（`limit=None` 时**全量不截断**）。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value
+    else:
+        # Message / content block：取 text 字段，拼成 "[role]\n正文"
+        parts: list[str] = []
+        for item in value if isinstance(value, (list, tuple)) else [value]:
+            role = getattr(item, "role", "")
+            content = getattr(item, "content", item)
+            chunks: list[str] = []
+            for block in content if isinstance(content, (list, tuple)) else [content]:
+                text = getattr(block, "text", None)
+                if text is None and isinstance(block, str):
+                    text = block
+                if text:
+                    chunks.append(str(text))
+                elif getattr(block, "type", "") == "tool_use":
+                    chunks.append(f"<tool_use {getattr(block, 'name', '')}>")
+            body = "\n".join(chunks)
+            parts.append(f"[{role or '?'}]\n{body}" if role else body)
+        text = "\n\n".join(parts)
+    if limit is None or len(text) <= limit:
+        return text
+    return f"{text[:limit]}…（共 {len(text)} 字）"
+
+
 async def _report_call(
     hook: ModelCallHook | None,
     model: str,
     usage: Usage | None,
     started_at: float,
+    *,
+    messages: Any = None,
+    reply: Any = None,
 ) -> None:
     """上报一次调用（观测失败不影响主流程）。"""
     if hook is None or usage is None:
         return
+    # **全量记录，不截断**：trace 页要看完整的消息（含 system prompt 和历史），
+    # 截断会让「模型到底看到了什么」变成猜。DB 侧是 TEXT，没有长度硬限制。
+    record_kwargs: dict[str, Any] = {}
+    if messages is not None:
+        record_kwargs["input"] = _io_text(messages)
+    if reply:
+        record_kwargs["output"] = _io_text(reply)
     try:
         await hook(
             ModelCallRecord(
@@ -292,6 +346,7 @@ async def _report_call(
                 usage=usage,
                 kind=current_call_kind(),
                 latency_ms=(time.monotonic() - started_at) * 1000,
+                **record_kwargs,
             )
         )
     except Exception:  # noqa: BLE001 — 观测异常不应影响调用

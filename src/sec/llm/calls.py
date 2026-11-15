@@ -42,6 +42,10 @@ class ModelCallRecord:
     model: str
     usage: Usage
     kind: str = CallKind.CHAT
+    input: str = ""
+    """发给模型的 messages（脱敏截断，仅 trace 用）。"""
+    output: str = ""
+    """模型回复正文（脱敏截断，仅 trace 用）。"""
     latency_ms: float | None = None
 
 

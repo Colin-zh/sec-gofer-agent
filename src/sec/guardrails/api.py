@@ -31,6 +31,9 @@ class ValidatorConfig:
     on: tuple[str, ...] | None = None  # 覆盖类默认挂载点
     on_fail: OnFailAction | None = None  # 覆盖类默认失败动作
     params: dict[str, Any] = field(default_factory=dict)  # 外部参数（substring/min/max/...）
+    instance_id: str = ""
+    """实例标识（`BanList@2`）。**只用于遥测**：同一个 validator 配多次时，
+    `guardrail_triggered` 事件靠它区分是哪一个实例触发的。"""
 
 
 # 内置配置模板（preset）：命名的配置列表，用户套用 + overrides 覆盖
@@ -116,8 +119,34 @@ class Guardrails:
         self.suggest_alternatives = suggest_alternatives  # 挂起时自动生成安全替代建议
         self._policy = policy or ReadOnlyApprovalPolicy()
         self._validators: list[tuple[Validator, OnFailAction | None, dict]] = []
+        #: 注册时捕获（`_dispatch` 要发 `guardrail_triggered` 事件，见 `register`）
+        self._bus: EventBus | None = None
+        #: `id(validator) → instance_id`（遥测用，见 `ValidatorConfig.instance_id`）
+        self._instance_ids: dict[int, str] = {}
         if not self._validators_for(Event.TOOL_CALL):
             self.use(ToolCallApproval(self._policy))
+
+    def rebuild(self, config: Sequence[ValidatorConfig | dict]) -> None:
+        """**就地**换配置，不动已注册的 handler。
+
+        bus 上注册的是 `self._dispatch`（绑定方法），所以改 `_validators` 内容就能
+        让「下一个 run 生效」，不用卸载重挂 —— server 侧改护栏配置时靠这个热更新。
+        会话级 bus 是常驻的（WS 连接时建的），不重建的话改完配置要等重连才生效。
+
+        构造函数加的内置 validator（`ToolCallApproval`）会被保留。
+        """
+        builtin = [item for item in self._validators if isinstance(item[0], ToolCallApproval)]
+        self._validators = builtin
+        self._instance_ids.clear()
+        for item in config:
+            cfg = item if isinstance(item, ValidatorConfig) else ValidatorConfig(**item)
+            self.use(
+                cfg.validator,
+                on=cfg.on,
+                on_fail=cfg.on_fail,
+                instance_id=cfg.instance_id,
+                **cfg.params,
+            )
 
     @classmethod
     def from_config(
@@ -131,7 +160,13 @@ class Guardrails:
         g = cls(provider=provider, policy=policy, suggest_alternatives=suggest_alternatives)
         for item in config:
             cfg = item if isinstance(item, ValidatorConfig) else ValidatorConfig(**item)
-            g.use(cfg.validator, on=cfg.on, on_fail=cfg.on_fail, **cfg.params)
+            g.use(
+                cfg.validator,
+                on=cfg.on,
+                on_fail=cfg.on_fail,
+                instance_id=cfg.instance_id,
+                **cfg.params,
+            )
         return g
 
     @classmethod
@@ -163,6 +198,7 @@ class Guardrails:
         validator: Validator | type[Validator] | str,
         on: tuple[str, ...] | None = None,
         on_fail: OnFailAction | None = None,
+        instance_id: str = "",
         **config: Any,
     ) -> Guardrails:
         """底层添加；str 名查类，LLM 式注入 self.provider，on 实例级覆盖类默认。"""
@@ -174,13 +210,20 @@ class Guardrails:
                 if issubclass(validator, LLMValidator)
                 else validator()
             )
+        if instance_id:
+            self._instance_ids[id(validator)] = instance_id
         if on is not None:
             validator.on = tuple(on)
         self._validators.append((validator, on_fail, config))
         return self
 
     def register(self, bus: EventBus) -> EventBus:
-        """按 on 路由：每个事件名挂一个 handler，内部跑 on 含该事件的 validator。"""
+        """按 on 路由：每个事件名挂一个 handler，内部跑 on 含该事件的 validator。
+
+        捕获 `bus` 是为了**发护栏触发事件**（`guardrail_triggered`）——
+        `_dispatch` 拿到的 `ctx` 里没有 bus，只能在注册时留一份。
+        """
+        self._bus = bus
         for event_name in self._event_names():
             bus.on(event_name, self._make_handler(event_name))
         return bus
@@ -208,7 +251,25 @@ class Guardrails:
             result = await validator.validate(text, **cfg, **payload)
             if result.passed:
                 continue
-            action = on_fail or result.on_fail
+            action = str(on_fail or result.on_fail)
+            # **先发通知再执行**：`_apply_action` 可能返回 `Block` 短路整个 run，
+            # 之后再发就来不及了。`guardrail_triggered` 不挂在任何 validator 的
+            # `on` 上，不会递归。
+            if self._bus is not None:
+                await self._bus.dispatch(
+                    Event.guardrail_triggered(
+                        validator=type(validator).__name__,
+                        on=event_name,
+                        action=action,
+                        reason=result.reason or "",
+                        changed=bool(result.fixed is not None and result.fixed != text),
+                        instance_id=self._instance_ids.get(id(validator), ""),
+                        # 只对 `fix` 给文本：前端要就地替换用户那条气泡
+                        text=str(result.fixed) if action == "fix" and result.fixed else "",
+                        # 原文（截断）：trace 页要和 text 配对看「改了什么」
+                        input=(text[:2000] if isinstance(text, str) else ""),
+                    )
+                )
             return await self._apply_action(event_name, event, action, result, ctx)
         return None
 
