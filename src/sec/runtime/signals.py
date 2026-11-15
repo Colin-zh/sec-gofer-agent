@@ -11,13 +11,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from sec.agent.agent import Agent
 
 
-__all__ = ["HandoffRecord", "HandoffRequest", "HandoffSignal"]
+__all__ = ["ApprovalSignal", "HandoffRecord", "HandoffRequest", "HandoffSignal"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,3 +83,22 @@ class HandoffSignal(Exception):  # noqa: N818 — 是控制流信号，不是错
     def __init__(self, request: HandoffRequest) -> None:
         super().__init__(f"handoff to {request.to_agent}")
         self.request = request
+
+
+class ApprovalSignal(Exception):  # noqa: N818 — 是控制流信号，不是错误
+    """子 run（as_tool）命中 HITL：把子 run 的 pending 上抛给父 run。
+
+    作用域：`orchestration/subagent.py` 的 `delegate` 抛，
+    `runtime/dispatch.py` 的 `dispatch_tools` 捕。父 loop / runner 永远看不到它。
+    """
+
+    def __init__(
+        self,
+        sub_session_id: str,
+        sub_agent: str,
+        pending: tuple[Any, ...],
+    ) -> None:
+        super().__init__(f"approval pending in subagent {sub_agent}")
+        self.sub_session_id = sub_session_id
+        self.sub_agent = sub_agent
+        self.pending = pending

@@ -48,6 +48,13 @@ class LoopResult:
     messages: list[AnyMessage]
     handoff: HandoffRequest | None = None
     steps_used: int = 0
+    turns_used: int = 0
+    end_reason: str = ""
+    """这一轮怎么结束的：`stop` / `max_steps` / `blocked` / `refrained` /
+    `cancelled` / `waiting_input` / `handoff` / `no_response`。
+
+    **必须传出去**：`max_steps` 时模型还没给出最终回答，前端不提示的话
+    用户只看到「突然不说话了」（实测）。"""
     """本次 run_loop 内层循环用掉的步数（跨 turn 累加）——交接编排扣减全局预算用。"""
 
 
@@ -64,6 +71,8 @@ async def run_loop(
     follow_ups: AsyncIterator[str] | None = None,
     context_manager: ContextManager | None = None,
     user_message_appended: bool = False,
+    agent: str = "",
+    start_turn: int = 1,
     cognition: Cognition | None = None,
     procedural: Procedural | ProceduralStore | None = None,
     procedural_context: ProceduralContext | None = None,
@@ -92,7 +101,7 @@ async def run_loop(
     if procedural_context is not None and procedural is None:
         raise ValueError("procedural_context requires a Procedural instance")
     turn_prompt = task
-    turn = 0
+    turn = start_turn - 1
     handoff_request: HandoffRequest | None = None
     total_steps = 0
     compacted = False  # run 内是否压缩过（决策 6 方案 A：布尔标志）
@@ -134,7 +143,7 @@ async def run_loop(
         user_message_appended = False  # 只跳过第一次
 
         turn += 1
-        await bus.dispatch(Event.turn_start(turn=turn))
+        await bus.dispatch(Event.turn_start(turn=turn, input=turn_prompt, agent=agent))
 
         snapshot = None
         resolved_procedural = procedural or (
@@ -154,13 +163,33 @@ async def run_loop(
         )
 
         steps = 0
-        end_reason = "max_steps"
+        end_reason = "stop"  # 内层正常走完（模型不再要工具）→ 覆盖成 stop
         assistant = None
         while steps < max_steps:  # 内层：模型 ↔ 工具循环
             if _cancelled():
                 end_reason = "cancelled"
                 break
             steps += 1
+
+            # **重派发**：resume 时上一轮挂起的委派工具（无 tool_result）要先补完，
+            # 否则模型看到「tool_use 没结果」（子审批后父 resume 时就是这种情况）。
+            # 补完后 `_incomplete_assistant` 返回 None，后续迭代自动跳过。
+            incomplete = _incomplete_assistant(session)
+            if incomplete is not None and incomplete.tool_uses:
+                try:
+                    outcome = await dispatch_tools(bus, registry, incomplete, cancel=cancel)
+                except asyncio.CancelledError:
+                    await _persist_cancelled_tools(session, store, bus, incomplete, "cancelled")
+                    raise
+                for r in outcome.results:
+                    await _append_and_persist(session, store, r)
+                if outcome.suspended:
+                    end_reason = "waiting_input"
+                    break
+                if outcome.handoff is not None:
+                    handoff_request = outcome.handoff
+                    end_reason = "handoff"
+                    break
 
             # 给模型的 context = assemble（system + 检索证据 + 历史）
             req_messages = assembler.assemble(
@@ -243,16 +272,18 @@ async def run_loop(
             await bus.dispatch(Event.message_start(role="assistant"))
             assistant = None
             stream_start = time.monotonic()  # TTFT/TTFR 起点（单调时钟）
-            ttft_ms: float | None = None
-            ttfr_ms: float | None = None
+            ttft_ms: float | None = None  # 首 token（任意类型，标准 TTFT）
+            ttfr_ms: float | None = None  # 首正文 token（答案开始，标准 TTFR）
             async for stream_event in provider.stream(req_messages, req_tools):
                 if isinstance(stream_event, TextDelta):
                     if ttft_ms is None:
                         ttft_ms = (time.monotonic() - stream_start) * 1000
-                    await bus.dispatch(Event.provider_stream(kind="text", data=stream_event.text))
-                elif isinstance(stream_event, ReasoningDelta):
                     if ttfr_ms is None:
                         ttfr_ms = (time.monotonic() - stream_start) * 1000
+                    await bus.dispatch(Event.provider_stream(kind="text", data=stream_event.text))
+                elif isinstance(stream_event, ReasoningDelta):
+                    if ttft_ms is None:
+                        ttft_ms = (time.monotonic() - stream_start) * 1000
                     await bus.dispatch(
                         Event.provider_stream(kind="reasoning", data=stream_event.text)
                     )
@@ -264,7 +295,7 @@ async def run_loop(
                 break
             assert assistant is not None
 
-            # TTFT/TTFR 写入消息 metadata（落盘可回放）
+            # TTFT / TTFR 写入消息 metadata（落盘可回放）
             if ttft_ms is not None or ttfr_ms is not None:
                 latency_meta: dict[str, Any] = {}
                 if ttft_ms is not None:
@@ -320,6 +351,9 @@ async def run_loop(
             # steering：当前迭代后检查，若有则作为新用户消息继续内层
             steering = await _drain(user_messages)
             if steering is not None:
+                # **派事件**：recorder 把它写进当前 turn span 的 `attrs.steering`，
+                # 否则 steer 只在 LLM prompt 里顺带出现，trace 里没有结构化落点。
+                await bus.dispatch(Event.turn_steering(text=steering, turn=turn))
                 await _append_and_persist(session, store, Message.user(steering))
                 continue
 
@@ -327,6 +361,12 @@ async def run_loop(
                 end_reason = assistant.stop_reason
                 break  # 内层结束（模型不再调用工具）
 
+        # **步数用尽**：`while` 条件是 `steps < max_steps`，靠自然退出时
+        # `end_reason` 还是初值 `stop` —— 不改的话超步数和正常结束没区别，
+        # 前端就看不到「回答被截断」的提示。
+        if end_reason == "stop" and steps >= max_steps and assistant is not None:
+            if assistant.stop_reason == "tool_use":
+                end_reason = "max_steps"
         total_steps += steps
 
         # 外层 turn 收尾；工具步骤和 steering 不单独派发。
@@ -338,8 +378,10 @@ async def run_loop(
             session.entries[end_entry.id] = end_entry
         await bus.dispatch(Event.turn_end(stop_reason=end_reason))
 
-        # refrain：禁止继续，立即结束 run（不等 follow-up）
-        if end_reason == "refrained":
+        # refrain / handoff：立即结束 run。refrain = 禁止继续；handoff = 交回
+        # runner 换人 —— 不能在这里吃 follow-up，否则 follow-up 会被「交接前
+        # 的 agent」当成自己的下一轮处理掉（实测：交接后 follow-up 落错人）。
+        if end_reason in ("refrained", "handoff"):
             break
 
         # follow-up：内层结束后检查，若有则开启新的外层迭代。
@@ -352,7 +394,13 @@ async def run_loop(
             break  # run 结束
         turn_prompt = follow_up
 
-    return LoopResult(messages=session.history(), handoff=handoff_request, steps_used=total_steps)
+    return LoopResult(
+        messages=session.history(),
+        handoff=handoff_request,
+        steps_used=total_steps,
+        turns_used=turn - (start_turn - 1),
+        end_reason=end_reason,
+    )
 
 
 # 传给记忆门控的对话条数（含当前输入）。够判断「上文是否已够答」，又不至于推高
@@ -384,12 +432,62 @@ async def _retrieve_evidence(
     # `can_retrieve=False`（纯技能 Cognition）时直接跳过：不发空事件、不查库
     if cognition is None or not cognition.can_retrieve:
         return []
+    # **关掉记忆 + 没有知识库 → 完全没东西可查**。不发空事件，
+    # 否则 trace 上会冒出一条 `retrieve memory` 但 results=0 的噪音。
+    has_memory = getattr(cognition, "memory", None) is not None
+    has_knowledge = getattr(cognition, "knowledge", None) is not None
+    if not has_memory and not has_knowledge:
+        return []
+    # **只剩知识库、且用户压根没有语料库 → 干脆不查**。
+    # `cognition.knowledge` 是 app 级共享的（表连接存在），但可能**一条数据都没有**
+    # —— 这时发一条 `retrieve knowledge`（results=0）纯属噪音，每次 turn 都多
+    # 一次向量/BM25 查询和一条 trace。会话显式配了 `corpora` 就跳过这个检查
+    # （用户明确要查那几个库）。
+    knowledge = getattr(cognition, "knowledge", None)
+    if has_knowledge and not has_memory and not corpora and knowledge is not None:
+        try:
+            existing = await knowledge.corpora(scopes=scopes)
+        except Exception:  # noqa: BLE001 — 查不到就当「没有」，别拦住检索
+            existing = None
+        if existing is not None and len(existing) == 0:
+            return []
 
-    query_hash = hashlib.md5(query.encode()).hexdigest()[:16]
-    await bus.dispatch(Event.retrieve_started(query_hash=query_hash, source="memory"))
-    start = time.monotonic()
+    # **来源要如实标**：会话关了记忆后只剩知识库，还写 `memory` 会让人以为
+    # 「关了记忆怎么还在查记忆」（实测反馈）。
+    if has_memory and has_knowledge:
+        retrieve_source = "memory+knowledge"
+    elif has_memory:
+        retrieve_source = "memory"
+    else:
+        retrieve_source = "knowledge"
+
+    # **先门控、再检索**：`gate.decide` 自己会调一次 LLM（产生 `memory.gate`
+    # 的 `model_call` span）。放在 `retrieve_started` 之前发，trace 上的顺序
+    # 才是「先判断要不要查 → 再查」，`retrieve` 的耗时也只包含真正的检索。
+    decision = None
     try:
-        result = await cognition.retrieve(query, scopes=scopes, corpora=corpora, context=context)
+        decision = await cognition.decide(query, context=context)
+    except Exception:  # noqa: BLE001 — 门控失败按「不检索」处理，不中断 run
+        decision = None
+    if decision is not None and not decision.retrieve:
+        return []
+    search_query = (decision.query if decision is not None else "") or query
+
+    query_hash = hashlib.md5(search_query.encode()).hexdigest()[:16]
+    await bus.dispatch(
+        Event.retrieve_started(
+            query_hash=query_hash,
+            query=search_query[:200],
+            source=retrieve_source,
+        )
+    )
+    start = time.monotonic()
+    documents: tuple[str, ...] = ()
+    try:
+        # `use_gate=False`：上面已经判定过了，再判一次会多一次 LLM 调用
+        result = await cognition.retrieve(
+            search_query, scopes=scopes, corpora=corpora, use_gate=False
+        )
         status = result.status
         all_refs = [*result.knowledge, *result.refs]
         ids = (
@@ -402,21 +500,26 @@ async def _retrieve_evidence(
             + [h.score for h in result.episodic_records]
             + [r.score for r in result.knowledge]
         )
-        del all_refs  # 只用于说明 refs 已含 knowledge
+        # **命中正文**：`refs` 已含 knowledge，且每条都带 `content` 摘要
+        # （`Memory` 的 hit 只回 id，但 `refs` 里有正文）。trace 页用它
+        # 渲染「检索到了什么」的表格，只给 id 等于没说。
+        documents = tuple((r.content or "")[:200] for r in all_refs[:10])
     except Exception:  # noqa: BLE001 - 检索失败不中断 run
         result = None
         status = "failed"
-        ids, scores = [], []
+        ids, scores, documents = [], [], ()
     latency = time.monotonic() - start
     await bus.dispatch(
         Event.retrieve_completed(
+            query_hash=query_hash,
             status=status,
             result_ids=tuple(ids),
             scores=tuple(scores),
             latency=latency,
             result_count=len(ids),
-            source="memory",
+            source=retrieve_source,
             scopes=scopes,
+            documents=documents,
         )
     )
     if status != "ok" or result is None or not ids:
@@ -474,6 +577,30 @@ async def _drain(source: AsyncIterator[str] | None) -> str | None:
         return await source.__anext__()
     except StopAsyncIteration:
         return None
+
+
+def _incomplete_assistant(session: Session) -> AssistantMessage | None:
+    """找 leaf 路径上「有 tool_use 但缺 tool_result」的最后一条 assistant。
+
+    resume（子审批后）时，父 session 里委派工具的 tool_use 没有 tool_result
+    （结果在子 session 里），模型看不到完整历史。这里把它找出来让 loop 重派发。
+    """
+    path = session.collect(stop_at_first_kept=False)
+    resolved: set[str] = set()
+    for entry in path:
+        for part in getattr(entry.message, "content", ()) or ():
+            if getattr(part, "type", "") == "tool_result":
+                tid = getattr(part, "tool_use_id", "") or ""
+                if tid:
+                    resolved.add(tid)
+    for entry in reversed(path):
+        msg = entry.message
+        if not isinstance(msg, AssistantMessage):
+            continue
+        for tool_use in getattr(msg, "tool_uses", ()) or ():
+            if getattr(tool_use, "id", "") not in resolved:
+                return msg
+    return None
 
 
 async def _persist_cancelled_tools(

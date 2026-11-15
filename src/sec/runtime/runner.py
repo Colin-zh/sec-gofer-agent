@@ -31,7 +31,7 @@ from sec.llm.calls import ModelCallRecord
 from sec.llm.openai_provider import OpenAIProvider
 from sec.messages.message import AnyMessage, AssistantMessage, Message, ToolResultMessage
 from sec.observability.metering import UsageLedger
-from sec.observability.tracing import bind_bus
+from sec.observability.tracing import bind_bus, span
 from sec.runtime.assembly import HostResources, assemble
 from sec.runtime.context import (
     CharCountEstimator,
@@ -39,7 +39,16 @@ from sec.runtime.context import (
     ContextManager,
     LlmSummarizer,
 )
-from sec.runtime.hooks import Block, Event, EventBus, HandoffEvent, HookContext, TurnEndEvent
+from sec.runtime.hooks import (
+    Block,
+    Event,
+    EventBus,
+    HandoffEvent,
+    HookContext,
+    MemoryMaintenanceEvent,
+    TurnEndEvent,
+    bind_run_session,
+)
 from sec.runtime.loop import run_loop
 from sec.runtime.resolver import ToolResolver
 from sec.runtime.signals import HandoffRecord
@@ -63,6 +72,7 @@ class RunResult:
     memory_maintenance: tuple[MaintenanceResult, ...] = ()
     procedural_maintenance: tuple[ProceduralMaintenanceResult, ...] = ()
     approval_pending: bool = False  # 是否有待审批的工具调用（session WAITING_INPUT）
+    pending_approval: tuple[PendingApproval, ...] = ()  # 挂起时待审批的队列（供 as_tool 上抛）
     model_calls: tuple[ModelCallRecord, ...] = ()  # 全部 LLM 调用记录（含主对话）
     session_totals: SessionTotals | None = None  # 会话累计用量（跨 run 持久化）
     cancelled: bool = False  # 是否被外部中断（session = CANCELLED）
@@ -93,10 +103,12 @@ async def run(
     user_id: str = "local",
     corpora: tuple[str, ...] | None = None,
     memory_maintenance_threshold: int | None = None,
+    memory_maintenance_batch: int | None = None,
     procedural_maintenance_threshold: int | None = None,
     max_handoffs: int = 3,
     user_messages: AsyncIterator[str] | None = None,
     follow_ups: AsyncIterator[str] | None = None,
+    agent: str = "",
     cancel: Any = None,
     resume_turn: bool | None = None,
 ) -> RunResult:
@@ -176,29 +188,37 @@ async def run(
         procedural_maintainer.pending_turns(session, procedural_context)
 
     # Input（可替换输入）
-    decision = await bus.dispatch(Event.input(text=task))
-    if isinstance(decision, Block):
-        return await _finish_early(
-            RunResult(messages=[], session_id=session.id), provider, owns_provider
-        )
-    if decision is not None:
-        task = decision.text
+    # **早事件也要裹 `bind_run_session`**：`agent_start` 发生在主循环的
+    # `with bind_run_session(session.id)`（下方）之前，不裹的话它的 `session_id`
+    # 是空串（子 run 则是父的 session），而 `turn_start` / `tool_*` 带的是
+    # `session.id`。`TraceRecorder` 按 `session_id` 分 run 状态，两拨进两个
+    # state，非根事件因 `root is None` 被丢弃 → trace 只剩 run 一个 span
+    # （实测）。`input` / `before_agent_start` 触发的护栏事件同理，必须和
+    # `agent_start` 落在同一个 state，否则「input 护栏」的 span 也挂不上根。
+    with bind_run_session(session.id):
+        decision = await bus.dispatch(Event.input(text=task))
+        if isinstance(decision, Block):
+            return await _finish_early(
+                RunResult(messages=[], session_id=session.id), provider, owns_provider
+            )
+        if decision is not None:
+            task = decision.text
 
-    # BeforeAgentStart（可替换 prompt；tools 替换后置）
-    decision = await bus.dispatch(
-        Event.before_agent_start(
-            system_prompt=system_prompt,
-            tools=tuple(registry.specs()),
+        # BeforeAgentStart（可替换 prompt；tools 替换后置）
+        decision = await bus.dispatch(
+            Event.before_agent_start(
+                system_prompt=system_prompt,
+                tools=tuple(registry.specs()),
+            )
         )
-    )
-    if isinstance(decision, Block):
-        return await _finish_early(
-            RunResult(messages=[], session_id=session.id), provider, owns_provider
-        )
-    if decision is not None:
-        system_prompt = decision.system_prompt
+        if isinstance(decision, Block):
+            return await _finish_early(
+                RunResult(messages=[], session_id=session.id), provider, owns_provider
+            )
+        if decision is not None:
+            system_prompt = decision.system_prompt
 
-    await bus.dispatch(Event.agent_start())
+        await bus.dispatch(Event.agent_start(system_prompt=system_prompt, task=task))
 
     # 执行（loop 内实时建树）；断点续跑：上次 FAILED 则 resume_turn=True（user 已在树上）
     # 审批恢复：approve/deny 后 RUNNING + pending turn + 末尾 tool_result 也 resume。
@@ -254,11 +274,44 @@ async def run(
                 return
             if len(pending) < threshold:
                 return
+            # **正文已经出完了，但这里还要调 LLM 抽事实** —— 不通知前端的话，
+            # 界面会一直停在「生成中」，用户以为卡住了。
+            # 同时包一个父 span：`memory.extract` / `procedural.extract` 原本
+            # 是 run 的平级子节点，`turn` 之后一大段看起来像「空白」。
+            await bus.dispatch(
+                MemoryMaintenanceEvent(stage="start", target="facts", turns=len(pending)),
+            )
             try:
-                reports.append(await maintenance_memory.maintain(session, store, scope=scope))
+                # `span()` 靠 `current_bus()` 找 bus，而这里已经不在
+                # `run_loop` 的 `bind_bus` 作用域里了 —— 必须显式绑，
+                # 否则维护内部所有 span（含 git / embedding）全静默 no-op。
+                # `bind_run_session` 同理：维护阶段的 `span_start/end` 也要带上
+                # 本 run 的 `session_id`，否则会被 recorder 归到空 state 丢掉。
+                with bind_bus(bus), bind_run_session(session.id):
+                    async with span("maintenance · memory", kind="maintenance", turns=len(pending)):
+                        result = await maintenance_memory.maintain(
+                            session,
+                            store,
+                            scope=scope,
+                            max_turns=memory_maintenance_batch,
+                        )
+                reports.append(result)
             except MemoryMaintenanceError as exc:
                 reports.append(exc.result)
                 failed = True
+                await bus.dispatch(
+                    MemoryMaintenanceEvent(
+                        stage="failed", target="facts", detail=str(exc.result.error or "")
+                    ),
+                )
+            else:
+                await bus.dispatch(
+                    MemoryMaintenanceEvent(
+                        stage="done",
+                        target="facts",
+                        detail=f"新增 {getattr(result, 'added', 0)} 条",
+                    ),
+                )
 
         listeners.callback(bus.on(Event.TURN_END, maintain_on_end))
     if procedural_maintenance_threshold is not None:
@@ -293,9 +346,20 @@ async def run(
             if len(pending) < procedural_threshold:
                 return
             try:
-                procedural_reports.append(
-                    await maintainer.maintain(session, store, context=maintenance_context)
-                )
+                # 和 memory 维护同样处理：绑 bus + 包一个 maintenance 父 span，
+                # 否则内部的 git / embedding 子 span 拿不到 bus（静默 no-op），
+                # 这一段在 trace 上就是纯空白。
+                # `bind_run_session` 同理：维护阶段的 span 也要带上本 run 的
+                # `session_id`，否则会被 recorder 归到空 state 丢掉。
+                with bind_bus(bus), bind_run_session(session.id):
+                    async with span(
+                        "maintenance · procedural",
+                        kind="maintenance",
+                        turns=len(pending),
+                    ):
+                        procedural_reports.append(
+                            await maintainer.maintain(session, store, context=maintenance_context)
+                        )
             except ProceduralMaintenanceError as exc:
                 procedural_reports.append(exc.result)
                 procedural_failed = True
@@ -304,19 +368,26 @@ async def run(
 
     try:
         # 绑定 bus 到 contextvar：业务代码（含工具内部）可直接 span("name")
-        with bind_bus(bus):
+        # `bind_run_session` 让**这个 run 自己的**事件带上 `session_id`；
+        # 子 run（`as_tool`）是嵌套的 `run()`，它的 contextvar 会覆盖父的、
+        # 结束后自动恢复 —— 所以并行子 run 的 span 不再混进父树。
+        with bind_bus(bus), bind_run_session(session.id):
             # 交接编排：每个 agent 跑一次 run_loop，交接后换 registry/system_prompt 重入。
             # session 不变（历史延续），`max_steps` 是**全局预算**（交接也消耗）。
             turn = Turn(
                 registry=registry,
                 prompt=system_prompt,
                 task=task,
+                name=agent,
                 user_appended=resume_turn,
                 corpora=corpora or (),
             )
             handoff_records: list[HandoffRecord] = []
             handoff_rejections = 0
             budget = actual_max_steps
+            # **turn 计数跨 agent 连续**：交接换人但仍是同一个 run，turn #N 不该
+            # 每个 agent 都从 1 重来（否则 trace 里两个 turn #1，分不清先后）。
+            next_turn = 1
             while True:
                 loop_result = await run_loop(
                     bus,
@@ -328,6 +399,8 @@ async def run(
                     session=session,
                     store=store,
                     context_manager=context_manager,
+                    agent=turn.name,
+                    start_turn=next_turn,
                     # runner 已经 append 过 user 消息（交接说明 / 拒绝说明）时，
                     # 不能再让 loop 追加（否则同一个请求进会话两次）
                     user_message_appended=turn.user_appended,
@@ -341,6 +414,10 @@ async def run(
                     cancel=cancel,
                 )
                 messages = loop_result.messages
+                # 记下本轮的结束原因（交接时以**最后一个** agent 的为准）
+                loop_end_reason = loop_result.end_reason
+                # turn 计数往后顺延（这个 agent 用掉了几段外层 turn）
+                next_turn += loop_result.turns_used
                 # 全局步数预算：扣掉**这个 agent 实际用掉的步数**
                 # （不是「交接一次扣 1」——那会让 3 个 agent 各跑满 max_steps）
                 budget = max(1, budget - max(0, loop_result.steps_used))
@@ -398,7 +475,18 @@ async def run(
         await store.update_status(session.id, str(session.status))
 
     await bus.dispatch(Event.agent_before_settle())
-    await bus.dispatch(Event.agent_end())
+    # `stop_reason` 必须用 **loop 的 end_reason**：`max_steps` 是循环退出条件，
+    # 最后一条 assistant 的 `stop_reason` 还是 `tool_use`，从消息上取会误报。
+    final_stop = loop_end_reason or ("cancelled" if was_cancelled else "")
+    # 最后一次 assistant 的正文 —— trace 页最外层的 `Output` 用它
+    final_text = ""
+    for message in reversed(messages):
+        if isinstance(message, AssistantMessage) and message.text.strip():
+            final_text = message.text
+            break
+    await bus.dispatch(
+        Event.agent_end(stop_reason=final_stop, output=final_text, session_id=session.id)
+    )
 
     final = None
     for m in reversed(messages):
@@ -413,6 +501,7 @@ async def run(
         memory_maintenance=tuple(reports),
         procedural_maintenance=tuple(procedural_reports),
         approval_pending=session.status == SessionStatus.WAITING_INPUT,
+        pending_approval=session.pending_approval,
         model_calls=ledger.calls,
         session_totals=await store.load_totals(session.id, user_id=user_id),
         cancelled=was_cancelled,
@@ -527,6 +616,28 @@ async def _finish_approval(store: SessionStore, session: Session, tool_use_id: s
     await store.update_status(session.id, str(session.status))
 
 
+async def clear_pending_approval(
+    store: SessionStore, session_id: str, tool_use_id: str, *, user_id: str = "local"
+) -> None:
+    """清掉父 session 里「已路由到子 session」的 pending，父转 RUNNING。
+
+    as_tool 子 run 命中 HITL 时，父 session 挂了一条带 `sub_session_id` 的 pending；
+    server 把它路由到子 session 审批后，再调这里清父 session 的这条 + 父转 RUNNING，
+    之后父 `run(resume_turn=True)` 才能续跑。
+    """
+    snapshot = await store.load(session_id, user_id=user_id)
+    if snapshot is None:
+        return
+    session = Session.from_snapshot(snapshot)
+    session.pending_approval = tuple(
+        p for p in session.pending_approval if p.tool_use_id != tool_use_id
+    )
+    if session.status == SessionStatus.WAITING_INPUT:
+        session.transition(SessionStatus.RUNNING)
+    await store.set_pending_approval(session.id, session.pending_approval)
+    await store.update_status(session.id, str(session.status))
+
+
 def _build_context_manager(settings: Settings, provider: ModelProvider) -> ContextManager:
     """从 Settings 构建上下文管理器（压缩开启时）。"""
     threshold = int(settings.context_window_tokens * settings.compression_threshold)
@@ -585,6 +696,7 @@ async def run_definition(
     store: SessionStore | None = None,
     context_manager: ContextManager | None = None,
     memory_maintenance_threshold: int | None = None,
+    memory_maintenance_batch: int | None = None,
     procedural_maintenance_threshold: int | None = None,
     max_steps: int | None = None,
     max_handoffs: int | None = None,
@@ -649,6 +761,7 @@ async def run_definition(
         turn.task,
         max_steps=budget_steps,
         max_handoffs=budget_handoffs if budget_handoffs is not None else 3,
+        agent=definition.name,
         bus=bus,
         provider=provider,
         session_id=session_id,

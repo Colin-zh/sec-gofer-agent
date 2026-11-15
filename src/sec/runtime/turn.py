@@ -36,6 +36,8 @@ class Turn:
     registry: ToolRegistry
     prompt: str
     task: str
+    name: str = ""
+    """当前 agent 名。交接时换成目标名 —— trace 的 turn span 用它记「这段是谁在跑」。"""
     user_appended: bool = False
     """runner 是否已经往 session 写了 user 消息（交接说明 / 拒绝说明）。
 
@@ -78,6 +80,7 @@ class Turn:
             registry=target.registry(),
             prompt=target.instructions,
             task=request.task,
+            name=target.name,
             user_appended=True,
             # 交接目标的语料范围由它自己决定；编程式 Agent 没有这个概念，清空
             corpora=(),

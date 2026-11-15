@@ -47,7 +47,7 @@ SDK 提供的不是 UI，而是**投影**。树里有大量只有模型关心的
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from sec.utils.text import PREVIEW_CHARS, clip_preview, display_name
@@ -109,8 +109,15 @@ class TranscriptMessage:
     text: str
     timestamp: float
     process: tuple[ProcessStep, ...] = ()
+    stop_reason: str = ""
+    """这条 assistant 怎么结束的（`stop` / `max_steps` / `refrained` …）。
+
+    前端要显示「回答被截断」这类提示 —— 只靠实时帧不够，刷新后看历史
+    也得能看出来。"""
     duration_ms: int | None = None
     """该 turn 的墙钟耗时。流式期由调用方填，历史消息由 `transcript()` 算。"""
+    handoff: dict[str, str] | None = None
+    """交接说明（`metadata.sec.handoff`）：`{from, to}`。只有交接产生的 user 消息有。"""
 
 
 def preview_of(session: Session) -> str:
@@ -146,6 +153,11 @@ def transcript(session: Session) -> tuple[TranscriptMessage, ...]:
     # tool_use_id → ("buffer", 下标) 或 ("message", messages 下标, 下标)
     pending: dict[str, tuple[Any, ...]] = {}
 
+    #: 最近一条 assistant 的 `stop_reason`。**`max_steps` 时它是 `tool_use`
+    #: 且那条消息没有正文**，会走下面的 `buffered` 分支 —— 不看这个变量的话，
+    #: 前端只能看到「停在工具调用上」但不知道是步数用尽（`stop_reason` 丢了）。
+    last_stop = ""
+
     def flush_buffered() -> None:
         """把缓冲的步骤补成一条只有过程的 assistant（新 turn 开始时）。"""
         nonlocal buffered, buffered_at
@@ -160,6 +172,7 @@ def transcript(session: Session) -> tuple[TranscriptMessage, ...]:
                 text="",
                 timestamp=timestamp,
                 process=tuple(buffered),
+                stop_reason=last_stop,
             )
         )
         buffered = []
@@ -180,11 +193,13 @@ def transcript(session: Session) -> tuple[TranscriptMessage, ...]:
                     role="user",
                     text=_text_of(message),
                     timestamp=_timestamp_of(message),
+                    handoff=_handoff_of(message),
                 )
             )
             continue
 
         if role == "assistant":
+            last_stop = str(getattr(message, "stop_reason", "") or "")
             steps: list[ProcessStep] = []
             reasoning = str(getattr(message, "reasoning", "") or "")
             if reasoning.strip():
@@ -222,6 +237,7 @@ def transcript(session: Session) -> tuple[TranscriptMessage, ...]:
                     text=text,
                     timestamp=_timestamp_of(message),
                     process=tuple(buffered + steps),
+                    stop_reason=str(getattr(message, "stop_reason", "") or ""),
                 )
             )
             # 缓冲里的工具 id 现在落在新消息的 process 上（下标 = 缓冲长度 + steps 下标）
@@ -287,21 +303,17 @@ def _stamp_duration(
         text=target.text,
         timestamp=target.timestamp,
         process=target.process,
+        # **手工重建必须把所有字段带过来** —— 漏 `stop_reason` 的话
+        # 「回答被截断」的提示就永远显示不出来（实测：DB 里有 `stop`，
+        # 到 API 变成空串，查了一下午）
+        stop_reason=target.stop_reason,
         duration_ms=int(elapsed * 1000),
     )
     return messages
 
 
 def _replace_process(message: TranscriptMessage, steps: list[ProcessStep]) -> TranscriptMessage:
-    return TranscriptMessage(
-        id=message.id,
-        parent_id=message.parent_id,
-        role=message.role,
-        text=message.text,
-        timestamp=message.timestamp,
-        process=tuple(steps),
-        duration_ms=message.duration_ms,
-    )
+    return replace(message, process=tuple(steps))
 
 
 def _role_of(message: Any) -> str:
@@ -314,3 +326,12 @@ def _text_of(message: Any) -> str:
 
 def _timestamp_of(message: Any) -> float:
     return float(getattr(message, "timestamp", 0.0) or 0.0)
+
+
+def _handoff_of(message: Any) -> dict[str, str] | None:
+    """交接说明（`metadata.sec.handoff`）→ `{from, to}`；普通消息返回 None。"""
+    metadata = getattr(message, "metadata", None) or {}
+    handoff = metadata.get("sec.handoff")
+    if isinstance(handoff, dict) and handoff.get("from") and handoff.get("to"):
+        return {"from": str(handoff["from"]), "to": str(handoff["to"])}
+    return None

@@ -25,7 +25,7 @@ from typing import Any
 from sec.messages.content import ToolResultContent, ToolUseContent
 from sec.messages.message import AssistantMessage, Message, ToolResultMessage
 from sec.runtime.hooks import Block, Event, EventBus, bind_current_tool
-from sec.runtime.signals import HandoffRequest, HandoffSignal
+from sec.runtime.signals import ApprovalSignal, HandoffRequest, HandoffSignal
 from sec.tools.executor import ToolContext
 from sec.tools.registry import ToolRegistry
 from sec.tools.tool import Tool
@@ -96,8 +96,14 @@ async def dispatch_tools(
 
     try:
         for tu, tool, args in serial_items:
-            tu_id, result = await run_one(tu, tool, args)
-            executed[tu_id] = result
+            try:
+                tu_id, result = await run_one(tu, tool, args)
+                executed[tu_id] = result
+            except ApprovalSignal as signal:
+                # 子 run（as_tool）命中 HITL：挂起当前委派工具，把子 pending
+                # 上抛到父 session（主会话可见、可审批）。
+                suspended.add(tu.id)
+                await _surface_subapproval(bus, tu, signal)
     except HandoffSignal as signal:
         handoff = signal.request
 
@@ -106,6 +112,42 @@ async def dispatch_tools(
         await _announce_handoff(bus, assistant, handoff, executed, blocked)
 
     return DispatchOutcome(results=tuple(results), handoff=handoff, suspended=bool(suspended))
+
+
+async def _surface_subapproval(
+    bus: EventBus, tool_use: ToolUseContent, signal: ApprovalSignal
+) -> None:
+    """把子 run 的 pending 改写进父 session（父委派工具挂起，主会话可见）。"""
+    from sec.session.state import PendingApproval, SessionStatus
+
+    session = bus.context.session
+    store = bus.context.store
+    if session is None or store is None:
+        return
+    for sub in signal.pending:
+        session.pending_approval = tuple(session.pending_approval) + (
+            PendingApproval(
+                tool_use_id=tool_use.id,  # 父委派工具的 id
+                name=sub.name,
+                arguments=sub.arguments,
+                suggestion=getattr(sub, "suggestion", None),
+                sub_session_id=signal.sub_session_id,
+                sub_tool_use_id=sub.tool_use_id,
+                sub_agent=signal.sub_agent,
+            ),
+        )
+    session.transition(SessionStatus.WAITING_INPUT)
+    await store.set_pending_approval(session.id, session.pending_approval)
+    await store.update_status(session.id, str(session.status))
+    # 父委派工具也发一个 tool_execution_end，前端工具步骤不会一直「执行中」
+    await bus.dispatch(
+        Event.tool_execution_end(
+            tool_use_id=tool_use.id,
+            is_error=False,
+            name=tool_use.name,
+            result_preview=f"[子 agent {signal.sub_agent} 待审批]",
+        )
+    )
 
 
 async def _prepare(

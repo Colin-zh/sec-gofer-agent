@@ -1,7 +1,7 @@
 """llm 包 —— 模型抽象层。
 
 对外导出：统一协议（ModelProvider / 流式事件 / 请求选项）、
-OpenAI / Anthropic 适配器、Embedding（Embedder / OpenAI 兼容实现）。
+OpenAI / Anthropic 适配器、Embedding 和 Jev 兼容结构化决策客户端。
 """
 
 from sec.llm.anthropic_provider import AnthropicProvider
@@ -15,6 +15,7 @@ from sec.llm.base import (
     complete_from_stream,
 )
 from sec.llm.embedding import Embedder, Embedding, OpenAICompatibleEmbedder
+from sec.llm.jev import JevClient
 from sec.llm.openai_provider import OpenAIProvider
 
 __all__ = [
@@ -30,4 +31,5 @@ __all__ = [
     "Embedder",
     "Embedding",
     "OpenAICompatibleEmbedder",
+    "JevClient",
 ]

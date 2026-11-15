@@ -3,5 +3,6 @@
 # 优先级：run(max_steps=) > 本文件 > 宿主默认 > SDK 默认
 
 read_only: true      # 只加载只读内置工具（read / ls / grep / find）
-max_steps: 12        # 审查通常要读多处，给 12 步
+# 审查要读很多文件；12 步在「通读一个目录」这类任务上不够
+max_steps: 30
 max_handoffs: 1      # 只允许转交给 fixer 一次

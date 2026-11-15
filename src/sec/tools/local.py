@@ -39,6 +39,13 @@ class LocalExecutor:
                     ctx.run, functools.partial(self._function, **arguments)
                 )
         except Exception as exc:
+            # **控制流信号不能被吞**：交接（HandoffSignal）/ 子 run 审批上抛
+            # （ApprovalSignal）必须穿透到 `dispatch_tools`，否则 as_tool 命中 HITL
+            # 会被当成「工具报错」返回空结果（实测）。
+            from sec.runtime.signals import ApprovalSignal, HandoffSignal
+
+            if isinstance(exc, (HandoffSignal, ApprovalSignal)):
+                raise
             return ToolResultContent(
                 tool_use_id=context.tool_use_id or "",
                 content=str(exc),

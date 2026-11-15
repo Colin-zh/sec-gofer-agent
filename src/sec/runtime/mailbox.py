@@ -106,6 +106,14 @@ class Mailbox:
     def pending_follow_ups(self) -> int:
         return self._follow_ups.qsize()
 
+    def pending_steering_texts(self) -> list[str]:
+        """排队中的 steer 文本（按提交顺序，**非破坏性**，供 server 汇报给前端）。"""
+        return list(getattr(self._steering, "_queue", ()))
+
+    def pending_follow_up_texts(self) -> list[str]:
+        """排队中的 followup 文本（按提交顺序，**非破坏性**）。"""
+        return list(getattr(self._follow_ups, "_queue", ()))
+
     def clear(self) -> None:
         """run 结束 / 被取消时清空（否则下一轮 run 会看到上一轮的残留）。"""
         for queue in (self._steering, self._follow_ups):

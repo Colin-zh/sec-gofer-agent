@@ -18,6 +18,11 @@ class PendingApproval:
     name: str
     arguments: dict[str, Any]
     suggestion: dict[str, Any] | None = None  # 模型建议的替代参数（approve 可采纳）
+    # ── 子 run（as_tool）命中 HITL 时的路由信息 ──
+    # `sub_session_id` 非空 = 这条审批属于子 run，approve/deny 要路由回子 session。
+    sub_session_id: str | None = None
+    sub_tool_use_id: str | None = None
+    sub_agent: str | None = None
 
 
 class SessionStatus(StrEnum):
