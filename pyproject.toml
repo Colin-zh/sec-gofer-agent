@@ -50,6 +50,14 @@ server = [
 otel = [
     "opentelemetry-api>=1.20",
 ]
+# 评估指标的可选依赖（字符串距离 / n-gram / 表格对比），仅 `sec[eval]` 需要。
+eval = [
+    "sacrebleu>=2.4",
+    "rouge-score>=0.1.2",
+    "rapidfuzz>=3.0",
+    "datacompy>=0.11",
+    "pandas>=2.0",
+]
 
 [dependency-groups]
 dev = [

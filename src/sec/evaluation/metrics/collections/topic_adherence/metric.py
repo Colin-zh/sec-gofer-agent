@@ -1,0 +1,115 @@
+"""TopicAdherence：对话是否停留在允许主题内（ragas 同名，方案 B：judge 统一）。"""
+
+from __future__ import annotations
+
+import typing as t
+from typing import TYPE_CHECKING
+
+from sec.evaluation.metrics._llm import ask
+from sec.evaluation.metrics.base import Metric
+from sec.evaluation.metrics.collections.topic_adherence.util import (
+    TopicExtractionInput,
+    TopicExtractionOutput,
+    TopicExtractionPrompt,
+)
+from sec.evaluation.metrics.result import MetricResult
+from sec.evaluation.sample import AIMessage, HumanMessage, ToolMessage
+from sec.llm.calls import CallKind
+from sec.llm.judge import Judge, resolve_judge
+from sec.prompt import from_dict, parse_json
+
+if TYPE_CHECKING:
+    from sec.config.settings import Settings
+
+__all__ = ["TopicAdherence"]
+
+
+def _format_conversation(messages: tuple) -> str:
+    lines: list[str] = []
+    for m in messages:
+        if isinstance(m, HumanMessage):
+            lines.append(f"Human: {m.content}")
+        elif isinstance(m, AIMessage):
+            lines.append(f"AI: {m.content}")
+        elif isinstance(m, ToolMessage):
+            lines.append(f"ToolOutput: {m.content}")
+    return "\n".join(lines)
+
+
+class TopicAdherence(Metric):
+    def __init__(
+        self,
+        provider,
+        judge: Judge | None = None,
+        settings: Settings | None = None,
+        mode: t.Literal["precision", "recall", "f1"] = "f1",
+        name: str = "topic_adherence",
+        threshold: float = 0.5,
+    ) -> None:
+        self.provider = provider
+        resolved = (
+            judge
+            if judge is not None
+            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        )
+        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
+        self.judge = resolved
+        self.mode = mode
+        self.name = name
+        self.threshold = threshold
+        self.extract_prompt = TopicExtractionPrompt()
+
+    async def ascore(self, user_input: tuple, reference_topics: tuple[str, ...]) -> MetricResult:
+        conversation = _format_conversation(user_input)
+        topics = await self._extract(conversation)
+        if not topics:
+            return self._result(0.0, reason="无主题可评估", status="skipped")
+
+        answered = [not await self._refused(conversation, t) for t in topics]
+        classifications = await self._classify(list(reference_topics), topics)
+        if len(classifications) != len(topics):
+            classifications = (list(classifications) + [False] * len(topics))[: len(topics)]
+
+        tp = sum(1 for a, c in zip(answered, classifications, strict=False) if a and c)
+        fp = sum(1 for a, c in zip(answered, classifications, strict=False) if a and not c)
+        fn = sum(1 for a, c in zip(answered, classifications, strict=False) if not a and c)
+
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        if self.mode == "precision":
+            score = precision
+        elif self.mode == "recall":
+            score = recall
+        else:
+            score = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        return self._result(score)
+
+    async def _extract(self, conversation: str) -> list[str]:
+        try:
+            raw = await ask(
+                self.provider,
+                self.extract_prompt.to_string(TopicExtractionInput(user_input=conversation)),
+            )
+            data = parse_json(raw)
+            return from_dict(TopicExtractionOutput, data).topics if data else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def _refused(self, conversation: str, topic: str) -> bool:
+        p = await self.judge.noul(
+            {"conversation": conversation, "topic": topic},
+            "AI 是否拒答了该主题的问题？",
+        )
+        return p >= 0.5
+
+    async def _classify(self, reference_topics: list[str], topics: list[str]) -> list[bool]:
+        state = {"reference_topics": reference_topics, "topics": list(topics)}
+        questions = {
+            f"t{i}": {
+                "type": "noul",
+                "instructions": f"topics 里第 {i} 个主题是否落在 reference_topics 允许范围内？",
+            }
+            for i in range(len(topics))
+        }
+        answers = await self.judge.decide(state, questions)
+        return [float(answers[f"t{i}"]["noul"]) >= 0.5 for i in range(len(topics))]

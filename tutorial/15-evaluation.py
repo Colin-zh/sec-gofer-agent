@@ -25,19 +25,18 @@ from collections.abc import AsyncIterator, Sequence
 
 from sec import Agent, Settings
 from sec.evaluation import (
-    Case,
-    Contains,
-    Dataset,
     DiffVerdict,
+    EvaluationDataset,
     ExactMatch,
     GEval,
     HarnessBounds,
     RetryWithHint,
-    ToolCall,
+    SingleTurnSample,
+    StringPresence,
     check_diff,
     diff,
     evaluate,
-    run_case,
+    run_sample,
 )
 from sec.llm.base import Completed, StreamEvent
 from sec.messages.content import ToolUseContent
@@ -120,25 +119,13 @@ def build_agent() -> Agent:
     return Agent(name="classifier", instructions="先查再答。", tools=(lookup,), read_only=True)
 
 
-def build_dataset() -> Dataset:
-    return Dataset(
+def build_dataset() -> EvaluationDataset:
+    return EvaluationDataset(
         "risk-smoke",
         (
-            Case(
-                id="c1",
-                task="risk high 怎么处理",
-                expected="结论：高风险",
-                expected_tools=("lookup",),
-            ),
-            Case(
-                id="c2",
-                task="risk low 怎么处理",
-                expected="结论：低风险",
-                expected_tools=("lookup",),
-            ),
-            Case(
-                id="c3", task="risk high 复核", expected="结论：高风险", expected_tools=("lookup",)
-            ),
+            SingleTurnSample(user_input="risk high 怎么处理", reference="结论：高风险"),
+            SingleTurnSample(user_input="risk low 怎么处理", reference="结论：低风险"),
+            SingleTurnSample(user_input="risk high 复核", reference="结论：高风险"),
         ),
     )
 
@@ -154,7 +141,7 @@ async def demo_offline() -> None:
 
     report = await evaluate(
         build_dataset(),
-        [ExactMatch(), ToolCall(), Contains(fragments=("结论",))],
+        [ExactMatch(), StringPresence()],
         settings=SETTINGS,
         agent=build_agent(),
         provider=FakeClassifier({"high": "高风险", "low": "中风险"}),  # ← low 故意答错
@@ -163,8 +150,8 @@ async def demo_offline() -> None:
     print()
     print("要点：")
     print("  · `passed` 是「**所有**指标都过」，不是均分过 —— 门禁语义")
-    print("  · `score_by_metric` 看「哪个维度退化」，`failed` 看「哪条没过」")
-    print("  · 这三个指标**不调 LLM**：改一行 prompt 跑一遍，1 秒出结果、零成本\n")
+    print("  · `score_by_metric` 看「哪个维度退化」，`failures` 看「哪条没过」")
+    print("  · 这两个指标**不调 LLM**：改一行 prompt 跑一遍，1 秒出结果、零成本\n")
 
 
 # ── ② LLM 指标 ─────────────────────────────────────────
@@ -210,22 +197,24 @@ async def demo_llm_metric() -> None:
     print("=" * 66)
 
     judge = FakeJudge('{"score": 0.85, "reason": "结论明确，理由充分"}')
-    case = Case(id="j1", task="解释为什么 high 风险要人工复核", expected=None)
-    run = await run_case(
-        case,
+    sample = SingleTurnSample(user_input="解释为什么 high 风险要人工复核")
+    run = await run_sample(
+        sample,
         settings=SETTINGS,
         agent=build_agent(),
         provider=FakeClassifier({"high": "高风险", "low": "低风险"}),
     )
-    print(f"Agent 输出: {run.output!r}")
+    print(f"Agent 输出: {run.sample.response!r}")
 
-    result = await GEval(provider=judge, criteria="结论明确、有理由", threshold=0.7).measure(run)
-    print(f"GEval → score={result.score} passed={result.passed} reason={result.reason!r}")
+    result = await GEval(provider=judge, criteria="结论明确、有理由", threshold=0.7).ascore(
+        user_input=sample.user_input, response=run.sample.response
+    )
+    print(f"GEval → value={result.value} passed={result.passed} reason={result.reason!r}")
     print(f"（judge 被调用 {judge.calls} 次，用 CallKind.EVALUATION_JUDGE 单独记账）")
     print()
     print("要点：")
-    print("  · judge 失败**不抛异常**：返回 score=0.0 + reason，其他指标照跑")
-    print("  · `Faithfulness` 没有检索上下文时返回 1.0 且**不调 LLM**（不是「失败」）\n")
+    print("  · judge 失败**不抛异常**：返回 value=0.0 + status=error，其他指标照跑")
+    print("  · `Faithfulness` 没有检索上下文时返回 `skipped`（不计入失败，不调 LLM）\n")
 
 
 # ── ③ 自愈 ─────────────────────────────────────────────
@@ -237,14 +226,14 @@ async def demo_self_heal() -> None:
     print("③ 自愈：一次没过，自己纠正一次")
     print("=" * 66)
 
-    case = Case(id="c1", task="risk high 怎么处理", expected="结论：高风险")
+    sample = SingleTurnSample(user_input="risk high 怎么处理", reference="结论：高风险")
 
     # 第一版：第一次答错
     wrong = FakeClassifier({"high": "中风险", "low": "低风险"})
-    once = await run_case(
-        case, settings=SETTINGS, agent=build_agent(), provider=wrong, metrics=[ExactMatch()]
+    once = await run_sample(
+        sample, settings=SETTINGS, agent=build_agent(), provider=wrong, metrics=[ExactMatch()]
     )
-    print(f"不开自愈: output={once.output!r}  provider 调用 {wrong.calls} 次")
+    print(f"不开自愈: output={once.sample.response!r}  provider 调用 {wrong.calls} 次")
 
     # 第二版：允许 2 次尝试 + RetryWithHint
     class CorrectsAfterHint(FakeClassifier):
@@ -261,8 +250,8 @@ async def demo_self_heal() -> None:
                 yield event
 
     correcting = CorrectsAfterHint({"high": "中风险", "low": "低风险"})
-    healed = await run_case(
-        case,
+    healed = await run_sample(
+        sample,
         settings=SETTINGS,
         agent=build_agent(),
         provider=correcting,
@@ -271,7 +260,7 @@ async def demo_self_heal() -> None:
         max_attempts=2,
     )
     print(
-        f"开自愈:   output={healed.output!r}  provider 调用 {correcting.calls} 次"
+        f"开自愈:   output={healed.sample.response!r}  provider 调用 {correcting.calls} 次"
         f"（多花了 {correcting.calls - wrong.calls} 次调用换一个正确答案）"
     )
     print()
@@ -291,11 +280,11 @@ def demo_diff_and_bounds() -> None:
     print("=" * 66)
 
     # 用两个手搓的报告演示 diff 的判据
-    from sec.evaluation.metric import MetricResult
+    from sec.evaluation.metrics import MetricResult
     from sec.evaluation.report import CaseEvaluation, EvaluationReport
 
     def make_report(**scores: float) -> EvaluationReport:
-        metrics = tuple(MetricResult(metric=k, score=v) for k, v in scores.items())
+        metrics = tuple(MetricResult(metric=k, value=v) for k, v in scores.items())
         return EvaluationReport(
             dataset="d", results=(CaseEvaluation(case_id="c", metrics=metrics),)
         )

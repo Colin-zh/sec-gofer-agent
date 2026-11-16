@@ -1,12 +1,17 @@
-"""评估包：dataset + metric + runner + report。
+"""评估包：ragas 对齐的样本 + 指标 + runner + report。
 
-设计文档：`docs/notes/SecGoferAgent/evaluation/评估总览.md`
+设计文档：`docs/notes/SecGoferAgent/evaluation/指标清单.md`
 
 ```python
-from sec.evaluation import Case, Dataset, ExactMatch, evaluate
+from sec.evaluation import EvaluationDataset, SingleTurnSample, ExactMatch, evaluate
+
+dataset = EvaluationDataset(
+    "smoke",
+    (SingleTurnSample(user_input="...", reference="..."),),
+)
 
 report = await evaluate(
-    Dataset("smoke", (Case(id="c1", task="...", expected="..."),)),
+    dataset,
     [ExactMatch()],
     settings=settings,
     agent=agent,
@@ -29,22 +34,24 @@ from sec.evaluation.cost import (
     invariance,
     pareto_front,
 )
-from sec.evaluation.dataset import Case, CaseRun, Dataset
-from sec.evaluation.judges import (
+from sec.evaluation.metrics import (
     AnswerRelevancy,
-    ContextPrecision,
     ContextRecall,
+    ContextRelevance,
+    Diagnosis,
+    DiscreteValidator,
+    ExactMatch,
     Faithfulness,
     GEval,
-)
-from sec.evaluation.metric import (
-    Contains,
-    Diagnosis,
-    ExactMatch,
     Metric,
     MetricResult,
+    NumericValidator,
+    RankingValidator,
     Regex,
-    ToolCall,
+    StringPresence,
+    discrete_metric,
+    numeric_metric,
+    ranking_metric,
 )
 from sec.evaluation.remedy import Correction, Escalate, Remedy, ReRetrieve, RetryWithHint
 from sec.evaluation.report import (
@@ -54,44 +61,64 @@ from sec.evaluation.report import (
     ReportDiff,
     diff,
 )
-from sec.evaluation.runner import evaluate, run_case
+from sec.evaluation.runner import evaluate, run_sample
+from sec.evaluation.sample import (
+    AIMessage,
+    EvaluationDataset,
+    HumanMessage,
+    MultiTurnSample,
+    SampleRun,
+    SingleTurnSample,
+    ToolCall,
+    ToolMessage,
+)
 
 __all__ = [
-    "Case",
-    "CaseEvaluation",
-    "CaseRun",
+    "AIMessage",
     "AnswerRelevancy",
     "Candidate",
-    "Contains",
-    "ContextPrecision",
+    "CaseEvaluation",
     "ContextRecall",
+    "ContextRelevance",
     "Correction",
     "CostProfile",
-    "Dataset",
-    "DiffVerdict",
-    "EvalConfig",
     "Diagnosis",
+    "DiffVerdict",
+    "DiscreteValidator",
     "Escalate",
+    "EvalConfig",
+    "EvaluationDataset",
     "EvaluationReport",
     "evaluate",
     "ExactMatch",
     "Faithfulness",
     "GEval",
     "HarnessBounds",
+    "HumanMessage",
     "invariance",
     "InvarianceResult",
-    "pareto_front",
-    "Perturbation",
     "Metric",
     "MetricResult",
+    "MultiTurnSample",
+    "NumericValidator",
+    "pareto_front",
+    "Perturbation",
+    "RankingValidator",
     "Regex",
     "Remedy",
     "ReportDiff",
     "RetryWithHint",
     "ReRetrieve",
-    "run_case",
+    "run_sample",
+    "SampleRun",
+    "SingleTurnSample",
+    "StringPresence",
     "ToolCall",
+    "ToolMessage",
     "check_diff",
     "diff",
+    "discrete_metric",
     "dominates",
+    "numeric_metric",
+    "ranking_metric",
 ]

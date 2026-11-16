@@ -6,9 +6,9 @@ status: implemented; RetryWithHint / ReRetrieve / Escalate
 
 # 自愈（remedy）
 
-> 归属：`src/sec/evaluation/remedy.py`（待建）
+> 归属：`src/sec/evaluation/remedy.py`（已实现）
 > 上游：[[evaluation/diagnosis]]（拿到「哪里坏了 + 怎么修」）
-> 接入点：`runtime/loop.py` 的 **steering 机制**（已存在）
+> 接入点：`runner.run_sample(max_attempts=...)`（续跑同 session）
 
 ## 职责
 
@@ -83,9 +83,12 @@ if not healed(result):
 
 ```python
 class Remedy(Protocol):
-    async def propose(self, run: CaseRun, result: MetricResult) -> str | None:
-        """返回「要注入的纠正消息」；返回 None = 不自愈。"""
+    def propose(self, run: SampleRun, evaluation: CaseEvaluation) -> Correction | None:
+        """返回「要注入的纠正」；返回 None = 不自愈。"""
 ```
+
+入参从 `(case, run, evaluation)` 简化为 `(run, evaluation)`——静态期望与动态产物
+已合并进 `SampleRun.sample`。
 
 **为什么返回 `str | None` 而不是直接塞队列**：Remedy 是**纯策略**（可测试、可替换），
 注入由 `SelfHeal` 驱动。
@@ -129,14 +132,9 @@ hint = f"补充资料：\n{new_evidence}\n请基于这些重新回答。"
 
 | category | 默认动作 |
 | --- | --- |
-| `unsupported_claim` | `RetryWithHint` |
-| `missing_tool` | `RetryWithHint`（提示先调工具） |
-| `missing_fragment` | `RetryWithHint` |
-| `off_topic` | `RetryWithHint` |
-| `missing_ground_truth` | `ReRetrieve` |
-| `forbidden_tool` | `Escalate`（不重试） |
-| `no_context` | `Escalate`（重试也拿不到证据） |
-| 未知 category | `RetryWithHint`（保守：给它一次机会） |
+| `unsupported_claim` / `missing_fact` / `off_topic` / `output_mismatch` / `format_mismatch` / `low_quality` | `RetryWithHint` |
+| `retrieval_miss` / `retrieval_noise` / `retrieval_ranking` | `ReRetrieve` |
+| 未知 category | `Escalate`（保守：不瞎给提示） |
 
 ## 关键决策
 

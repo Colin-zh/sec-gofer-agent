@@ -1,25 +1,22 @@
 """评估报告：把一批 `MetricResult` 汇总成「一眼看出哪里变差了」的结构。
 
-两套口径（见 docs/notes/SecGoferAgent/evaluation/report.md）：
-
-| 看什么 | 回答 |
-| --- | --- |
-| `passed / total` | 「这批还有多少没过」——回归门禁看的 |
-| `score_by_metric` | 「哪个维度退化了」——调优看的 |
+口径（见 docs/notes/SecGoferAgent/evaluation/指标清单.md）：
+- `score_by_metric` 只平均 `status == "scored"` 的结果（skipped/error 不计入均分）
+- `passed` = 所有 scored 指标都过（skipped 不计入失败）
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sec.evaluation.metric import MetricResult
+from sec.evaluation.metrics.result import MetricResult
 
 __all__ = ["Candidate", "CaseEvaluation", "EvaluationReport", "ReportDiff", "diff"]
 
 
 @dataclass(frozen=True, slots=True)
 class CaseEvaluation:
-    """一个用例的全部指标判定。"""
+    """一个样本的全部指标判定。"""
 
     case_id: str
     output: str = ""
@@ -30,10 +27,11 @@ class CaseEvaluation:
 
     @property
     def passed(self) -> bool:
-        """**所有** metric 都过才算过（不是均分过）。"""
+        """**所有 scored 指标都过**才算过（skipped 不计入失败）。"""
         if self.error is not None:
             return False
-        return all(m.passed for m in self.metrics)
+        scored = [m for m in self.metrics if m.status == "scored"]
+        return all(m.passed for m in scored)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +42,6 @@ class EvaluationReport:
     results: tuple[CaseEvaluation, ...] = ()
     duration_ms: float = 0.0
 
-    # ── 聚合 ──
     @property
     def total(self) -> int:
         return len(self.results)
@@ -59,23 +56,36 @@ class EvaluationReport:
 
     @property
     def score_by_metric(self) -> dict[str, float]:
-        """每个指标的**均分**（只看有该指标的用例）。"""
+        """每个指标的均分（只统计 scored）。"""
         buckets: dict[str, list[float]] = {}
         for result in self.results:
             for m in result.metrics:
-                buckets.setdefault(m.metric, []).append(m.score)
+                if m.status == "scored":
+                    buckets.setdefault(m.metric, []).append(m.value)
         return {name: sum(scores) / len(scores) for name, scores in buckets.items()}
 
     @property
+    def skipped(self) -> int:
+        return sum(1 for r in self.results for m in r.metrics if m.status == "skipped")
+
+    @property
+    def errors(self) -> int:
+        run_errors = sum(1 for r in self.results if r.error is not None)
+        metric_errors = sum(1 for r in self.results for m in r.metrics if m.status == "error")
+        return run_errors + metric_errors
+
+    @property
     def failures(self) -> tuple[tuple[str, str, str], ...]:
-        """`(case_id, metric, reason)`；运行失败用 `metric="<run>"`。"""
+        """`(case_id, metric, reason)`；运行失败用 `metric="<run>"`，指标错误前缀 `[error]`。"""
         out: list[tuple[str, str, str]] = []
         for result in self.results:
             if result.error is not None:
                 out.append((result.case_id, "<run>", result.error))
                 continue
             for m in result.metrics:
-                if not m.passed:
+                if m.status == "error":
+                    out.append((result.case_id, m.metric, f"[error] {m.reason}"))
+                elif m.status == "scored" and not m.passed:
                     out.append((result.case_id, m.metric, m.reason))
         return tuple(out)
 
@@ -83,11 +93,10 @@ class EvaluationReport:
     def total_tokens(self) -> int:
         return sum(r.tokens for r in self.results)
 
-    # ── 渲染 ──
     def render(self) -> str:
-        """纯文本报告（对齐 `bus.metrics.render_text()` 的风格）。"""
         lines = [
             f"dataset: {self.dataset}   passed {self.passed}/{self.total}   "
+            f"skipped {self.skipped}   errors {self.errors}   "
             f"tokens {self.total_tokens}   {self.duration_ms / 1000:.1f}s"
         ]
         if not self.results:
@@ -98,9 +107,17 @@ class EvaluationReport:
         lines.append("")
         lines.append(f"{'metric':<{width}}   {'mean':>6}  {'min':>6}  {'fail':>4}")
         for name in sorted(scores):
-            values = [m.score for r in self.results for m in r.metrics if m.metric == name]
+            values = [
+                m.value
+                for r in self.results
+                for m in r.metrics
+                if m.metric == name and m.status == "scored"
+            ]
             fails = sum(
-                1 for r in self.results for m in r.metrics if m.metric == name and not m.passed
+                1
+                for r in self.results
+                for m in r.metrics
+                if m.metric == name and m.status == "scored" and not m.passed
             )
             lines.append(f"{name:<{width}}   {scores[name]:>6.2f}  {min(values):>6.2f}  {fails:>4}")
 
@@ -145,10 +162,7 @@ class ReportDiff:
 
     @property
     def accepted(self) -> bool:
-        """有改善且**无回退**——RSI 采纳候选的判据。
-
-        「全过」而非「均分过」：通过率 +2% 但 faithfulness -20% 不算变好。
-        """
+        """有改善且**无回退**——RSI 采纳候选的判据。"""
         return bool(self.improved) and not self.regressed
 
     def render(self) -> str:

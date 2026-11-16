@@ -25,10 +25,11 @@ class CaseEvaluation:
 
     @property
     def passed(self) -> bool:
-        """**所有** metric 都过才算过（不是均分过）。"""
+        """**所有 scored 指标都过**才算过（`skipped` 不计入失败）。"""
         if self.error is not None:
             return False
-        return all(m.passed for m in self.metrics)
+        scored = [m for m in self.metrics if m.status == "scored"]
+        return all(m.passed for m in scored)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,10 +42,12 @@ class EvaluationReport:
 ## 三个聚合口径
 
 ```python
-report.total           # 用例数
-report.passed          # 全部 metric 都过的用例数
-report.score_by_metric # {"exact_match": 0.8, "tool_call": 1.0}  ← 每个指标的均分
-report.failures        # 失败用例的 (case_id, metric, reason)
+report.total           # 样本数
+report.passed          # 全部 scored 指标都过的样本数
+report.skipped         # skipped（不适用）的指标数
+report.errors          # 运行失败 + 指标错误的数
+report.score_by_metric # {"exact_match": 0.8, ...}  ← 每个指标均分（只平均 scored）
+report.failures        # 失败样本的 (case_id, metric, reason)
 report.total_tokens    # 全部 model_calls 求和
 ```
 
@@ -60,15 +63,15 @@ report.total_tokens    # 全部 model_calls 求和
 ## `render()` 的输出
 
 ```text
-dataset: aml-smoke   passed 8/10   tokens 12403   12.4s
+dataset: aml-smoke   passed 8/10   skipped 2   errors 0   tokens 12403   12.4s
 
 metric               mean    min    fail
-exact_match          0.80    0.00   2
-tool_call            1.00    1.00   0
+exact_match          0.80    0.00     2
+string_presence      1.00    1.00     0
 
 失败明细:
-  c3  exact_match=0.00  期望「中风险」，实际「低风险」
-  c7  exact_match=0.00  Agent 跑挂：TimeoutError
+  3  exact_match=期望「中风险」，实际「低风险」
+  7  <run>=Agent 跑挂：TimeoutError
 ```
 
 **对齐 `bus.metrics.render_text()` 的风格**（对齐宽度、按列），这样两类输出放一起不刺眼。

@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sec.guardrails.builtins import LLMValidator
 from sec.guardrails.builtins.tool_call_approval import ToolCallApproval
@@ -18,9 +18,26 @@ from sec.guardrails.policy import ApprovalPolicy, ReadOnlyApprovalPolicy
 from sec.guardrails.validator import OnFailAction, Validator
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
+from sec.llm.judge import Judge, resolve_judge
 from sec.messages.content import TextContent
 from sec.messages.message import AssistantMessage, Message
+from sec.prompt import Prompt
 from sec.runtime.hooks import Block, Event, EventBus
+
+if TYPE_CHECKING:
+    from sec.config.settings import Settings
+
+
+class SuggestAlternativePrompt(Prompt):
+    """护栏替代参数建议提示词（自由 JSON 输出：替代参数 dict 或 null）。"""
+
+    instruction = (
+        "你是安全助手。给定一个被安全策略拦截的危险工具调用，"
+        "请建议一个更安全的替代参数，只返回 JSON 对象（替代参数），"
+        "无法替代则返回 null，不要解释。\n\n"
+        "工具：{tool}\n参数：{args}"
+    )
+    examples = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +131,12 @@ class Guardrails:
         provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
+        *,
+        judge: Judge | None = None,
+        settings: Settings | None = None,
     ):
         self.provider = provider
+        self.judge = judge or resolve_judge(settings, provider, kind=CallKind.GUARDRAILS_VALIDATE)
         self.suggest_alternatives = suggest_alternatives  # 挂起时自动生成安全替代建议
         self._policy = policy or ReadOnlyApprovalPolicy()
         self._validators: list[tuple[Validator, OnFailAction | None, dict]] = []
@@ -155,9 +176,18 @@ class Guardrails:
         provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
+        *,
+        judge: Judge | None = None,
+        settings: Settings | None = None,
     ) -> Guardrails:
         """从配置 map 构建（唯一用户入口）。"""
-        g = cls(provider=provider, policy=policy, suggest_alternatives=suggest_alternatives)
+        g = cls(
+            provider=provider,
+            policy=policy,
+            suggest_alternatives=suggest_alternatives,
+            judge=judge,
+            settings=settings,
+        )
         for item in config:
             cfg = item if isinstance(item, ValidatorConfig) else ValidatorConfig(**item)
             g.use(
@@ -177,6 +207,8 @@ class Guardrails:
         provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
+        judge: Judge | None = None,
+        settings: Settings | None = None,
     ) -> Guardrails:
         """套用内置配置模板 + overrides 覆盖参数。"""
         merged: list[dict] = []
@@ -191,6 +223,8 @@ class Guardrails:
             provider=provider,
             policy=policy,
             suggest_alternatives=suggest_alternatives,
+            judge=judge,
+            settings=settings,
         )
 
     def use(
@@ -206,7 +240,7 @@ class Guardrails:
             validator = _lookup(validator)
         if isinstance(validator, type):
             validator = (
-                validator(provider=self.provider)
+                validator(provider=self.provider, judge=self.judge)
                 if issubclass(validator, LLMValidator)
                 else validator()
             )
@@ -341,21 +375,13 @@ class Guardrails:
         """调 provider 生成危险操作的安全替代参数（JSON dict），失败/无 provider 返回 None。"""
         if self.provider is None:
             return None
+        prompt = SuggestAlternativePrompt().format(
+            tool=event.name,
+            args=json.dumps(event.arguments, ensure_ascii=False),
+        )
         try:
             with call_kind(CallKind.GUARDRAILS_SUGGEST):
-                reply = await self.provider.complete(
-                    [
-                        Message.system(
-                            "你是安全助手。给定一个被安全策略拦截的危险工具调用，"
-                            "请建议一个更安全的替代参数，只返回 JSON 对象（替代参数），"
-                            "无法替代则返回 null，不要解释。"
-                        ),
-                        Message.user(
-                            f"工具：{event.name}\n"
-                            f"参数：{json.dumps(event.arguments, ensure_ascii=False)}"
-                        ),
-                    ]
-                )
+                reply = await self.provider.complete([Message.user(prompt)])
         except Exception:  # noqa: BLE001 - 建议失败不阻断挂起
             return None
         text = reply.text.strip()

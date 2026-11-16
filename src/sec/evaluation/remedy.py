@@ -1,15 +1,8 @@
 """自愈：从「诊断」到「纠正」再到「重跑一次」。
 
-**边界**（见 docs/notes/SecGoferAgent/evaluation/remedy.md）：
+设计文档：docs/notes/SecGoferAgent/evaluation/指标清单.md
 
-| SDK 给 | SDK 不给 |
-| --- | --- |
-| `Remedy` 协议 + 3 个内置策略 | 自己修改 `Agent.instructions` |
-| 「注入纠正消息再跑一次」的回路 | 多轮无界重试 |
-| `max_attempts=1` 硬上限 | 成本预算策略（平台决定） |
-
-**为什么只影响这一次 run**：改 `instructions` 会把偶发问题变成永久规则，
-且下次评估的 baseline 就变了。纠正走 `user_messages`（会话内临时）。
+**边界**：SDK 给 `Remedy` 协议 + 3 个内置策略，不给「改自己」。
 """
 
 from __future__ import annotations
@@ -17,12 +10,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from sec.evaluation.metric import Diagnosis
+from sec.evaluation.metrics.result import Diagnosis
 
 if TYPE_CHECKING:
-    from sec.evaluation.dataset import Case, CaseRun
     from sec.evaluation.report import CaseEvaluation
-
+    from sec.evaluation.sample import SampleRun
 
 __all__ = ["Correction", "Escalate", "ReRetrieve", "Remedy", "RetryWithHint"]
 
@@ -37,18 +29,14 @@ class Correction:
 
 @runtime_checkable
 class Remedy(Protocol):
-    """从「失败的一次评估」推导「下一次该怎么说」。
-
-    `name` 是只读属性：实现方都是 frozen dataclass，可写字段不满足协议。
-    """
+    """从「失败的一次评估」推导「下一次该怎么说」。"""
 
     @property
     def name(self) -> str: ...
 
     def propose(
         self,
-        case: Case,
-        run: CaseRun,
+        run: SampleRun,
         evaluation: CaseEvaluation,
     ) -> Correction | None: ...
 
@@ -60,7 +48,7 @@ class RetryWithHint:
     name: str = "retry_with_hint"
     prefix: str = "[上次的问题]"
 
-    def propose(self, case: Case, run: CaseRun, evaluation: CaseEvaluation) -> Correction | None:
+    def propose(self, run: SampleRun, evaluation: CaseEvaluation) -> Correction | None:
         diagnoses: list[Diagnosis] = [
             m.diagnosis for m in evaluation.metrics if not m.passed and m.diagnosis is not None
         ]
@@ -79,14 +67,11 @@ class RetryWithHint:
 
 @dataclass(frozen=True, slots=True)
 class Escalate:
-    """不做任务级纠正，只让模型「重读要求再答一次」。
-
-    适合 `Diagnosis.category` 不认识的情况——比盲目给提示安全。
-    """
+    """不做任务级纠正，只让模型「重读要求再答一次」。"""
 
     name: str = "escalate"
 
-    def propose(self, case: Case, run: CaseRun, evaluation: CaseEvaluation) -> Correction | None:
+    def propose(self, run: SampleRun, evaluation: CaseEvaluation) -> Correction | None:
         if not evaluation.metrics or all(m.passed for m in evaluation.metrics):
             return None
         return Correction(
@@ -97,12 +82,7 @@ class Escalate:
 
 @dataclass(frozen=True, slots=True)
 class ReRetrieve:
-    """针对「检索没拿到依据」的诊断：要求模型先检索再回答。
-
-    **只改这一轮的提示词，不改检索参数**——真正调 `top_k` / `corpora` 需要
-    `Cognition` 接入（P3），且那属于「换配置」，应该走 `bounds` 判定，
-    而不是在一次 run 里偷偷改。
-    """
+    """针对「检索没拿到依据」的诊断：要求模型先检索再回答。"""
 
     name: str = "re_retrieve"
     categories: tuple[str, ...] = (
@@ -112,7 +92,7 @@ class ReRetrieve:
         "unsupported_claim",
     )
 
-    def propose(self, case: Case, run: CaseRun, evaluation: CaseEvaluation) -> Correction | None:
+    def propose(self, run: SampleRun, evaluation: CaseEvaluation) -> Correction | None:
         hit = [
             m.diagnosis
             for m in evaluation.metrics

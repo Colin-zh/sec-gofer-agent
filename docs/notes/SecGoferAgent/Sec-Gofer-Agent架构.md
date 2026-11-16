@@ -250,6 +250,12 @@ src/sec/
 │   ├── content.py           ✅ Content 块
 │   └── usage.py             ✅ Usage + SessionTotals
 │
+├── prompt/                  通用提示词能力（基础设施集中，定义跟随域）
+│   ├── base.py             ✅ Prompt（字符串模板）+ SchemaPrompt（结构化 JSON）
+│   ├── schema.py           ✅ dataclass → JSON Schema
+│   ├── mixin.py            ✅ PromptMixin（get_prompts / set_prompts）
+│   └── _util.py            ✅ parse_json / clip
+│
 ├── observability/           可观测（事件消费者）
 │   ├── attach.py            ✅ attach(bus) — metrics + tracing + OTel 一行装配
 │   ├── metrics.py           ✅ counter / histogram
@@ -290,16 +296,14 @@ src/sec/
 │       ├── client.py        ✅ McpClient（async with + revision 漂移 + 惰性重连）
 │       └── bridge.py        ✅ MCP tool → sec.tools.Tool（schema + 注解映射）
 │
-├── evaluation/              评估（生态能力）
-│   ├── dataset.py           ✅ Case / CaseRun / Dataset
-│   ├── metric.py            ✅ Metric 协议 + MetricResult + Diagnosis + 4 离线指标
-│   ├── judges.py            ✅ GEval / Faithfulness / AnswerRelevancy /
-│   │                           ContextPrecision / ContextRecall
-│   ├── cost.py              ✅ CostProfile + Pareto / Invariance
-│   ├── bounds.py            ✅ HarnessBounds / EvalConfig / Perturbation / check_diff
-│   ├── remedy.py            ✅ Remedy 协议 + RetryWithHint / ReRetrieve / Escalate
-│   ├── runner.py            ✅ run_case() + evaluate()（并发 + 证据采集 + 自愈）
-│   └── report.py            ✅ EvaluationReport + render() + diff() / Candidate
+├── evaluation/              评估（数据模型与指标名对齐 ragas）
+│   ├── sample.py           ✅ SingleTurnSample / MultiTurnSample / EvaluationDataset / SampleRun
+│   ├── metrics/            ✅ 指标包（base/result/validators/decorator/collections）
+│   ├── cost.py             ✅ CostProfile + Pareto / Invariance
+│   ├── bounds.py           ✅ HarnessBounds / EvalConfig / Perturbation / check_diff
+│   ├── remedy.py           ✅ Remedy 协议 + RetryWithHint / ReRetrieve / Escalate
+│   ├── runner.py           ✅ run_sample() + evaluate()（并发 + 证据采集 + 自愈）
+│   └── report.py           ✅ EvaluationReport + render() + diff() / Candidate
 │
 ├── harness/                 目录化的 Agent 配置（可版本化 / 可 diff）
 │   ├── loader.py            ✅ load_all / load_agent / save（yaml + md → AgentDefinition）
@@ -548,14 +552,14 @@ apps/web → apps/server → SDK 公共 API
 | `harness/loader.py` | `load_all` / `load_agent` / `save`（目录 → `AgentDefinition`） |
 | `harness/diff.py` | 字段级差异（路径与 `bounds.mutable` 键一致） |
 | `harness/{code-reviewer,fixer}/` | 内置示例（含 handoff 连线） |
-| `evaluation/dataset.py` | `Case` / `CaseRun` / `Dataset` |
-| `evaluation/metric.py` | `Metric` 协议 + `MetricResult` + `Diagnosis` + 4 个离线指标 |
-| `evaluation/judges.py` | `GEval` / `Faithfulness` / `AnswerRelevancy` / `ContextPrecision` / `ContextRecall` |
+| `evaluation/sample.py` | `SingleTurnSample` / `MultiTurnSample` / `EvaluationDataset` / `SampleRun`（ragas 列名） |
+| `evaluation/metrics/` | `Metric` 基类（`ascore`）/ `MetricResult` / `Diagnosis` / 校验器 / 装饰器 / collections |
 | `evaluation/cost.py` | `CostProfile` + Pareto 前沿 / `Invariance` |
 | `evaluation/bounds.py` | `HarnessBounds` / `EvalConfig` / `check_diff` |
 | `evaluation/remedy.py` | `Remedy` 协议 + `RetryWithHint` / `ReRetrieve` / `Escalate` |
-| `evaluation/runner.py` | `run_case` / `evaluate`（并发 + 证据采集 + 自愈） |
+| `evaluation/runner.py` | `run_sample` / `evaluate`（并发 + 证据采集 + 自愈） |
 | `evaluation/report.py` | `EvaluationReport` / `render` / `ReportDiff` / `Candidate` |
+| `prompt/` | `Prompt` / `SchemaPrompt` / `PromptMixin` / `parse_json` / `clip` |
 | `observability/otel.py` | `attach_otel`（`gen_ai.*` 语义约定，no-op 降级） |
 | `utils/paths.py` | `checked_path` / `PathEscapeError`（技能包边界） |
 

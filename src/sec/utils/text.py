@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+
 _SENTENCE_ENDS = "。．.！!？?；;…"
 
 PREVIEW_CHARS = 40
@@ -34,6 +36,12 @@ def clip_preview(text: str, limit: int = PREVIEW_CHARS) -> str:
     """
     collapsed = " ".join(str(text).split())
     return collapsed if len(collapsed) <= limit else f"{collapsed[:limit]}…"
+
+
+def camel_to_snake(name: str) -> str:
+    """将 CamelCase 转为 snake_case。eg: HaiThere -> hai_there"""
+    pattern = re.compile(r"(?<!^)(?=[A-Z])")
+    return pattern.sub("_", name).lower()
 
 
 def split_text(text: str, chunk_size: int) -> list[str]:

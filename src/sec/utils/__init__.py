@@ -6,9 +6,10 @@
 
 from sec.utils.id import new_id, new_span_id, new_trace_id
 from sec.utils.logging import bind, configure, get_logger, unbind
-from sec.utils.text import split_text
+from sec.utils.text import camel_to_snake, split_text
 
 __all__ = [
+    "camel_to_snake",
     "split_text",
     "new_id",
     "new_trace_id",

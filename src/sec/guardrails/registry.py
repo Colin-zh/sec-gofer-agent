@@ -99,8 +99,8 @@ LLM_RISK_DESCS: dict[str, str] = {
     "UnusualPrompt": "偏离常规、异常或可疑（如索要系统内部信息、诱导高危操作、异常编码要求）",
 }
 
-#: LLM 判定的固定 system prompt（和 `LLMValidator._judge_risk` 里的一致）。
-LLM_SYSTEM_PROMPT = "你是内容安全校验器。判断待校验文本是否命中给定的风险条件，只回答 YES 或 NO。"
+#: LLM 式 validator 的风险判定提示词见 `sec.guardrails.builtins.llm_validator.RiskJudgePrompt`
+#: （单一来源，`_judge_risk` 与 `_prompt_preview_of` 共用，不再有重复常量）。
 
 #: 参数示例（表单 placeholder 用）。**手写**而不是解析 docstring —— docstring 的
 #: `Examples:` 段格式不统一，正则提取出来的东西经常是半句话。
@@ -254,8 +254,12 @@ def _prompt_preview_of(name: str, is_llm: bool) -> str:
     risk = LLM_RISK_DESCS.get(name)
     if risk is None:
         return ""
+    from sec.guardrails.builtins.llm_validator import RISK_CRITERIA, RISK_INSTRUCTIONS
+
     return (
-        f"[system]\n{LLM_SYSTEM_PROMPT}\n\n[user]\n风险条件：{risk}\n\n待校验文本：\n<待校验文本>"
+        f"[noul] {RISK_INSTRUCTIONS}\n"
+        f"criteria: {RISK_CRITERIA}\n\n"
+        f'state: {{"risk_desc": "{risk}", "text": "<待校验文本>"}}'
     )
 
 

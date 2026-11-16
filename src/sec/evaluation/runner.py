@@ -1,16 +1,16 @@
-"""评估执行器：`run_case()`（跑一个）+ `evaluate()`（批量跑 + 打分）。
+"""评估执行器：`run_sample()`（跑一个）+ `evaluate()`（批量跑 + 打分）。
 
 **复用 runtime，不写第二套执行循环**——评估要测的是「生产路径的行为」。
 
-单个 case 的流程（见 docs/notes/SecGoferAgent/evaluation/runner.md）：
+设计文档：docs/notes/SecGoferAgent/evaluation/指标清单.md
 
 ```text
-① agent = agent(case) if callable else agent
+① agent = agent(sample) if callable else agent
 ② bus 订阅 retrieve_completed 收集证据文本
 ③ 独立 session（不复用历史）
-④ await agent.run(case.task, ...)
-⑤ CaseRun(output / tool_calls / retrieval_context / model_calls / duration)
-⑥ for metric: measure → CaseEvaluation
+④ await agent.run(sample.user_input, ...)
+⑤ 填 SingleTurnSample(response / retrieved_contexts) + 派生 MultiTurnSample(工具轨迹)
+⑥ for metric: 内省 required_columns → ascore(**columns) → CaseEvaluation
 ```
 """
 
@@ -19,12 +19,23 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from sec.evaluation.dataset import Case, CaseRun, Dataset
-from sec.evaluation.metric import Metric, MetricResult
+from sec.evaluation.metrics.base import Metric
+from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.remedy import Correction, Remedy
 from sec.evaluation.report import CaseEvaluation, EvaluationReport
+from sec.evaluation.sample import (
+    AIMessage,
+    EvaluationDataset,
+    HumanMessage,
+    MultiTurnSample,
+    SampleRun,
+    SingleTurnSample,
+    ToolCall,
+    ToolMessage,
+)
 from sec.runtime.hooks import Event, EventBus
 
 if TYPE_CHECKING:
@@ -32,30 +43,28 @@ if TYPE_CHECKING:
     from sec.cognition.api import Cognition
     from sec.config.settings import Settings
     from sec.llm.base import ModelProvider
+    from sec.messages.message import AnyMessage
     from sec.runtime.runner import RunResult
     from sec.storage.session_store import SessionStore
 
+__all__ = ["AgentSelector", "evaluate", "run_sample"]
 
-__all__ = ["AgentSelector", "evaluate", "run_case"]
-
-type AgentSelector = "Agent | Callable[[Case], Agent]"
+type AgentSelector = "Agent | Callable[[SingleTurnSample], Agent]"
 
 
-async def run_case(
-    case: Case,
+async def run_sample(
+    sample: SingleTurnSample,
     *,
     settings: Settings,
-    agent: Agent | Callable[[Case], Agent],
+    agent: Agent | Callable[[SingleTurnSample], Agent],
     store: SessionStore | None = None,
     cognition: Cognition | None = None,
     provider: ModelProvider | None = None,
     metrics: Sequence[Metric] = (),
     remedies: Sequence[Remedy] = (),
     max_attempts: int = 1,
-) -> CaseRun:
-    """跑**一个** case，返回动态结果。
-
-    公开导出的理由：写 metric 之前得先知道 Agent 输出什么。
+) -> SampleRun:
+    """跑**一个**样本，返回填好的 `SampleRun`。
 
     `provider` 让评估可以在 CI 里跑（假模型 / 本地模型），不必持有 API key。
 
@@ -65,14 +74,13 @@ async def run_case(
     """
     from sec.storage.session_store import SessionStore as _SessionStore
 
-    resolved = agent(case) if callable(agent) else agent
+    resolved = agent(sample) if callable(agent) else agent
     store = store or _SessionStore("in_memory")
 
     bus = EventBus()
     retrieved: list[str] = []
 
     def _collect(event: object, _ctx: object = None) -> None:
-        # `EventBus.dispatch` 传 (event, ctx)；这里只要 event
         documents = getattr(event, "documents", ())
         retrieved.extend(documents)
 
@@ -83,9 +91,7 @@ async def run_case(
     result: RunResult | None = None
     attempts = max(1, max_attempts)
     session_id: str | None = None
-    # 自愈的纠正作为**新 turn** 的输入（不是 steering）：
-    # steering 会在当前 turn 的内层被消费，导致模型把已经答错的内容再答一遍。
-    turn_task = case.task
+    turn_task = sample.user_input or ""
 
     for attempt in range(attempts):
         try:
@@ -98,17 +104,23 @@ async def run_case(
                 provider=provider,
                 session_id=session_id,
             )
-        except Exception as exc:  # noqa: BLE001 — 单 case 失败不中断整批
+        except Exception as exc:  # noqa: BLE001 — 单样本失败不中断整批
             error = f"{type(exc).__name__}: {exc}"
             break
         error = None
         assert result is not None  # 上面 try 成功才会有 result
         if attempt + 1 >= attempts or not metrics or not remedies:
             break
-        partial = await _score(_to_case_run(result, case, retrieved, started, error), metrics)
+        run = _to_sample_run(result, sample, retrieved)
+        partial = await _score(
+            _columns_of_run(run),
+            metrics,
+            error=run.error,
+            output=run.sample.response or "",
+        )
         if partial.passed:
             break
-        correction = _first_correction(remedies, case, result, partial, retrieved)
+        correction = _first_correction(remedies, run, partial)
         if correction is None:
             break
         session_id = result.session_id
@@ -119,22 +131,23 @@ async def run_case(
     duration_ms = (time.monotonic() - started) * 1000
 
     if result is None:
-        return CaseRun(
-            case=case,
-            retrieval_context=tuple(retrieved),
+        return SampleRun(
+            sample=replace(sample, response="", retrieved_contexts=tuple(retrieved)),
+            conversation=None,
             duration_ms=duration_ms,
             error=error,
         )
 
-    return _to_case_run(result, case, retrieved, started, error)
+    run = _to_sample_run(result, sample, retrieved)
+    return replace(run, duration_ms=duration_ms)
 
 
 async def evaluate(
-    dataset: Dataset,
+    dataset: EvaluationDataset,
     metrics: Sequence[Metric],
     *,
     settings: Settings,
-    agent: Agent | Callable[[Case], Agent],
+    agent: Agent | Callable[[SingleTurnSample], Agent],
     store: SessionStore | None = None,
     cognition: Cognition | None = None,
     provider: ModelProvider | None = None,
@@ -143,8 +156,11 @@ async def evaluate(
 ) -> EvaluationReport:
     """并发跑完整数据集并打分。
 
-    **每个 case 独立 store**（默认 `in_memory`）：评估是离线批处理，
-    不追求与生产存储一致，但必须互不污染。
+    **每个样本独立 store**（默认 `in_memory`）：评估是离线批处理，互不污染。
+
+    - `SingleTurnSample`：先跑再评（`run_sample`），单轮指标消费 `run.sample`，
+      多轮指标消费 `run.conversation`。
+    - `MultiTurnSample`：预录会话，直接打分（不跑 agent）。
     """
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be >= 1")
@@ -152,22 +168,33 @@ async def evaluate(
     semaphore = asyncio.Semaphore(max_concurrency)
     started = time.monotonic()
 
-    async def _one(case: Case) -> CaseEvaluation:
+    async def _one(index: int, sample: SingleTurnSample | MultiTurnSample) -> CaseEvaluation:
         async with semaphore:
-            run = await run_case(
-                case,
-                settings=settings,
-                agent=agent,
-                store=store,
-                cognition=cognition,
-                provider=provider,
-            )
-            evaluation = await _score(run, metrics)
+            if isinstance(sample, SingleTurnSample):
+                run = await run_sample(
+                    sample,
+                    settings=settings,
+                    agent=agent,
+                    store=store,
+                    cognition=cognition,
+                    provider=provider,
+                )
+                evaluation = await _score(
+                    _columns_of_run(run),
+                    metrics,
+                    case_id=str(index),
+                    error=run.error,
+                    output=run.sample.response or "",
+                    tokens=_tokens(run),
+                    duration_ms=run.duration_ms,
+                )
+            else:  # MultiTurnSample：预录会话，直接打分
+                evaluation = await _score(sample.to_dict(), metrics, case_id=str(index), output="")
             if on_case is not None:
                 on_case(evaluation)
             return evaluation
 
-    results = await asyncio.gather(*(_one(c) for c in dataset.cases))
+    results = await asyncio.gather(*(_one(i, s) for i, s in enumerate(dataset.samples)))
     return EvaluationReport(
         dataset=dataset.name,
         results=tuple(results),
@@ -175,79 +202,113 @@ async def evaluate(
     )
 
 
-async def _score(run: CaseRun, metrics: Sequence[Metric]) -> CaseEvaluation:
-    """跑全部指标；**指标本身失败不中断**（返回 0 分 + reason）。"""
-    outcomes = []
+async def _score(
+    columns: dict,
+    metrics: Sequence[Metric],
+    *,
+    case_id: str = "0",
+    error: str | None = None,
+    output: str = "",
+    tokens: int = 0,
+    duration_ms: float = 0.0,
+) -> CaseEvaluation:
+    """跑全部指标；**指标本身失败不中断**（返回 `status="error"` + reason）。"""
+    outcomes: list[MetricResult] = []
     for metric in metrics:
+        cols = {c: columns.get(c) for c in metric.required_columns()}
         try:
-            outcomes.append(await metric.measure(run))
+            outcomes.append(await metric.ascore(**cols))
         except Exception as exc:  # noqa: BLE001 — 与 MetricResult 的契约一致
             outcomes.append(
                 MetricResult(
                     metric=getattr(metric, "name", type(metric).__name__),
-                    score=0.0,
+                    value=0.0,
                     reason=f"metric 执行失败: {type(exc).__name__}: {exc}",
+                    status="error",
+                    threshold=getattr(metric, "threshold", 0.5),
                 )
             )
-    tokens = sum(
-        (c.usage.input_tokens or 0) + (c.usage.output_tokens or 0) for c in run.model_calls
-    )
     return CaseEvaluation(
-        case_id=run.case.id,
-        output=run.output,
+        case_id=case_id,
+        output=output,
         metrics=tuple(outcomes),
-        error=run.error,
-        tokens=tokens,
-        duration_ms=run.duration_ms,
-    )
-
-
-def _collect_tool_calls(result: RunResult) -> tuple[str, ...]:
-    """从消息树里提取工具名（按调用顺序，保留重复）。"""
-    names: list[str] = []
-    for message in result.messages:
-        for tool_use in getattr(message, "tool_uses", ()) or ():
-            name = getattr(tool_use, "name", None)
-            if name:
-                names.append(name)
-    return tuple(names)
-
-
-def _to_case_run(
-    result: RunResult,
-    case: Case,
-    retrieved: list[str],
-    started: float,
-    error: str | None,
-) -> CaseRun:
-    return CaseRun(
-        case=case,
-        output=result.final.text if result.final is not None else "",
-        tool_calls=_collect_tool_calls(result),
-        retrieval_context=tuple(retrieved),
-        model_calls=result.model_calls,
-        duration_ms=(time.monotonic() - started) * 1000,
         error=error,
+        tokens=tokens,
+        duration_ms=duration_ms,
     )
+
+
+def _columns_of_run(run: SampleRun) -> dict:
+    """单轮列（`run.sample`）+ 多轮列（`run.conversation`）合并。"""
+    columns = dict(run.sample.to_dict())
+    if run.conversation is not None:
+        columns.update(run.conversation.to_dict())
+    return columns
+
+
+def _tokens(run: SampleRun) -> int:
+    return sum((c.usage.input_tokens or 0) + (c.usage.output_tokens or 0) for c in run.model_calls)
+
+
+def _to_sample_run(
+    result: RunResult,
+    sample: SingleTurnSample,
+    retrieved: list[str],
+) -> SampleRun:
+    """从 `RunResult` 填样本 + 派生多轮会话（含工具轨迹，不再丢参数）。"""
+    filled = replace(
+        sample,
+        response=result.final.text if result.final is not None else "",
+        retrieved_contexts=tuple(retrieved),
+    )
+    return SampleRun(
+        sample=filled,
+        conversation=_to_conversation(result.messages),
+        model_calls=result.model_calls,
+    )
+
+
+def _to_conversation(messages: list[AnyMessage]) -> MultiTurnSample | None:
+    """sec 消息 → ragas 风格消息（HumanMessage / AIMessage / ToolMessage）。"""
+    from sec.messages.message import (
+        AssistantMessage as SecAssistant,
+    )
+    from sec.messages.message import (
+        ToolResultMessage as SecToolResult,
+    )
+    from sec.messages.message import (
+        UserMessage as SecUser,
+    )
+
+    out: list[HumanMessage | AIMessage | ToolMessage] = []
+    for m in messages:
+        if isinstance(m, SecUser):
+            out.append(HumanMessage(content=m.text))
+        elif isinstance(m, SecAssistant):
+            out.append(
+                AIMessage(
+                    content=m.text,
+                    tool_calls=tuple(
+                        ToolCall(name=t.name, args=dict(t.arguments)) for t in m.tool_uses
+                    ),
+                )
+            )
+        elif isinstance(m, SecToolResult):
+            out.append(ToolMessage(content=m.text))
+        # System / Summary / Evidence 消息 ragas 无对应物，跳过
+    if not out:
+        return None
+    return MultiTurnSample(user_input=tuple(out))
 
 
 def _first_correction(
     remedies: Sequence[Remedy],
-    case: Case,
-    result: RunResult,
+    run: SampleRun,
     evaluation: CaseEvaluation,
-    retrieved: list[str],
 ) -> Correction | None:
     """按顺序问每个 `Remedy`，第一个给出纠正的胜出。"""
-    run = CaseRun(
-        case=case,
-        output=result.final.text if result.final is not None else "",
-        tool_calls=_collect_tool_calls(result),
-        retrieval_context=tuple(retrieved),
-        model_calls=result.model_calls,
-    )
     for remedy in remedies:
-        correction = remedy.propose(case, run, evaluation)
+        correction = remedy.propose(run, evaluation)
         if correction is not None:
             return correction
     return None

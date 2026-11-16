@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -15,20 +13,46 @@ from sec.cognition.memory.semantic import MemoryEntry, SemanticStore, SemanticTy
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import AnyMessage, Message
+from sec.prompt import SchemaPrompt, parse_json
 from sec.storage.vector_store import Vector
 
-_EXTRACT_SYSTEM = (
-    "你是记忆提取器。从对话中提取可复用、稳定的信息（用户偏好、事实、决策），"
-    "只提取明确表达的。content 是自包含的陈述句（不依赖上下文）；"
-    "每条 content 只含一个事实/偏好，不合并多主题（原子性）；"
-    "subject 是简短名词短语（关于谁）。"
-    "忽略问候、闲聊、命令、问题，以及关于记忆或系统状态的陈述；"
-    "不提取一次性信息、未验证猜测、模型内部推理，不从未陈述的含义推断。"
-    '返回 JSON {"entries": [{"content": "内容", '
-    '"type": "preference|profile|fact|constraint|goal|decision|relationship", '
-    '"subject": "关于谁", "source": "user|assistant"}]}；'
-    '没有可提取信息时返回 {"entries": []}。'
-)
+
+@dataclass
+class ExtractInput:
+    """记忆提取输入：user/assistant 对话文本。"""
+
+    conversation: str
+
+
+@dataclass
+class MemoryEntryOut:
+    content: str
+    type: str  # preference|profile|fact|constraint|goal|decision|relationship
+    source: str  # user|assistant
+    subject: str | None = None  # 关于谁（可选）
+
+
+@dataclass
+class EntriesOut:
+    entries: list[MemoryEntryOut]
+
+
+class MemoryExtractPrompt(SchemaPrompt[ExtractInput, EntriesOut]):
+    """记忆提取提示词（结构化 JSON 输出）。"""
+
+    input_model = ExtractInput
+    output_model = EntriesOut
+    instruction = (
+        "你是记忆提取器。从对话中提取可复用、稳定的信息（用户偏好、事实、决策），"
+        "只提取明确表达的。content 是自包含的陈述句（不依赖上下文）；"
+        "每条 content 只含一个事实/偏好，不合并多主题（原子性）；"
+        "subject 是简短名词短语（关于谁）。"
+        "忽略问候、闲聊、命令、问题，以及关于记忆或系统状态的陈述；"
+        "不提取一次性信息、未验证猜测、模型内部推理，不从未陈述的含义推断。"
+        "没有可提取信息时返回空 entries。"
+    )
+    examples = ()
+
 
 _EPHEMERAL_MARKERS = (
     "no memory",
@@ -47,8 +71,6 @@ _VALID_TYPES = {
     "decision",
     "relationship",
 }
-
-_JSON_OBJ_RE = re.compile(r"\{[\s\S]*\}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,13 +247,15 @@ class MemoryConsolidator:
         # 文件列表和词典命中，真正的对话反而被挤掉。
         usable = [m for m in messages if m.role in ("user", "assistant") and (m.text or "").strip()]
         conversation = "\n".join(f"[{m.role}]: {m.text}" for m in usable)
+        prompt = MemoryExtractPrompt().to_string(ExtractInput(conversation=conversation))
         with call_kind(CallKind.MEMORY_EXTRACT):
-            response = await self._provider.complete(
-                [Message.system(_EXTRACT_SYSTEM), Message.user(conversation)]
-            )
+            response = await self._provider.complete([Message.user(prompt)])
         if response.stop_reason != "stop" or response.tool_uses:
             raise ValueError("memory extraction did not complete normally")
-        return _parse_entries(response.text)
+        data = parse_json(response.text)
+        if data is None:
+            raise ValueError("memory extraction has no JSON object")
+        return _parse_entries(data)
 
     async def _find_related(
         self,
@@ -254,14 +278,8 @@ class MemoryConsolidator:
         )
 
 
-def _parse_entries(text: str) -> list[MemoryEntry]:
-    """严格区分合法空结果和非法提取结果。"""
-    match = _JSON_OBJ_RE.search(text)
-    if match is None:
-        raise ValueError("memory extraction has no JSON object")
-    data = json.loads(match.group(0))
-    if not isinstance(data, dict):
-        raise ValueError("memory extraction must be an object")
+def _parse_entries(data: dict) -> list[MemoryEntry]:
+    """严格区分合法空结果和非法提取结果（`data` 已由 `parse_json` 解析）。"""
     entries = data.get("entries")
     if not isinstance(entries, list):
         raise ValueError("memory extraction entries must be a list")
