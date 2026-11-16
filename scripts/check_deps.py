@@ -92,14 +92,15 @@ def _imports(path: pathlib.Path, self_mod: str) -> list[str]:
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     out: list[str] = []
+    # `_module_of` 已经去掉了 `__init__`，所以这里必须靠 path 判断：
+    # `__init__.py` 里 `from .x import y` 的 base 是**它自己**；普通模块是**父包**。
+    pkg = self_mod if path.name == "__init__.py" else self_mod.rpartition(".")[0]
     for node in tree.body:  # ← 顶层，不 walk
         if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
             continue
         if isinstance(node, ast.ImportFrom):
             if node.level:
-                base = self_mod.split(".")
-                if base[-1] != "__init__":
-                    base = base[:-1]
+                base = pkg.split(".")
                 base = base[: len(base) - (node.level - 1)] if node.level > 1 else base
                 mod = ".".join([*base, *([node.module] if node.module else [])])
             else:
