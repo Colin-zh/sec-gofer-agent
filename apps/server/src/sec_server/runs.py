@@ -369,9 +369,7 @@ class RunManager:
         snapshot = await store.load(session_id, user_id=user_id)
         if snapshot is None:
             raise ValueError(f"session not found: {session_id}")
-        target = next(
-            (p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None
-        )
+        target = next((p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None)
         if target is None:
             raise ValueError(f"pending approval not found: {tool_use_id}")
         if target.sub_session_id and target.sub_tool_use_id:
@@ -402,9 +400,7 @@ class RunManager:
         snapshot = await store.load(session_id, user_id=user_id)
         if snapshot is None:
             raise ValueError(f"session not found: {session_id}")
-        target = next(
-            (p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None
-        )
+        target = next((p for p in snapshot.pending_approval if p.tool_use_id == tool_use_id), None)
         if target is None:
             raise ValueError(f"pending approval not found: {tool_use_id}")
         if target.sub_session_id and target.sub_tool_use_id:

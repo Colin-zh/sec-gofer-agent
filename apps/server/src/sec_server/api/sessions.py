@@ -263,9 +263,7 @@ def _serialize_messages(snapshot: Any, agents: Any = None) -> list[MessageOut]:
                     detail=step.detail,
                     tool_use_id=step.tool_use_id,
                     is_error=step.is_error,
-                    delegate_to=(
-                        delegation.get(step.label) if step.kind == "tool" else None
-                    ),
+                    delegate_to=(delegation.get(step.label) if step.kind == "tool" else None),
                 )
                 for step in message.process
             ],
@@ -522,9 +520,7 @@ async def approve_tool(
             )
     try:
         # 子 run（as_tool）pending 会路由到子 session 审批
-        await runs.approve_routed(
-            store, session_id, tool_use_id, body.arguments, user_id=user_id
-        )
+        await runs.approve_routed(store, session_id, tool_use_id, body.arguments, user_id=user_id)
     except (ValueError, StorageError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     resumed = await _resume(store, runs, session_id, user_id)
