@@ -27,6 +27,14 @@ from sec.evaluation.bounds import (
     Perturbation,
     check_diff,
 )
+from sec.evaluation.calibration import (
+    CalibrationReport,
+    CalibrationSample,
+    calibrate,
+    cohen_kappa,
+    landis_koch,
+    pearson,
+)
 from sec.evaluation.cost import (
     CostProfile,
     InvarianceResult,
@@ -77,6 +85,9 @@ from sec.evaluation.validation import remap_columns, validate_metrics
 __all__ = [
     "AIMessage",
     "AnswerRelevancy",
+    "CalibrationReport",
+    "CalibrationSample",
+    "calibrate",
     "Candidate",
     "CaseEvaluation",
     "ContextRecall",
@@ -97,12 +108,14 @@ __all__ = [
     "HarnessBounds",
     "HumanMessage",
     "invariance",
+    "landis_koch",
     "InvarianceResult",
     "Metric",
     "MetricResult",
     "MultiTurnSample",
     "NumericValidator",
     "pareto_front",
+    "pearson",
     "Perturbation",
     "RankingValidator",
     "Regex",
@@ -119,6 +132,7 @@ __all__ = [
     "ToolCall",
     "ToolMessage",
     "check_diff",
+    "cohen_kappa",
     "diff",
     "discrete_metric",
     "dominates",
