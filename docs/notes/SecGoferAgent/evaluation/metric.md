@@ -73,6 +73,27 @@ judge 失败返回 0.0」的隐式语义（会把跳过混成高分、把基础�
 
 judge 调用失败 / JSON 解析失败 → `value=0.0 + status="error"`，报告能区分「judge 挂了」和「真答错了」。
 
+## 可选列与样本类型（跑前校验的依据）
+
+- `def required_columns` —— 内省 `ascore` 签名里的全部参数名。
+- `def optional_columns` —— 其中声明为 `X | None` 的列。这些列缺失时指标自己返回
+  `skipped`（`ExactMatch.ascore(reference: str | None, ...)`），所以跑前校验不该拦。
+- `sample_type` —— `"single"` / `"multi"` / `None`。多轮指标（`ToolCallF1` / `ToolCallAccuracy`
+  / `AgentGoalAccuracy*` / `TopicAdherence`）显式声明；错配的后果是指标拿 `str` 当 `tuple` 用。
+
+## prompt 访问器（`GeneticOptimizer` / `calibration.align` 的接线点）
+
+- `def prompts` —— 本指标挂着的 prompt 对象（`{属性名: Prompt | SchemaPrompt}`），
+  靠内省 `vars(self)`，**派生类不用改一行**。
+- `def prompt_instructions` —— `{属性名: instruction}`，作优化器的种子。
+- `def set_instructions` —— 批量改写 instruction，只改实例；出现未知 key 直接 `KeyError`。
+
+```text
+Faithfulness().prompts()   → {"statement_prompt": ...}
+SummaryScore().prompts()   → 3 个
+GEval().prompts()          → {}（拼字符串调 ask，没有 prompt 对象）
+```
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）

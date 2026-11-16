@@ -61,6 +61,15 @@ from sec.evaluation.metrics import (
     numeric_metric,
     ranking_metric,
 )
+from sec.evaluation.optimize import (
+    BinaryMetricLoss,
+    GeneticConfig,
+    GeneticOptimizer,
+    MSELoss,
+    OptimizationResult,
+    PromptCandidate,
+    best_index,
+)
 from sec.evaluation.remedy import Correction, Escalate, Remedy, ReRetrieve, RetryWithHint
 from sec.evaluation.report import (
     Candidate,
@@ -80,6 +89,13 @@ from sec.evaluation.sample import (
     ToolCall,
     ToolMessage,
 )
+from sec.evaluation.synthesis import (
+    Provenance,
+    QAPair,
+    SingleHopSynthesizer,
+    SynthesisConfig,
+    SynthesisResult,
+)
 from sec.evaluation.validation import remap_columns, validate_metrics
 
 __all__ = [
@@ -88,6 +104,7 @@ __all__ = [
     "CalibrationReport",
     "CalibrationSample",
     "calibrate",
+    "BinaryMetricLoss",
     "Candidate",
     "CaseEvaluation",
     "ContextRecall",
@@ -105,6 +122,8 @@ __all__ = [
     "ExactMatch",
     "Faithfulness",
     "GEval",
+    "GeneticConfig",
+    "GeneticOptimizer",
     "HarnessBounds",
     "HumanMessage",
     "invariance",
@@ -113,10 +132,15 @@ __all__ = [
     "Metric",
     "MetricResult",
     "MultiTurnSample",
+    "MSELoss",
     "NumericValidator",
+    "OptimizationResult",
     "pareto_front",
     "pearson",
     "Perturbation",
+    "PromptCandidate",
+    "Provenance",
+    "QAPair",
     "RankingValidator",
     "Regex",
     "Remedy",
@@ -127,10 +151,14 @@ __all__ = [
     "ReRetrieve",
     "run_sample",
     "SampleRun",
+    "SingleHopSynthesizer",
     "SingleTurnSample",
     "StringPresence",
+    "SynthesisConfig",
+    "SynthesisResult",
     "ToolCall",
     "ToolMessage",
+    "best_index",
     "check_diff",
     "cohen_kappa",
     "diff",

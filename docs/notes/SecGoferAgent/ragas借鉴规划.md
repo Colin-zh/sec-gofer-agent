@@ -31,6 +31,51 @@ status: plan; 10 项借鉴的排序与设计（未实现）
 
 ---
 
+## 实施状态
+
+| # | 能力 | 状态 | 落点 |
+| --- | --- | --- | --- |
+| ⑦ | 列校验 / column_map | ✅ 已实现 | `evaluation/validation.py` |
+| ⑧ | `train_test_split` | ✅ 已实现 | `EvaluationDataset.split` / `.from_rows` |
+| ⑥ | 指标超时（seed 见 ⑧） | ✅ 已实现 | `evaluate(timeout_per_metric=…)` |
+| ⑤ | LLM 缓存 | ✅ 已实现 | `llm/cache.py` |
+| ④ | 动态 few-shot 检索 | ✅ 已实现 | `prompt/fewshot.py` + `SchemaPrompt.ato_string` |
+| ① | Judge 校准 | ✅ 阶段 A（只验证） | `evaluation/calibration.py` |
+| ⑨ | headline 切分器 | ⏸ 待排期 | `utils/text.py`（扩展） |
+| ② | 合成测试集（**单跳**，按 A 方案） | ✅ 已实现 | `evaluation/synthesis.py` |
+| ③ | Prompt 优化 + Loss | ✅ 已实现 | `evaluation/optimize.py` |
+| ⑩ | per-model 成本表 | ⏸ 待排期 | `llm/pricing.py` |
+
+### 实现时的三处偏离（比原设计更保守）
+
+1. **⑦ 不把「缺列」一律当错**：`Metric.optional_columns()` 内省 `ascore` 里声明为
+   `X | None` 的列——`ExactMatch.ascore(reference: str | None, …)` 本来就会返回
+   `skipped`，跑前拦它会把「指标按设计跳过」误报成配置错误。
+2. **① 只做阶段 A（validate）**：`align`（把人工标签变 few-shot）需要每个指标
+   暴露自己的 prompt 对象。**A 方案已补上这个缺口**——`Metric.prompts()` /
+   `prompt_instructions()` / `set_instructions()` 用基类内省实现，派生类无需改。
+   剩下的只是把 `ExampleStore` 接到 `SchemaPrompt.example_store`，按指标接入即可。
+3. **⑥ 的 seed 不在 `evaluate()` 里**：`evaluate()` 目前没有任何随机源
+   （`gather` 顺序确定、指标本身不抽样），加一个没人用的 `seed` 参数就是死代码。
+   可复现性落在真正有随机的地方：`EvaluationDataset.split(seed=…)` /
+   `Perturbation.seed` / 合成器的 `SynthesisConfig.seed`。
+4. **② 只做单跳（A 方案）**：多跳需要实体关系图（ragas 的
+   `KnowledgeGraph` + `relationship_builders`），留到单跳不够用时再做。
+5. **③ 只变异 `instructions` 一个字段**：ragas 的优化器也只改指标 prompt，
+   搜索空间天然窄，碰不到护栏 / `max_steps`。候选是 `dict[str, str]`（`{prompt 名:
+   instruction}`），**每个子代只改一个 key**（ragas 是整组一起改）——归因更清楚。
+   crossover 未实现（每对父代多一次 LLM 调用），后续需要再加。
+
+### ragas 优化器怎么选的（③ 的依据）
+
+- **变异对象**：指标自己的 prompt（`metric.get_prompts()`），**不是**被测 agent 的配置。
+- **判据**：人工标注集上跑指标得 `y_pred`，`loss_fn(y_true, y_pred)` 作适应度。
+- **两个 Loss**：`BinaryMetricLoss`（accuracy/f1，越大越好）/ `MSELoss`（越小越好）。
+- **ragas 的 bug**：它用 `argmax(losses)` 选最优——对 `MSELoss` 方向是反的（会选出最差）。
+  sec 用 `Loss.higher_is_better` + `best_index()` 统一裁决，并有回归测试。
+
+---
+
 # P0：便宜、先捡（1~2 天级）
 
 ## ⑦ 列校验 / column_map

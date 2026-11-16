@@ -76,6 +76,36 @@ ragas 假设样本已填好、只负责打分；sec 要「先跑再评」，所�
 
 不再有「实际检索为空时隐式回退到 goldens」——空就空，指标按目的判 `skipped`/`failed`。
 
+## 容器操作（`EvaluationDataset`）
+
+**`def split(test_size=0.2, *, seed=42, stratify_key=None)`** —— 拆成 `(train, test)`。
+
+`seed` 固定 → 同一数据永远拆出同样两份。**校准集拆分、合成集分家都靠它**：
+不可复现的拆分会让 κ / `pass_rate` 变成噪声。`stratify_key` 传字段名（如
+`"reference"`）做分层，单元素层不拆（拆了 train 或 test 就空）。
+
+**`classmethod from_rows(name, rows, *, column_map=None, kind="single")`** ——
+CSV / JSON 行直接构造数据集。`column_map` 把自定义列名映射到标准列名；
+**未声明的列直接报错**（防拼写错误静默丢数据）。
+
+## 跑前校验（`evaluation/validation.py`）
+
+`runner._score` 是「内省 `required_columns()` → 按名取值 → `None` 也照传」，
+所以三类**数据集配置错误**原本会伪装成「指标失败」：漏填列、列名拼错、
+单轮指标配多轮样本。`evaluate()` / `run_sample()` 入口先跑 `validate_metrics()`，
+不合规**直接抛 `ValueError`**（带样本序号和缺哪列）。
+
+两条豁免：
+
+| 豁免 | 理由 |
+| --- | --- |
+| `RUNTIME_FILLED = {response, retrieved_contexts}` | 单轮样本跑完才填，输入本来就空 |
+| `Metric.optional_columns()`（`ascore` 声明为 `X \| None` 的列） | 指标自己会返回 `skipped`，拦它就是误报 |
+
+`Metric.sample_type`（`"single"` / `"multi"` / `None`）由多轮指标显式声明，
+用于抓「单轮样本配 `ToolCallF1`」这类错配——错配的后果是指标拿 `str` 当 `tuple` 用，
+崩在指标内部而不是入口。
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）

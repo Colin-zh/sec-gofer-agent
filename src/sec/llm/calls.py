@@ -28,6 +28,8 @@ class CallKind(StrEnum):
     GUARDRAILS_VALIDATE = "guardrails.validate"
     GUARDRAILS_SUGGEST = "guardrails.suggest"
     EVALUATION_JUDGE = "evaluation.judge"  # 离线评估的 judge（GEval / faithfulness 等）
+    EVALUATION_SYNTHESIS = "evaluation.synthesis"  # 合成测试集出题
+    EVALUATION_OPTIMIZE = "evaluation.optimize"  # 优化器改写指令
     # ---- 预留占位（调用点尚未实现）----
     MEMORY_WRITE_GATE = "memory.write_gate"  # 写方向门控 LLM 化
     MEMORY_CONFLICT = "memory.conflict"  # 语义矛盾判定 LLM 化
