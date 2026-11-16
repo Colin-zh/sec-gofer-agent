@@ -77,6 +77,8 @@ class Settings:
     # 显式写成 "in_memory" 才能强制内存（即使配了 database_url）。
     storage_backend: str | None = None
     database_url: str | None = None
+    # LLM 响应缓存（离线评估用）。None = 关：生产对话开缓存会让同一问题永远得到旧答案。
+    llm_cache_dir: str | None = None
     log_level: str = "INFO"  # sec 命名空间日志级别（DEBUG/INFO/WARNING/ERROR）
 
     @classmethod
@@ -153,5 +155,6 @@ class Settings:
             ),
             storage_backend=_first(overrides, "storage_backend", "SEC_STORAGE_BACKEND", None),
             database_url=_first(overrides, "database_url", "SEC_DATABASE_URL", None),
+            llm_cache_dir=_first(overrides, "llm_cache_dir", "SEC_LLM_CACHE_DIR", None),
             log_level=_first(overrides, "log_level", "SEC_LOG_LEVEL", "INFO"),
         )

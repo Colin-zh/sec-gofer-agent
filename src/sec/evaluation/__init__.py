@@ -72,6 +72,7 @@ from sec.evaluation.sample import (
     ToolCall,
     ToolMessage,
 )
+from sec.evaluation.validation import remap_columns, validate_metrics
 
 __all__ = [
     "AIMessage",
@@ -107,6 +108,8 @@ __all__ = [
     "Regex",
     "Remedy",
     "ReportDiff",
+    "remap_columns",
+    "validate_metrics",
     "RetryWithHint",
     "ReRetrieve",
     "run_sample",

@@ -14,6 +14,8 @@ __all__ = ["ToolCallF1"]
 
 
 class ToolCallF1(Metric):
+    sample_type = "multi"
+
     def __init__(self, name: str = "tool_call_f1", threshold: float = 0.5) -> None:
         self.name = name
         self.threshold = threshold

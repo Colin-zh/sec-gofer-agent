@@ -42,6 +42,8 @@ def _format_conversation(messages: tuple) -> str:
 
 
 class AgentGoalAccuracyWithReference(Metric):
+    sample_type = "multi"
+
     def __init__(
         self, judge: Judge, name: str = "agent_goal_accuracy", threshold: float = 0.5
     ) -> None:
@@ -59,6 +61,8 @@ class AgentGoalAccuracyWithReference(Metric):
 
 
 class AgentGoalAccuracyWithoutReference(Metric):
+    sample_type = "multi"
+
     def __init__(
         self,
         provider,

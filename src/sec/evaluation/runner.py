@@ -36,6 +36,7 @@ from sec.evaluation.sample import (
     ToolCall,
     ToolMessage,
 )
+from sec.evaluation.validation import validate_metrics
 from sec.runtime.hooks import Event, EventBus
 
 if TYPE_CHECKING:
@@ -63,10 +64,13 @@ async def run_sample(
     metrics: Sequence[Metric] = (),
     remedies: Sequence[Remedy] = (),
     max_attempts: int = 1,
+    timeout_per_metric: float | None = None,
 ) -> SampleRun:
     """跑**一个**样本，返回填好的 `SampleRun`。
 
     `provider` 让评估可以在 CI 里跑（假模型 / 本地模型），不必持有 API key。
+    `timeout_per_metric` 给每个指标一个上限（秒）；超时记 `status="error"`，
+    **不会拖死整批**。默认 `None`（不限）——慢但正常的 judge 不该被误杀。
 
     **自愈**（`max_attempts > 1` 且给了 `metrics` + `remedies`）：跑完打分，
     若不过就让 `Remedy` 提一条纠正，用 `user_messages` 注入后**续跑同一个 session**。
@@ -76,6 +80,10 @@ async def run_sample(
 
     resolved = agent(sample) if callable(agent) else agent
     store = store or _SessionStore("in_memory")
+
+    # 配置错就在入口炸（漏列 / 列名拼错 / 样本类型错配），
+    # 不要让它变成一条 status="error" 的指标结果。
+    validate_metrics((sample,), metrics)
 
     bus = EventBus()
     retrieved: list[str] = []
@@ -117,6 +125,7 @@ async def run_sample(
             metrics,
             error=run.error,
             output=run.sample.response or "",
+            timeout_per_metric=timeout_per_metric,
         )
         if partial.passed:
             break
@@ -153,6 +162,7 @@ async def evaluate(
     provider: ModelProvider | None = None,
     max_concurrency: int = 4,
     on_case: Callable[[CaseEvaluation], None] | None = None,
+    timeout_per_metric: float | None = None,
 ) -> EvaluationReport:
     """并发跑完整数据集并打分。
 
@@ -161,9 +171,16 @@ async def evaluate(
     - `SingleTurnSample`：先跑再评（`run_sample`），单轮指标消费 `run.sample`，
       多轮指标消费 `run.conversation`。
     - `MultiTurnSample`：预录会话，直接打分（不跑 agent）。
+
+    入口先跑 `validate_metrics()`：漏列 / 列名拼错 / 单轮指标配多轮样本都会
+    抛 `ValueError`（而不是静默出 0 分）。
+
+    `timeout_per_metric`（秒）给每个指标一个上限；超时记 `status="error"`。
     """
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be >= 1")
+
+    validate_metrics(dataset.samples, metrics)
 
     semaphore = asyncio.Semaphore(max_concurrency)
     started = time.monotonic()
@@ -187,9 +204,16 @@ async def evaluate(
                     output=run.sample.response or "",
                     tokens=_tokens(run),
                     duration_ms=run.duration_ms,
+                    timeout_per_metric=timeout_per_metric,
                 )
             else:  # MultiTurnSample：预录会话，直接打分
-                evaluation = await _score(sample.to_dict(), metrics, case_id=str(index), output="")
+                evaluation = await _score(
+                    sample.to_dict(),
+                    metrics,
+                    case_id=str(index),
+                    output="",
+                    timeout_per_metric=timeout_per_metric,
+                )
             if on_case is not None:
                 on_case(evaluation)
             return evaluation
@@ -211,13 +235,24 @@ async def _score(
     output: str = "",
     tokens: int = 0,
     duration_ms: float = 0.0,
+    timeout_per_metric: float | None = None,
 ) -> CaseEvaluation:
     """跑全部指标；**指标本身失败不中断**（返回 `status="error"` + reason）。"""
     outcomes: list[MetricResult] = []
     for metric in metrics:
         cols = {c: columns.get(c) for c in metric.required_columns()}
         try:
-            outcomes.append(await metric.ascore(**cols))
+            outcomes.append(await _ascore(metric, cols, timeout_per_metric))
+        except TimeoutError:
+            outcomes.append(
+                MetricResult(
+                    metric=getattr(metric, "name", type(metric).__name__),
+                    value=0.0,
+                    reason=f"指标超时（>{timeout_per_metric}s）",
+                    status="error",
+                    threshold=getattr(metric, "threshold", 0.5),
+                )
+            )
         except Exception as exc:  # noqa: BLE001 — 与 MetricResult 的契约一致
             outcomes.append(
                 MetricResult(
@@ -236,6 +271,18 @@ async def _score(
         tokens=tokens,
         duration_ms=duration_ms,
     )
+
+
+async def _ascore(
+    metric: Metric,
+    columns: dict,
+    limit: float | None,
+) -> MetricResult:
+    """跑一个指标，可选时长上限（`asyncio.timeout` 会取消卡住的协程）。"""
+    if limit is None:
+        return await metric.ascore(**columns)
+    async with asyncio.timeout(limit):
+        return await metric.ascore(**columns)
 
 
 def _columns_of_run(run: SampleRun) -> dict:

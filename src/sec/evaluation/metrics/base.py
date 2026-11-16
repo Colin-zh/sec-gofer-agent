@@ -10,9 +10,16 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import types
 import typing as t
+from typing import Literal
 
 from sec.evaluation.metrics.result import Diagnosis, MetricResult, Status
+
+if t.TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from sec.prompt import Prompt, SchemaPrompt
 
 __all__ = ["Metric"]
 
@@ -27,6 +34,13 @@ class Metric:
     name: str
     threshold: float = 0.5
     lower_is_better: bool = False
+    sample_type: Literal["single", "multi"] | None = None
+    """样本类型约束（`None` = 不限）。
+
+    多轮指标（工具轨迹 / 话题 / 目标达成）必须显式声明，否则
+    `validation.validate_metrics` 无法判断「单轮样本配了多轮指标」这种错配——
+    而错配的后果是指标拿到 `str` 当 `tuple` 用，崩在指标内部。
+    """
     allowed_values: t.Any = (0.0, 1.0)
     ascore: t.Callable[..., t.Coroutine[t.Any, t.Any, MetricResult]]
 
@@ -47,6 +61,73 @@ class Metric:
             if name != "self"
             and p.kind not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
         )
+
+    # ── prompt 访问器（ragas `get_prompts()` / `set_prompts()` 的等价物）──
+
+    def prompts(self) -> dict[str, Prompt | SchemaPrompt[t.Any, t.Any]]:
+        """本指标挂着的 prompt 对象（属性名 → prompt）。
+
+        靠内省 `vars(self)`，所以**派生类不用改一行**就能被 `GeneticOptimizer`
+        和 `calibration.align()` 找到可改的 instruction：
+
+        ```python
+        Faithfulness().prompts()      # {"statement_prompt": StatementGeneratorPrompt()}
+        SummaryScore().prompts()      # 3 个
+        GEval().prompts()             # {}（直接拼字符串调 ask，没有 prompt 对象）
+        ```
+        """
+        from sec.prompt import Prompt, SchemaPrompt
+
+        return {
+            name: value
+            for name, value in vars(self).items()
+            if isinstance(value, (Prompt, SchemaPrompt))
+        }
+
+    def prompt_instructions(self) -> dict[str, str]:
+        """当前每个 prompt 的 instruction 文本（作优化器的种子）。"""
+        return {name: item.instruction for name, item in self.prompts().items()}
+
+    def set_instructions(self, mapping: Mapping[str, str]) -> None:
+        """批量改写 instruction（**只改实例，不动类属性**）。
+
+        Args:
+            mapping: `{prompt 属性名: 新 instruction}`。
+
+        Raises:
+            KeyError: 出现了本指标没有的 prompt 名（拼错就快爆，不要静默忽略）。
+        """
+        prompts = self.prompts()
+        unknown = sorted(set(mapping) - set(prompts))
+        if unknown:
+            raise KeyError(
+                f"{getattr(self, 'name', type(self).__name__)} 没有这些 prompt: {unknown}"
+                f"（已有 {sorted(prompts)}）"
+            )
+        for name, text in mapping.items():
+            prompts[name].instruction = text
+
+    def optional_columns(self) -> tuple[str, ...]:
+        """`ascore` 里声明为 `X | None` 的列——缺列时指标**自己会跳过**。
+
+        `ExactMatch.ascore(reference: str | None, response: str)` 就是这类：
+        没有 `reference` 它返回 `status="skipped"`，所以跑前校验不该把
+        「数据集漏了 reference」一律当错误。
+        """
+        try:
+            hints = t.get_type_hints(self.ascore)
+        except Exception:  # noqa: BLE001 — 前向引用解析失败就当作「全部必填」
+            return ()
+        out: list[str] = []
+        for name in self.required_columns():
+            annotation = hints.get(name)
+            if annotation is None:
+                continue
+            if t.get_origin(annotation) in (t.Union, types.UnionType) and type(None) in t.get_args(
+                annotation
+            ):
+                out.append(name)
+        return tuple(out)
 
     def _result(
         self,

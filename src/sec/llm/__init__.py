@@ -14,6 +14,14 @@ from sec.llm.base import (
     TextDelta,
     complete_from_stream,
 )
+from sec.llm.cache import (
+    CacheBackend,
+    CachedProvider,
+    DiskCacheBackend,
+    InMemoryCacheBackend,
+    cache_key,
+    with_cache,
+)
 from sec.llm.embedding import Embedder, Embedding, OpenAICompatibleEmbedder
 from sec.llm.jev import JevClient
 from sec.llm.judge import JevJudge, Judge, LLMJudge, resolve_judge
@@ -21,13 +29,17 @@ from sec.llm.openai_provider import OpenAIProvider
 
 __all__ = [
     "AnthropicProvider",
+    "CacheBackend",
+    "CachedProvider",
     "Completed",
+    "DiskCacheBackend",
     "Embedder",
     "Embedding",
     "JevClient",
     "JevJudge",
     "Judge",
     "LLMJudge",
+    "InMemoryCacheBackend",
     "ModelProvider",
     "ModelRequestOptions",
     "OpenAICompatibleEmbedder",
@@ -35,6 +47,8 @@ __all__ = [
     "ReasoningDelta",
     "StreamEvent",
     "TextDelta",
+    "cache_key",
     "complete_from_stream",
     "resolve_judge",
+    "with_cache",
 ]

@@ -14,6 +14,8 @@ __all__ = ["ToolCallAccuracy"]
 
 
 class ToolCallAccuracy(Metric):
+    sample_type = "multi"
+
     def __init__(
         self,
         strict_order: bool = True,

@@ -37,6 +37,8 @@ def _format_conversation(messages: tuple) -> str:
 
 
 class TopicAdherence(Metric):
+    sample_type = "multi"
+
     def __init__(
         self,
         provider,
