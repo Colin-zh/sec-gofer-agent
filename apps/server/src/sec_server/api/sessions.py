@@ -467,9 +467,7 @@ async def _resume(store, runs, session_id: str, user_id: str) -> RunStartedOut |
         # 再挂起一次，纯属空转（实测：一个会话因此多出 3 个只有 guardrail span 的 run）。
         # 把状态改回 WAITING_INPUT，等用户处理剩下的（前端有「全部批准」）。
         await store.update_status(session_id, "waiting_input")
-        return RunStartedOut(
-            run_id="", session_id=session_id, ws=f"/ws?session_id={session_id}"
-        )
+        return RunStartedOut(run_id="", session_id=session_id, ws=f"/ws?session_id={session_id}")
     # **必须先等旧 run 的 slot 释放**：`waiting_input` 状态在 run 收尾前就已置上，
     # 此时 `_drive` 的 finally 还没跑完，直接 `start()` 会撞 `RunConflictError`
     # （实测：approve 返回 500）。
