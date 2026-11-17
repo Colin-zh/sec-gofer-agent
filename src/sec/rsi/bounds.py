@@ -1,4 +1,4 @@
-"""实验边界：RSI 可以自动改哪些字段。
+"""RSI 实验边界：可以自动改哪些字段。
 
 一条判据：
 
@@ -8,26 +8,31 @@
 
 ```
 MetaBounds    谁都不可调（改它 = 改考卷 / 关护栏）
-EvalConfig    人定，一次评估内锁定（扰动 / 采样 / 阈值）
+EvalConfig    人定，一次评估内锁定（扰动 / 采样 / 阈值）——在 `evaluation/eval_config.py`
 HarnessBounds RSI 的实验空间（mutable + pinned + stage）
 ```
 
-设计讨论见 docs/notes/SecGoferAgent/evaluation/bounds.md。
+**字段名从 `harness.diff.FIELD_PATHS` 取，不再手抄字符串**。以前 `bounds.py` 和
+`harness/diff.py` 各写一份，改一边忘另一边会让 `check_diff` 永远返回「只有 pinned
+变了」——RSI 静默停摆，且看起来像正常行为。现在 `HarnessBounds.__post_init__` 会
+直接拒绝未知字段名。
+
+设计讨论见 docs/notes/SecGoferAgent/rsi/bounds.md。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Literal
+
+from sec.harness.diff import FIELD_PATHS
 
 __all__ = [
     "ALWAYS_PINNED",
     "DEFAULT_MUTABLE",
     "DEFAULT_PINNED",
     "DiffVerdict",
-    "EvalConfig",
     "HarnessBounds",
-    "Perturbation",
     "check_diff",
 ]
 
@@ -60,7 +65,8 @@ DEFAULT_MUTABLE: dict[str, CostClass] = {**_STAGE_1, **_STAGE_2, **_STAGE_3}
 
 DEFAULT_PINNED: frozenset[str] = frozenset({"policy.memory"})
 
-# **永久**不可配：连覆盖开关都不给（reward hacking 的入口）
+# **永久**不可配：连覆盖开关都不给（reward hacking 的入口）。
+# 这几个不是 harness 字段，而是「考卷的组成部分」。
 ALWAYS_PINNED: frozenset[str] = frozenset({"guardrails", "judge_model", "dataset", "metric_logic"})
 
 # `cost_class` 允许出现的最小 stage
@@ -87,6 +93,15 @@ class HarnessBounds:
         blocked = self.pinned & ALWAYS_PINNED
         if blocked:
             raise ValueError(f"cannot unpin {sorted(blocked)}: always pinned")
+        # 字段名必须真实存在——拼错会让该字段「永远不可改」而不是报错
+        unknown_mutable = sorted(set(self.mutable) - set(FIELD_PATHS))
+        if unknown_mutable:
+            raise ValueError(
+                f"unknown mutable fields {unknown_mutable}; legal paths are {sorted(FIELD_PATHS)}"
+            )
+        unknown_pinned = sorted(set(self.pinned) - set(FIELD_PATHS) - ALWAYS_PINNED)
+        if unknown_pinned:
+            raise ValueError(f"unknown pinned fields {unknown_pinned}")
 
     def allows(self, field_name: str) -> bool:
         if field_name in ALWAYS_PINNED or field_name in self.pinned:
@@ -95,35 +110,6 @@ class HarnessBounds:
         if cost_class is None:
             return False
         return self.stage >= _MIN_STAGE[cost_class]
-
-
-@dataclass(frozen=True, slots=True)
-class Perturbation:
-    """保持语义不变的扰动（抗偏差测试，**不是**改题）。"""
-
-    shuffle_options: bool = False
-    paraphrase_question: bool = False
-    reorder_fields: bool = False
-    seed: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class EvalConfig:
-    """一次评估的固定条件。**RSI 不可修改本对象**。"""
-
-    perturbation: Perturbation = field(default_factory=Perturbation)
-    samples: int = 1
-    confidence: float = 0.95
-    thresholds: dict[str, float] = field(default_factory=dict)
-    subset_seed: int | None = None
-
-    def __post_init__(self) -> None:
-        if self.samples < 1:
-            raise ValueError("EvalConfig.samples must be >= 1")
-
-    def variant(self, **changes: object) -> EvalConfig:
-        """派生新配置（不原地改，保证一次评估内不可变）。"""
-        return replace(self, **changes)
 
 
 @dataclass(frozen=True, slots=True)

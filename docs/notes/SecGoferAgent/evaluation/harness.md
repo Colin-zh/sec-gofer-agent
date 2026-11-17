@@ -10,7 +10,7 @@ status: implemented; load/save/diff + RuntimePolicy
 > ⏸ 只剩「`Turn` 持有 `AssembledRun`」与 RSI 驱动的搜索（P4，平台侧）。
 >
 > 上游：[[agent/definition]]（`AgentDefinition`）、[[runtime/assembly]]（`AssembledRun`）
-> 下游：[[evaluation/bounds]]（哪些字段可搜）、[[evaluation/report]]（`diff`）
+> 下游：[[rsi/bounds]]（哪些字段可搜）、[[evaluation/report]]（`diff`）
 
 ## 职责
 
@@ -20,7 +20,7 @@ status: implemented; load/save/diff + RuntimePolicy
 
 | 不做 | 归属 |
 | --- | --- |
-| 决定改什么 | [[evaluation/bounds]]（搜索边界）+ 调用方的 RSI 循环 |
+| 决定改什么 | [[rsi/bounds]]（搜索边界）+ 调用方的 RSI 循环 |
 | 保存历史版本 / 回滚 / 灰度 | 平台 |
 | 解析资源（工具实例、连接） | [[runtime/resolver]] |
 
@@ -206,7 +206,7 @@ handoffs:
 **资源引用的落盘形式**：`harness.yaml` 的 `tools:` 列表只声明 `ResourceRef`（`builtin:read` /
 `python:host:calc` / `mcp:github__issue` / `local:calc.py:calc`）。**除 `local:` 外不落盘实现
 代码**——内置/宿主工具 Harness 只「选」不「写」。`local:` 是唯一例外：实现随 agent 目录走
-（见下），这是 [[evaluation/bounds]] 里 `pinned` 的直接来源。
+（见下），这是 [[rsi/bounds]] 里 `pinned` 的直接来源。
 
 ## agent 本地工具（`local:` namespace）
 
@@ -313,7 +313,7 @@ agent 本地工具在 load 期执行代码，早于审批护栏。当前部署�
 
 ## 相关
 
-- [[evaluation/bounds]]（Harness 的哪些字段可被 RSI 搜索）
+- [[rsi/bounds]]（Harness 的哪些字段可被 RSI 搜索）
 - `tutorial/demos/10_harness.py`（可运行演示）
 - [[evaluation/评估总览]]
 - [[evaluation/report]]（`diff` / `Candidate`）

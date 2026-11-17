@@ -8,7 +8,7 @@ status: implemented
 
 > 对应源码：`src/sec/evaluation/cost.py`
 > 上游：[[evaluation/runner]]（`RunResult.model_calls`）
-> 下游：[[evaluation/bounds]]（放开 `model` / `temperature` 的前置条件）
+> 下游：[[rsi/bounds]]（放开 `model` / `temperature` 的前置条件）
 
 ## 职责
 
@@ -40,7 +40,7 @@ pareto_front(items)  # 保留互不支配的候选
 
 代价：`diff` 输出的不是一个「最好」的版本，而是前沿集合。
 
-具体取舍见 [[evaluation/bounds]] 的决策 6。
+具体取舍见 [[rsi/bounds]] 的决策 6。
 
 ## `Invariance`：跨扰动稳定性
 
@@ -62,7 +62,7 @@ invariance("exact_match", [0.72, 0.48, 0.70]).spread   # 0.24
 | 能力 | 状态 |
 | --- | --- |
 | `CostProfile` 自动从 `RunResult` 提取 | ⏸ 现在由调用方构造（`session_totals` 已有数据） |
-| 置信区间（`EvalConfig.samples > 1`） | ⏸ 需要多次采样，见 [[evaluation/bounds]] 决策 3 |
+| 置信区间（`EvalConfig.samples > 1`） | ⏸ 需要多次采样，见 [[rsi/bounds]] 决策 3 |
 
 ## 对应实现
 
@@ -78,7 +78,7 @@ invariance("exact_match", [0.72, 0.48, 0.70]).spread   # 0.24
 
 ## 相关
 
-- [[evaluation/bounds]]（`cost_class` / 阶段门）
+- [[rsi/bounds]]（`cost_class` / 阶段门）
 - [[evaluation/metric]]（`Metric` 协议；`CostProfile` 不是 `Metric`）
 - [[evaluation/report]]（Pareto 多候选渲染）
 - [[observability/metering]]（`Usage` 数据来源）

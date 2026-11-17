@@ -43,7 +43,7 @@ result = await GeneticOptimizer(provider).optimize(
 metric.set_instructions(result.best.instructions)
 ```
 
-设计文档：docs/notes/SecGoferAgent/ragas借鉴规划.md（③）
+设计文档：docs/notes/SecGoferAgent/rsi/bounds.md
 """
 
 from __future__ import annotations
@@ -51,11 +51,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from sec.evaluation.bounds import HarnessBounds, check_diff
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
 from sec.prompt import SchemaPrompt, from_dict, parse_json
 from sec.prompt._util import clip
+from sec.rsi.bounds import HarnessBounds, check_diff
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence

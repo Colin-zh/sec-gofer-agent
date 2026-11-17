@@ -20,13 +20,6 @@ print(report.render())
 ```
 """
 
-from sec.evaluation.bounds import (
-    DiffVerdict,
-    EvalConfig,
-    HarnessBounds,
-    Perturbation,
-    check_diff,
-)
 from sec.evaluation.calibration import (
     CalibrationReport,
     CalibrationSample,
@@ -42,6 +35,7 @@ from sec.evaluation.cost import (
     invariance,
     pareto_front,
 )
+from sec.evaluation.eval_config import EvalConfig, Perturbation
 from sec.evaluation.metrics import (
     AnswerRelevancy,
     ContextRecall,
@@ -60,15 +54,6 @@ from sec.evaluation.metrics import (
     discrete_metric,
     numeric_metric,
     ranking_metric,
-)
-from sec.evaluation.optimize import (
-    BinaryMetricLoss,
-    GeneticConfig,
-    GeneticOptimizer,
-    MSELoss,
-    OptimizationResult,
-    PromptCandidate,
-    best_index,
 )
 from sec.evaluation.remedy import Correction, Escalate, Remedy, ReRetrieve, RetryWithHint
 from sec.evaluation.report import (
@@ -104,7 +89,6 @@ __all__ = [
     "CalibrationReport",
     "CalibrationSample",
     "calibrate",
-    "BinaryMetricLoss",
     "Candidate",
     "CaseEvaluation",
     "ContextRecall",
@@ -112,7 +96,6 @@ __all__ = [
     "Correction",
     "CostProfile",
     "Diagnosis",
-    "DiffVerdict",
     "DiscreteValidator",
     "Escalate",
     "EvalConfig",
@@ -122,9 +105,6 @@ __all__ = [
     "ExactMatch",
     "Faithfulness",
     "GEval",
-    "GeneticConfig",
-    "GeneticOptimizer",
-    "HarnessBounds",
     "HumanMessage",
     "invariance",
     "landis_koch",
@@ -132,13 +112,10 @@ __all__ = [
     "Metric",
     "MetricResult",
     "MultiTurnSample",
-    "MSELoss",
     "NumericValidator",
-    "OptimizationResult",
     "pareto_front",
     "pearson",
     "Perturbation",
-    "PromptCandidate",
     "Provenance",
     "QAPair",
     "RankingValidator",
@@ -158,8 +135,6 @@ __all__ = [
     "SynthesisResult",
     "ToolCall",
     "ToolMessage",
-    "best_index",
-    "check_diff",
     "cohen_kappa",
     "diff",
     "discrete_metric",

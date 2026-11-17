@@ -114,7 +114,7 @@ class AgentDefinition:
 run(max_steps=)  >  AgentDefinition.runtime.max_steps  >  宿主默认  >  SDK 默认
 ```
 
-但要注意：**临时覆盖会破坏版本化对比**（同一个 harness 跑出不同结果）。所以 [[evaluation/bounds]] 把 `max_steps` 列为 `cost_class="budget"`，评估时必须锁定。
+但要注意：**临时覆盖会破坏版本化对比**（同一个 harness 跑出不同结果）。所以 [[rsi/bounds]] 把 `max_steps` 列为 `cost_class="budget"`，评估时必须锁定。
 
 ### 状态
 
@@ -159,7 +159,7 @@ Runner 先校验调用身份和宿主配置，Resolver 只接收 definition，�
 - [[agent/Agent总览]]
 - [[agent/bindings]]
 - [[evaluation/harness]]（定义的磁盘形态）
-- [[evaluation/bounds]]（`runtime` 的哪些字段可被自动搜索）
+- [[rsi/bounds]]（`runtime` 的哪些字段可被自动搜索）
 - [[runtime/resolver]]
 - [[runtime/manifest]]
 - [[agent/agent]]（当前实现）

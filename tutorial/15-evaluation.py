@@ -25,15 +25,12 @@ from collections.abc import AsyncIterator, Sequence
 
 from sec import Agent, Settings
 from sec.evaluation import (
-    DiffVerdict,
     EvaluationDataset,
     ExactMatch,
     GEval,
-    HarnessBounds,
     RetryWithHint,
     SingleTurnSample,
     StringPresence,
-    check_diff,
     diff,
     evaluate,
     run_sample,
@@ -41,6 +38,7 @@ from sec.evaluation import (
 from sec.llm.base import Completed, StreamEvent
 from sec.messages.content import ToolUseContent
 from sec.messages.message import AnyMessage, AssistantMessage, Message
+from sec.rsi import DiffVerdict, HarnessBounds, check_diff
 from sec.tools import tool
 from sec.tools.tool import ToolSpec
 

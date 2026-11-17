@@ -356,7 +356,7 @@ check_diff(changed_fields, bounds=bounds)     # 改动在不在允许范围
 
 | 想做的事 | 看哪里 |
 | --- | --- |
-| 搞懂「哪些字段能自动改」 | [[evaluation/bounds]] |
+| 搞懂「哪些字段能自动改」 | [[rsi/bounds]] |
 | 用真实模型跑（要 API key） | 把 `provider=` 去掉，用 `Settings.from_env()` |
 | 把 Agent 作为可版本化目录管理 | [[evaluation/harness]] + 教程待补 |
 | 完整指标清单 | [[evaluation/metric]] · [[evaluation/judges]] |

@@ -3,15 +3,17 @@
 用于 RSI 的两处：
 
 1. **归因**：知道「这一版改了什么」才能判断「指标变化归功于谁」——
-   见 [[evaluation/bounds]] 的三态判定（只有 mutable 变才允许 accept）。
+   见 [[rsi/bounds]] 的三态判定（只有 mutable 变才允许 accept）。
 2. **报告**：`Report.render()` 把差异贴在对比结果旁边。
 
-字段路径用点号（`bindings.tools` / `runtime.max_steps`），与文档里的
-`HarnessBounds.mutable` 键一致。
+**`FIELD_PATHS` 是字段名的唯一来源**：`[[rsi/bounds]]` 的 `mutable` 键从这里
+取，不自己再抄一遍字符串。以前两处各写一份，改一边忘另一边会让 `check_diff`
+永远返回「只有 pinned 变了」——RSI 静默停摆，且看起来像正常行为。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
     from sec.agent.definition import AgentDefinition
 
 
-__all__ = ["FieldChange", "HarnessDiff", "diff"]
+__all__ = ["FIELD_PATHS", "FieldChange", "HarnessDiff", "diff"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,26 +63,37 @@ def _short(value: str, limit: int = 48) -> str:
     return flat if len(flat) <= limit else flat[:limit] + "…"
 
 
+_ACCESSORS: dict[str, Callable[[AgentDefinition], str]] = {
+    "description": lambda d: d.description,
+    "instructions": lambda d: d.instructions,
+    "bindings.tools": lambda d: str(
+        [(x.alias, str(x.ref), x.description or "") for x in d.bindings.tools]
+    ),
+    "bindings.skills": lambda d: str([(x.alias, x.load_mode) for x in d.bindings.skills]),
+    "bindings.knowledge": lambda d: str(
+        [(x.ref.resource_id, x.top_k) for x in d.bindings.knowledge]
+    ),
+    "bindings.handoffs": lambda d: str(
+        [(x.alias, x.ref.resource_id, x.description) for x in d.bindings.handoffs]
+    ),
+    "as_subagent": lambda d: str(d.as_subagent),
+    "policy.memory": lambda d: str(d.policy.memory),
+    "policy.read_only": lambda d: str(d.policy.read_only),
+    "runtime.max_steps": lambda d: str(d.runtime.max_steps),
+    "runtime.max_handoffs": lambda d: str(d.runtime.max_handoffs),
+    "runtime.compaction": lambda d: str(d.runtime.compaction),
+}
+
+FIELD_PATHS: tuple[str, ...] = tuple(_ACCESSORS)
+"""全部可 diff 的字段路径（`HarnessBounds` 的合法键集合）。"""
+
+
 def _fields(definition: AgentDefinition) -> dict[str, str]:
     """把定义摊平成 `字段路径 → 可读值`。
 
     只包含**声明性**字段（不含 `schema_version` / `id`——它们不是「改了什么」）。
     """
-    b = definition.bindings
-    return {
-        "description": definition.description,
-        "instructions": definition.instructions,
-        "bindings.tools": str([(x.alias, str(x.ref), x.description or "") for x in b.tools]),
-        "bindings.skills": str([(x.alias, x.load_mode) for x in b.skills]),
-        "bindings.knowledge": str([(x.ref.resource_id, x.top_k) for x in b.knowledge]),
-        "bindings.handoffs": str([(x.alias, x.ref.resource_id, x.description) for x in b.handoffs]),
-        "as_subagent": str(definition.as_subagent),
-        "policy.memory": str(definition.policy.memory),
-        "policy.read_only": str(definition.policy.read_only),
-        "runtime.max_steps": str(definition.runtime.max_steps),
-        "runtime.max_handoffs": str(definition.runtime.max_handoffs),
-        "runtime.compaction": str(definition.runtime.compaction),
-    }
+    return {path: accessor(definition) for path, accessor in _ACCESSORS.items()}
 
 
 def diff(a: AgentDefinition, b: AgentDefinition) -> HarnessDiff:

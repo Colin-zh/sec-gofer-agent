@@ -21,7 +21,7 @@ status: plan; 10 项借鉴的排序与设计（未实现）
 | ④ | 动态 few-shot 检索 | **P1** | 中 | `prompt/fewshot.py` | `prompt/dynamic_few_shot.py` |
 | ⑨ | headline 切分器（给现有 `split_text` 加标题锚点） | **P2** | 小 | `utils/text.py`（扩展）+ `Knowledge.ingest()` | `testset/transforms/splitters/headline.py` |
 | ② | 合成测试集 | **P2** | 大 | `evaluation/synthesis/` | `testset/` |
-| ③ | Prompt 优化 + Loss | **P3** | 大 | `evaluation/optimize/` | `optimizers/` + `losses.py` |
+| ③ | Prompt 优化 + Loss | **P3** | 大 | `rsi/optimize.py` | `optimizers/` + `losses.py` |
 | ⑩ | per-model 成本表 | **P3** | 小 | `llm/pricing.py` | `cost.py` |
 
 **原则**：
@@ -43,7 +43,7 @@ status: plan; 10 项借鉴的排序与设计（未实现）
 | ① | Judge 校准 | ✅ 阶段 A（只验证） | `evaluation/calibration.py` |
 | ⑨ | headline 切分器 | ⏸ 待排期 | `utils/text.py`（扩展） |
 | ② | 合成测试集（**单跳**，按 A 方案） | ✅ 已实现 | `evaluation/synthesis.py` |
-| ③ | Prompt 优化 + Loss | ✅ 已实现 | `evaluation/optimize.py` |
+| ③ | Prompt 优化 + Loss | ✅ 已实现 | `rsi/optimize.py` |
 | ⑩ | per-model 成本表 | ⏸ 待排期 | `llm/pricing.py` |
 
 ### 实现时的三处偏离（比原设计更保守）
@@ -165,7 +165,7 @@ RunConfig(timeout=180, max_retries=10, max_wait=60, max_workers=16,
 - **单指标可能挂死**：judge 卡住会拖死整批。
 
 ### 落地方案
-- `EvalConfig`（[[evaluation/bounds]]，已声明 sampling/confidence/perturbation）补 `seed: int = 42`；`evaluate()` 用它初始化一个 `random.Random` / `numpy` Generator，传给需要抽样的地方（扰动、合成、拆分）。
+- `EvalConfig`（[[rsi/bounds]]，已声明 sampling/confidence/perturbation）补 `seed: int = 42`；`evaluate()` 用它初始化一个 `random.Random` / `numpy` Generator，传给需要抽样的地方（扰动、合成、拆分）。
 - `evaluate(..., timeout_per_metric: float | None = None)`：`_score()` 里
   ```python
   await asyncio.wait_for(metric.ascore(**cols), timeout=timeout_per_metric)
@@ -510,10 +510,10 @@ class BinaryMetricLoss(Loss):        # accuracy / f1（discrete）
 ```
 
 ### 为什么
-这是 RSI 里「**怎么改 prompt**」那一环。sec 的 `HarnessBounds`（[[evaluation/bounds]]）已就位——正好当「受约束的搜索器」的落地场景。
+这是 RSI 里「**怎么改 prompt**」那一环。sec 的 `HarnessBounds`（[[rsi/bounds]]）已就位——正好当「受约束的搜索器」的落地场景。
 
 ### 落地方案
-新增 `src/sec/evaluation/optimize/`：
+新增 `src/sec/rsi/optimize.py`：
 
 ```text
 optimize/
@@ -621,7 +621,7 @@ P3（RSI）
 - [[evaluation/评估总览]]（MOC）
 - [[evaluation/指标清单]]（已对齐的指标）
 - [[evaluation/jev-judge]]（judge 后端）
-- [[evaluation/bounds]]（③ 的前置硬约束）
+- [[rsi/bounds]]（③ 的前置硬约束）
 - [[evaluation/report]]（`diff` / `Candidate`）
 - [[evaluation/cost]]（⑩ 的落点）
 - [[prompt/提示词总览]]（④ 的落点）

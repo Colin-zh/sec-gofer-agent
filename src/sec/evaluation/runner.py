@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from sec.evaluation.bounds import EvalConfig
+from sec.evaluation.eval_config import EvalConfig
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.remedy import Correction, Remedy

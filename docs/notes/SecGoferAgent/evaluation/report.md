@@ -168,7 +168,7 @@ RSI 最怕「为了指标好看而牺牲别的维度」。
 
 ### `diff` 的第三态：归因不清（P3.5）
 
-上面只是「报告层」的比较。到 P3.5 引入 [[evaluation/bounds]] 后，`diff` 还要判断
+上面只是「报告层」的比较。到 P3.5 引入 [[rsi/bounds]] 后，`diff` 还要判断
 **「两版之间到底改了什么」**——否则指标涨了也不知道能归功于谁：
 
 | 改动类型 | 判定 | 理由 |
@@ -188,7 +188,7 @@ def judge(a: Harness, b: Harness, *, bounds: HarnessBounds) -> DiffVerdict:
 **关键**：`pinned` 字段也要 `diff`，但要 **`rejected` 而不是忽略**。如果直接「不比较」，
 就会出现「B 版同时改了 prompt 和 temperature，指标涨了，以为是 prompt 的功劳」。
 
-完整样例见 [[evaluation/bounds]] 的「样例 4」。
+完整样例见 [[rsi/bounds]] 的「样例 4」。
 
 **SDK 只给 `diff`**：`propose()`（从诊断生成改进提案）、promote、回滚都是调用方/平台的事
 （见 [[evaluation/评估总览]] 的边界表）。
@@ -201,7 +201,7 @@ def judge(a: Harness, b: Harness, *, bounds: HarnessBounds) -> DiffVerdict:
 | `render()` | ⏸ P0 |
 | HTML / Markdown 报告导出 | ❌ 决定不做（`render()` 的文本能直接贴进 PR） |
 | `ReportDiff` / `diff()` / `Candidate` | ✅ 已实现 |
-| `DiffVerdict` 三态判定（`judge()`） | ⏸ P3.5（依赖 [[evaluation/bounds]]） |
+| `DiffVerdict` 三态判定（`judge()`） | ⏸ P3.5（依赖 [[rsi/bounds]]） |
 | `CostProfile` 进报告（Pareto 多候选） | ⏸ P3.5 |
 | 历史趋势 / 基线管理 | ❌ 平台侧（`diff` 只比两份报告） |
 | 按 `metadata` 分组统计（category / tag） | ⏸ P1（`metadata` 已经是 dict，实现成本低） |
@@ -247,7 +247,7 @@ ragas 的 `MetricResult` 只有 `value` / `reason` / `traces`——它是纯测�
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）
-- [[evaluation/bounds]]（`diff` 三态判定的边界来源）
+- [[rsi/bounds]]（`diff` 三态判定的边界来源）
 - [[evaluation/harness]]（`Candidate.definition` 的磁盘形态）
 - [[evaluation/runner]]（产出 `CaseEvaluation`）
 - [[evaluation/metric]]（`MetricResult`）

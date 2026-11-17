@@ -1,12 +1,17 @@
 ---
 tags: [evaluation, design, bounds, rsi]
-所属模块: src/sec/evaluation/bounds.py
+所属模块: src/sec/rsi/bounds.py
 status: implemented
 ---
 
 # 实验边界（bounds）
 
-> ✅ **已实现**：`src/sec/evaluation/bounds.py`（`HarnessBounds` / `EvalConfig` / `check_diff`）。
+> ✅ **已实现**：`src/sec/rsi/bounds.py`（`HarnessBounds` / `check_diff` / `DiffVerdict`）。
+> `EvalConfig` / `Perturbation` 拆到了 `src/sec/evaluation/eval_config.py`——
+> 它们是「人定的评估条件」（测量侧），不是 RSI 的搜索空间。
+>
+> **字段名单一来源**：`mutable` / `pinned` 的键取自 `sec.harness.diff.FIELD_PATHS`，
+> `HarnessBounds.__post_init__` 会拒绝未知字段名（拼错以前会静默变成「永远不可改」）。
 >
 > 上游：[[evaluation/harness]]（被比较的对象）
 > 下游：[[evaluation/report]]（`diff` 的三态判定）、[[evaluation/metric]]（成本与不变性指标）
@@ -389,7 +394,7 @@ def dominates(a: CostProfile, b: CostProfile) -> bool:
 
 ## 对应实现
 
-> `src/sec/evaluation/bounds.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
+> `src/sec/rsi/bounds.py` 的公开符号（按定义顺序）。改代码前先看这张表定位。
 
 | 行 | 符号 | 说明 |
 | --- | --- | --- |
@@ -415,3 +420,6 @@ def dominates(a: CostProfile, b: CostProfile) -> bool:
 
 没配阈值的指标在报告里算「未判」（`EvaluationReport.unjudged`），
 它的 `passed` 仍按默认 0.5 机械计算，但**不该被读成权威结论**。
+- [[rsi/RSI总览]]（本包 MOC）
+- [[rsi/proposer]]（改什么）
+- [[rsi/guard]]（改完留不留）

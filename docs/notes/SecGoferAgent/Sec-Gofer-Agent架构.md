@@ -300,10 +300,16 @@ src/sec/
 │   ├── sample.py           ✅ SingleTurnSample / MultiTurnSample / EvaluationDataset / SampleRun
 │   ├── metrics/            ✅ 指标包（base/result/validators/decorator/collections）
 │   ├── cost.py             ✅ CostProfile + Pareto / Invariance
-│   ├── bounds.py           ✅ HarnessBounds / EvalConfig / Perturbation / check_diff
+│   ├── eval_config.py      ✅ EvalConfig / Perturbation（人定的评估固定条件）
 │   ├── remedy.py           ✅ Remedy 协议 + RetryWithHint / ReRetrieve / Escalate
 │   ├── runner.py           ✅ run_sample() + evaluate()（并发 + 证据采集 + 自愈）
 │   └── report.py           ✅ EvaluationReport + render() + diff() / Candidate
+│
+├── rsi/                     RSI outer loop（不测量，只决定改什么 / 改完留不留）
+│   ├── bounds.py            ✅ HarnessBounds / DiffVerdict / check_diff（字段名取自 harness.diff）
+│   ├── optimize.py          ✅ Loss（方向显式）/ GeneticOptimizer（受 bounds 约束的指令搜索）
+│   ├── proposer.py          ✅ Proposer 协议 + TOOLKITS 登记（default-rsi 已实现）
+│   └── guard.py             ⬜ noise_floor / check_leakage / check_consistency（预留）
 │
 ├── harness/                 目录化的 Agent 配置（可版本化 / 可 diff）
 │   ├── loader.py            ✅ load_all / load_agent / save（yaml + md → AgentDefinition）
@@ -550,12 +556,16 @@ apps/web → apps/server → SDK 公共 API
 | `tools/mcp/client.py` | `McpClient`：stdio / sse / streamable-http + revision 漂移 + 惰性重连 |
 | `tools/mcp/bridge.py` | `tool_from_mcp`：MCP tool → `sec.tools.Tool` |
 | `harness/loader.py` | `load_all` / `load_agent` / `save`（目录 → `AgentDefinition`） |
-| `harness/diff.py` | 字段级差异（路径与 `bounds.mutable` 键一致） |
+| `harness/diff.py` | 字段级差异；`FIELD_PATHS` 是 `rsi.bounds` 的字段名来源 |
 | `harness/{code-reviewer,fixer}/` | 内置示例（含 handoff 连线） |
 | `evaluation/sample.py` | `SingleTurnSample` / `MultiTurnSample` / `EvaluationDataset` / `SampleRun`（ragas 列名） |
 | `evaluation/metrics/` | `Metric` 基类（`ascore`）/ `MetricResult` / `Diagnosis` / 校验器 / 装饰器 / collections |
 | `evaluation/cost.py` | `CostProfile` + Pareto 前沿 / `Invariance` |
-| `evaluation/bounds.py` | `HarnessBounds` / `EvalConfig` / `check_diff` |
+| `evaluation/eval_config.py` | `EvalConfig` / `Perturbation`（评估的固定条件） |
+| `rsi/bounds.py` | `HarnessBounds` / `check_diff` / `DiffVerdict`（字段名来自 `harness.diff.FIELD_PATHS`） |
+| `rsi/optimize.py` | `Loss`（`MSELoss` / `BinaryMetricLoss`）/ `GeneticOptimizer` |
+| `rsi/proposer.py` | `Proposer` 协议 / `ProposerSpec` / `TOOLKITS`（10 个工具包登记）/ `SingleMutationProposer` |
+| `rsi/guard.py` | ⬜ `noise_floor` / `check_leakage` / `check_consistency`（接口已定，实现显式 raise） |
 | `evaluation/remedy.py` | `Remedy` 协议 + `RetryWithHint` / `ReRetrieve` / `Escalate` |
 | `evaluation/runner.py` | `run_sample` / `evaluate`（并发 + 证据采集 + 自愈） |
 | `evaluation/report.py` | `EvaluationReport` / `render` / `ReportDiff` / `Candidate` |
