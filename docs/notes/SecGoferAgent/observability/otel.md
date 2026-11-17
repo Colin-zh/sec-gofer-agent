@@ -6,7 +6,7 @@ status: implemented
 
 # OTel 桥接（otel）
 
-> 对应源码：`src/sec/observability/otel.py`（待建）
+> 对应源码：`src/sec/observability/otel.py`（已实现；入口 `attach(bus, otel=)`）
 > 姊妹篇：[[observability/attach]]（本地：metrics + tracing）
 
 ## 职责
