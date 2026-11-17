@@ -7,7 +7,7 @@
 | ③ 流水线 | 调度（agent 互相不知道） | **调用方代码**（`chain`） |
 | ④ 并行 | 调度（互相不知道） | **调用方代码**（`fan_out`） |
 
-运行：`uv run python examples/11_multi_agent_patterns.py`
+运行：`uv run python tutorial/demos/11_multi_agent_patterns.py`
 
 判据见 `docs/notes/SecGoferAgent/orchestration/编排总览.md`：
 **需要「互相知道对方存在」的才是 SDK 的职责。**

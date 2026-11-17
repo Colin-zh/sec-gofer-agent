@@ -3,7 +3,7 @@
 演示：构造 Memory（语义记忆 + 检索）→ 写入记忆 → run 传入 memory →
 每 turn 前检索记忆证据注入 context（不落盘）→ 订阅检索事件观察轨迹。
 
-运行：uv run python examples/06_memory.py
+运行：uv run python tutorial/demos/06_memory.py
 前提：.env 配好模型（OPENAI_API_KEY / OPENAI_BASE_URL）。
 
 embedding 默认用固定向量（演示流程，保证检索命中）；

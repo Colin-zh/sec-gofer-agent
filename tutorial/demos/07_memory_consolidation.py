@@ -3,7 +3,7 @@
 演示：构造 Memory → remember 从对话提取候选 → gate 新颖性 → conflict supersede
 → 返回逐条明细（ConsolidationEntry）。
 
-运行：uv run python examples/07_memory_consolidation.py
+运行：uv run python tutorial/demos/07_memory_consolidation.py
 前提：.env 配好模型（OPENAI_API_KEY / OPENAI_BASE_URL）。
 embedding 用哈希（演示流程）；生产用 OpenAICompatibleEmbedder。
 """

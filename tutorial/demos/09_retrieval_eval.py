@@ -3,7 +3,7 @@
 演示：构造固定语料 + 查询集，对比 `Retriever.vector`（单路向量）与
 `Retriever.hybrid`（BM25 + 向量 + 时间 → RRF）的检索质量。
 
-运行：uv run python examples/09_retrieval_eval.py
+运行：uv run python tutorial/demos/09_retrieval_eval.py
 注：embedding 用哈希（无语义），重点展示 BM25（精确词）与时间（最近）对向量的互补；
 真实语义评估用 OpenAICompatibleEmbedder。
 """

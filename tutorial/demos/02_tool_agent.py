@@ -2,7 +2,7 @@
 
 演示：注册工具 → 模型自主决定调用 → 工具执行 → 结果回填 → 最终回答。
 
-运行：uv run python examples/02_tool_agent.py
+运行：uv run python tutorial/demos/02_tool_agent.py
 前提：.env 里配好 OPENAI_API_KEY
 """
 

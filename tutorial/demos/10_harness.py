@@ -6,8 +6,8 @@
   ③ `definition`（可序列化/可 diff）与 `agent`（可执行）是同一份配置的两副面孔
   ④ `run_kwargs()` 把 runtime 配置直接喂给 `run()`
 
-运行（不需要 API key）：uv run python examples/10_harness.py
-真实跑一轮（需要 .env 配好模型）：uv run python examples/10_harness.py --run
+运行（不需要 API key）：uv run python tutorial/demos/10_harness.py
+真实跑一轮（需要 .env 配好模型）：uv run python tutorial/demos/10_harness.py --run
 
 目录规范见 docs/notes/SecGoferAgent/evaluation/harness.md
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 from sec.harness.loader import load_all
 
 # 内置示例目录：src/sec/harness/{code-reviewer,fixer}
-HARNESS_ROOT = Path(__file__).resolve().parent.parent / "src" / "sec" / "harness"
+HARNESS_ROOT = Path(__file__).resolve().parent.parent.parent / "src" / "sec" / "harness"
 
 
 def show_structure() -> None:

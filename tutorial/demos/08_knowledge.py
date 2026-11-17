@@ -3,7 +3,7 @@
 演示：构造 Knowledge → ingest 录入文档（切分 + content_hash 幂等）
 → retrieve 检索知识 → version 版本归档。
 
-运行：uv run python examples/08_knowledge.py
+运行：uv run python tutorial/demos/08_knowledge.py
 embedding 用哈希（演示流程）；生产用 OpenAICompatibleEmbedder。
 """
 

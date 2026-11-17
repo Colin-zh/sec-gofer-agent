@@ -4,7 +4,7 @@
 - 观察型：订阅事件，打印日志（只看不改）
 - 干预型：订阅事件，返回 Block 拦截（能拦/改/停）
 
-运行：uv run python examples/03_hooks_demo.py
+运行：uv run python tutorial/demos/03_hooks_demo.py
 前提：.env 里配好 OPENAI_API_KEY
 
 提示：把 BLOCK_TOOL 改成 True，观察「查天气」工具被拦截后，模型无法回答——

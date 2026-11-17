@@ -2,7 +2,7 @@
 
 演示：会话树持久化到 SQLite → 第一次 run 返回 session_id → 第二次 run 传 session_id 恢复完整对话。
 
-运行：uv run python examples/04_session_resume.py
+运行：uv run python tutorial/demos/04_session_resume.py
 前提：.env 里配好 OPENAI_API_KEY（参考 .env.example）
 说明：运行后生成 session.db（会话持久化文件），可随时删除。
 """

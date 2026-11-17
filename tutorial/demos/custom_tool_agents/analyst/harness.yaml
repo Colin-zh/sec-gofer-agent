@@ -1,0 +1,16 @@
+# ─────────────────────────────────────────────────────────────
+# analyst：演示 python: namespace 接线宿主自定义工具
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: analyst
+name: analyst
+description: "演示用 python: 引用宿主自定义工具的 agent"
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  # 宿主自定义工具：resolver 会 `import host_tools` + `getattr(..., "calculator")`
+  - ref: python:host_tools:calculator
+    alias: calculator

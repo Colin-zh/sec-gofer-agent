@@ -2,7 +2,7 @@
 
 演示：开启 context_compression → 消息超阈值 → 自动摘要旧消息 → 订阅事件观察压缩。
 
-运行：uv run python examples/05_compaction.py
+运行：uv run python tutorial/demos/05_compaction.py
 前提：.env 里配好 OPENAI_API_KEY
 """
 

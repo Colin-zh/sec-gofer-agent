@@ -2,7 +2,7 @@
 
 跑通最小闭环：加载配置 → 组装（空）工具 → 执行 run → 拿到最终回答。
 
-运行：uv run python examples/01_hello_agent.py
+运行：uv run python tutorial/demos/01_hello_agent.py
 前提：.env 里配好 OPENAI_API_KEY（参考 .env.example）
 """
 

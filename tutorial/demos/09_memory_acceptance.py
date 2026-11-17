@@ -1,6 +1,6 @@
 """真实记忆验收：自动维护、数据库重开、跨会话召回、用户隔离、失败重试。
 
-运行：PYTHONPATH=src .venv/bin/python examples/09_memory_acceptance.py
+运行：PYTHONPATH=src .venv/bin/python tutorial/demos/09_memory_acceptance.py
 Settings.from_env() 加载聊天及 EMBEDDING_* 配置，会产生真实模型请求和费用。
 仅发送合成内容，临时数据库在退出时清理；不使用固定或哈希向量。
 """
