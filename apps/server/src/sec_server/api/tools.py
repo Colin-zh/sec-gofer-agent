@@ -20,7 +20,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
-from sec_server.deps import McpDep, RunsDep
+from sec_server.deps import McpDep, RunsDep, UserDep
 
 router = APIRouter(tags=["tools"])
 
@@ -114,7 +114,7 @@ def _server_of(name: str) -> str:
 
 
 @router.get("/tools")
-async def list_tools(mcp: McpDep, runs: RunsDep) -> ToolsOut:
+async def list_tools(mcp: McpDep, runs: RunsDep, user_id: UserDep) -> ToolsOut:
     items: list[ToolOut] = [_tool_out(t, source="builtin") for t in _builtin_tools()]
 
     # MCP：只列**已连接**的。连接是显式动作（见 `mcp_manager.py`）
@@ -124,7 +124,7 @@ async def list_tools(mcp: McpDep, runs: RunsDep) -> ToolsOut:
     # 当前 registry 实际会发给模型的那份（含当前 agent 的工具）
     incoming: list[ToolOut] = []
     try:
-        registry = runs.agent_factory("").registry()
+        registry = runs.agent_factory("", user_id).registry()
         for spec in registry.specs():
             tool = registry.get(spec.name)
             if tool is not None:

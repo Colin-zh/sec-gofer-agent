@@ -399,6 +399,11 @@ class TraceStore:
                 written += 1
             except Exception:  # noqa: BLE001 — 落库失败不该打断 WS
                 logger.exception("trace 落库失败: %s", tid)
+            finally:
+                # **丢弃已落库的 run 状态**：recorder 是会话级常驻的，子 run 的
+                # state 不随主 run 重置；不丢的话下一轮 `freeze_all()` 会把旧
+                # span 再写一遍 → `trace_spans` 主键冲突 → 整条 trace 落库失败。
+                recorder.forget(roots.keys())
         return written
 
     async def _write(
@@ -495,6 +500,53 @@ class TraceStore:
             await session.commit()
 
     # ── 查询 ──
+
+    async def trace_of_session(self, session_id: str) -> dict[str, Any] | None:
+        """给定一个 **run 的 session_id**（含 `as_tool` 子 run）→ 它所在的 trace。
+
+        子 run **没有独立 trace 行**（整棵 run 树落成一条，子 run 以嵌套 `run`
+        span 的形式在里面），所以委托 span 上的 `attrs.sub_session` 以前是个
+        **死指针**。这里让它可解析：返回 `{trace_id, host_span_id, spans}`，
+        `spans` 是该子 run 的 span 子树（= 委托 span 的孩子）。
+        """
+        if self._db is None:
+            return None
+        from sqlalchemy import text
+
+        # PostgreSQL 用 jsonb 算子；sqlite（测试）没有 `->>`，回退到 LIKE
+        # （`sub_session` 的值是 hex id，不会撞其他字段）。
+        sql = (
+            "SELECT trace_id, id FROM trace_spans "
+            "WHERE attrs_json::jsonb->>'sub_session' = :sid LIMIT 1"
+            if self._db.backend == "postgres"
+            else "SELECT trace_id, id FROM trace_spans "
+            "WHERE attrs_json LIKE '%\"sub_session\": \"%' || :sid || '\"%' LIMIT 1"
+        )
+        async with self._db.session() as s:
+            row = (await s.execute(text(sql), {"sid": session_id})).first()
+        if row is None or not row[0]:
+            return None
+        trace_id, host_span_id = str(row[0]), str(row[1])
+        full = await self.get_trace(trace_id)
+        if full is None:
+            return None
+        spans = full.get("spans") or []
+        children: dict[str, list[dict[str, Any]]] = {}
+        for span in spans:
+            children.setdefault(str(span.get("parent_id") or ""), []).append(span)
+        subtree: list[dict[str, Any]] = []
+        stack = [host_span_id]
+        while stack:
+            parent = stack.pop()
+            for child in children.get(parent, []):
+                subtree.append(child)
+                stack.append(str(child["id"]))
+        return {
+            "trace_id": trace_id,
+            "session_id": session_id,
+            "host_span_id": host_span_id,
+            "spans": subtree,
+        }
 
     async def list_traces(
         self,

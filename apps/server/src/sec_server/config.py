@@ -40,8 +40,11 @@ class ServerSettings:
     """
 
     sdk: Settings
-    workspace: Path = field(default_factory=lambda: Path.cwd() / ".sec")
-    """agent 定义目录（`harness.load_all`）与技能目录的根。"""
+    workspace: Path = field(default_factory=lambda: Path.cwd() / ".agents")
+    """工作区根：每用户的 agent 目录（`{user_id}/`）+ 程序记忆（`procedural/`）等。
+
+    默认 `./.agents/`，可用 `SEC_WORKSPACE` 环境变量（.env）覆盖。
+    """
 
     host: str = "127.0.0.1"
     port: int = 8000
@@ -68,7 +71,12 @@ class ServerSettings:
 
     @property
     def agents_dir(self) -> Path:
-        return self.workspace / "agents"
+        """已废弃：agent 现在是「builtin（SDK）+ `workspace/{user_id}/`」，没有单一目录。
+
+        每用户的 agent 目录由 `AgentRegistry.user_dir(user_id)` 计算。保留此属性只为
+        不破坏旧引用，新代码不要用它。
+        """
+        return self.workspace
 
     @classmethod
     def from_env(cls) -> ServerSettings:
@@ -82,7 +90,7 @@ class ServerSettings:
             database_url=_containerize(sdk.database_url),
             embedding_base_url=_containerize(sdk.embedding_base_url),
         )
-        workspace = Path(os.getenv("SEC_WORKSPACE", str(Path.cwd() / ".sec")))
+        workspace = Path(os.getenv("SEC_WORKSPACE", str(Path.cwd() / ".agents")))
         origins = os.getenv("SEC_CORS_ORIGINS", "http://localhost:5173")
         return cls(
             sdk=sdk,

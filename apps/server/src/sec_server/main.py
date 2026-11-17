@@ -51,10 +51,10 @@ logger = logging.getLogger(__name__)
 
 
 def _agent_factory(registry: AgentRegistry):  # noqa: ANN202
-    """按 id 从 harness 目录取 `Agent`，找不到回退到内置通用 agent。"""
+    """按 id + 用户从「builtin + 每用户目录」取 `Agent`，找不到回退到通用 agent。"""
 
-    def factory(agent_id: str) -> Agent:
-        return registry.agent_for(agent_id)
+    def factory(agent_id: str, user_id: str) -> Agent:
+        return registry.agent_for(user_id, agent_id)
 
     return factory
 
@@ -222,10 +222,11 @@ def create_app(
         # 护栏配置：内存索引 + 落库（`bus_setup` 是同步回调，只能查内存）
         app.state.guardrails = GuardrailStore(app.state.store.database)
         await app.state.guardrails.load()
-        # harness 目录：坏 yaml 不阻止启动（`GET /agents` 会如实返回原因）
+        # harness 目录：builtin + 每用户（{user_id}/）；坏 yaml 不阻止启动
         app.state.agents = AgentRegistry(
-            resolved.agents_dir,
+            resolved.workspace,
             settings=resolved.sdk,  # `ref: agent:` 装配要它（SDK 的 Settings）
+            provider=provider,  # 注入的子 run provider（测试用）；None = 按 settings 自建
             default_id=resolved.default_agent_id,
         )
         # MCP 连接池：连接是显式动作（不自动连，坏 server 会拖慢启动）

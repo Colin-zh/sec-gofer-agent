@@ -91,6 +91,13 @@ class ProcessStepOut(BaseModel):
     前端据此渲染「委派 X」，否则 as_tool 委派在对话里只是一个普通工具调用。"""
 
 
+class HandoffOut(BaseModel):
+    """交接说明：`{from, to}`。"""
+
+    from_: str = Field(alias="from", serialization_alias="from")
+    to: str
+
+
 class MessageOut(BaseModel):
     id: str
     parent_id: str | None
@@ -108,7 +115,7 @@ class MessageOut(BaseModel):
     duration_ms: int | None = None
     """这个 turn 的墙钟耗时（毫秒）。流式期由 `run_end.duration_ms` 填，
     刷新后由服务端按时间戳差算出来。"""
-    handoff: dict[str, str] | None = None
+    handoff: HandoffOut | None = None
     """交接说明（`metadata.sec.handoff`）：`{from, to}`。只有交接产生的
     user 消息有 —— 前端据此渲染「交接」标记。"""
 
@@ -229,26 +236,28 @@ async def create_session(
     return {"id": session_id}
 
 
-def _delegation_map(agents: Any) -> dict[str, str]:
+def _delegation_map(agents: Any, user_id: str) -> dict[str, str]:
     """工具别名 → 委派目标 agent 名（`ref: agent:` 的 tools）。"""
     mapping: dict[str, str] = {}
     if agents is None:
         return mapping
-    for loaded in agents.registry.values():
+    for loaded in agents.registry_for(user_id).values():
         for binding in loaded.definition.bindings.tools:
             if getattr(binding.ref, "namespace", "") == "agent":
                 mapping[binding.alias] = binding.ref.resource_id
     return mapping
 
 
-def _serialize_messages(snapshot: Any, agents: Any = None) -> list[MessageOut]:
+def _serialize_messages(
+    snapshot: Any, agents: Any = None, user_id: str = "local"
+) -> list[MessageOut]:
     """`SessionSnapshot` → 前端可渲染列表。
 
     **投影逻辑在 SDK**（`sec.session.transcript`）：只取 leaf 路径、`tool_result`
     合并进 assistant 的 `process`、按 turn 算耗时、工具参数压成一行。
     这里只做字段名映射（Pydantic 模型负责给出 OpenAPI schema）。
     """
-    delegation = _delegation_map(agents)
+    delegation = _delegation_map(agents, user_id)
     return [
         MessageOut(
             id=message.id,
@@ -269,7 +278,7 @@ def _serialize_messages(snapshot: Any, agents: Any = None) -> list[MessageOut]:
             ],
             stop_reason=getattr(message, "stop_reason", "") or "",
             duration_ms=message.duration_ms,
-            handoff=message.handoff,
+            handoff=(HandoffOut.model_validate(message.handoff) if message.handoff else None),
         )
         for message in transcript(Session.from_snapshot(snapshot))
     ]
@@ -294,14 +303,14 @@ async def get_session(
         name=snapshot.name,
         display_name=_display_name_of(snapshot),
         agent_id=snapshot.agent_id,
-        agent_name=(agents.name_of(snapshot.agent_id) if agents is not None else ""),
+        agent_name=(agents.name_of(user_id, snapshot.agent_id) if agents is not None else ""),
         memory_enabled=snapshot.memory_enabled,
         knowledge_corpora=list(snapshot.knowledge_corpora),
         status=snapshot.status,
         version=snapshot.version,
         active_leaf_id=snapshot.active_leaf_id,
         user_id=snapshot.user_id,
-        messages=_serialize_messages(snapshot, agents),
+        messages=_serialize_messages(snapshot, agents, user_id),
         pending_approval=[
             PendingOut(
                 tool_use_id=p.tool_use_id,
@@ -453,9 +462,18 @@ async def _resume(store, runs, session_id: str, user_id: str) -> RunStartedOut |
     判据在 `runtime/runner.py`：状态 RUNNING + pending_turn_start + 末尾 tool_result。
     """
     snapshot = await store.load(session_id, user_id=user_id)
-    if snapshot is None or not getattr(snapshot, "pending_approval", ()):
-        # 没有待审批了 → 说明用户在拒绝后又撤回了，或者本来就没有
-        pass
+    if snapshot is not None and getattr(snapshot, "pending_approval", ()):
+        # **还有别的等审批**：不要启动新 run —— 它一上来会重派发那些仍未批的工具，
+        # 再挂起一次，纯属空转（实测：一个会话因此多出 3 个只有 guardrail span 的 run）。
+        # 把状态改回 WAITING_INPUT，等用户处理剩下的（前端有「全部批准」）。
+        await store.update_status(session_id, "waiting_input")
+        return RunStartedOut(
+            run_id="", session_id=session_id, ws=f"/ws?session_id={session_id}"
+        )
+    # **必须先等旧 run 的 slot 释放**：`waiting_input` 状态在 run 收尾前就已置上，
+    # 此时 `_drive` 的 finally 还没跑完，直接 `start()` 会撞 `RunConflictError`
+    # （实测：approve 返回 500）。
+    await runs.wait_idle(session_id)
     handle = await runs.start(
         session_id=session_id, task=_last_user_text(snapshot) if snapshot else "", user_id=user_id
     )
@@ -543,6 +561,64 @@ async def deny_tool(
         await runs.deny_routed(store, session_id, tool_use_id, user_id=user_id)
     except (ValueError, StorageError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    resumed = await _resume(store, runs, session_id, user_id)
+    assert resumed is not None
+    return resumed
+
+
+@router.post(
+    "/sessions/{session_id}/approvals/approve-all",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def approve_all_tools(
+    session_id: str, store: StoreDep, runs: RunsDep, user_id: UserDep
+) -> RunStartedOut:
+    """**一次性批准全部**待审批工具。
+
+    一条 assistant 里可能同时挂起多个破坏性工具（如 `bash` + `write`），
+    逐个点很痛。这里按顺序全部批准，然后**只 resume 一次**。
+    """
+    snapshot = await store.load(session_id, user_id=user_id)
+    if snapshot is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"session not found: {session_id}")
+    targets = [p.tool_use_id for p in snapshot.pending_approval]
+    failures: list[str] = []
+    for tool_use_id in targets:
+        try:
+            await runs.approve_routed(
+                store, session_id, tool_use_id, None, user_id=user_id, require_waiting=False
+            )
+        except (ValueError, StorageError) as exc:
+            failures.append(f"{tool_use_id}: {exc}")
+    if targets and len(failures) == len(targets):
+        raise HTTPException(status.HTTP_409_CONFLICT, "; ".join(failures))
+    resumed = await _resume(store, runs, session_id, user_id)
+    assert resumed is not None
+    return resumed
+
+
+@router.post(
+    "/sessions/{session_id}/approvals/deny-all",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def deny_all_tools(
+    session_id: str, store: StoreDep, runs: RunsDep, user_id: UserDep
+) -> RunStartedOut:
+    """**一次性拒绝全部**待审批工具。"""
+    snapshot = await store.load(session_id, user_id=user_id)
+    if snapshot is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"session not found: {session_id}")
+    targets = [p.tool_use_id for p in snapshot.pending_approval]
+    failures: list[str] = []
+    for tool_use_id in targets:
+        try:
+            await runs.deny_routed(
+                store, session_id, tool_use_id, user_id=user_id, require_waiting=False
+            )
+        except (ValueError, StorageError) as exc:
+            failures.append(f"{tool_use_id}: {exc}")
+    if targets and len(failures) == len(targets):
+        raise HTTPException(status.HTTP_409_CONFLICT, "; ".join(failures))
     resumed = await _resume(store, runs, session_id, user_id)
     assert resumed is not None
     return resumed

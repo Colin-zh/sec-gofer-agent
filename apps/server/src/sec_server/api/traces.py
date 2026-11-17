@@ -132,6 +132,24 @@ async def trace_users(store: TraceStoreDep) -> dict[str, Any]:
     return {"items": await store.list_users()}
 
 
+@router.get("/traces/by-session/{session_id}")
+async def trace_by_session(session_id: str, store: TraceStoreDep) -> dict[str, Any]:
+    """子 run（`as_tool`）的 session → 它所在的 trace + 该 run 的 span 子树。
+
+    子 run **没有独立 trace 行**（整棵 run 树落成一条，子 run 以嵌套 `run` span
+    的形式在里面），所以委托 span 上的 `attrs.sub_session` 靠这个接口才能解析：
+    `spans` 就是该子 run 的整棵子树（= 委托 span 的孩子）。
+
+    **必须声明在 `/traces/{trace_id}` 之前**，否则会被它吃掉。
+    """
+    if store is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "trace store 未启用（没有数据库）")
+    body = await store.trace_of_session(session_id)
+    if body is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no trace contains session: {session_id}")
+    return body
+
+
 @router.get("/traces/{trace_id}")
 async def get_trace(trace_id: str, store: TraceStoreDep) -> TraceDetailOut:
     if store is None:

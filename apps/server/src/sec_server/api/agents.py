@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from sec.harness.diff import diff as harness_diff
 from sec.harness.loader import LoadedAgent, load_all, save
-from sec_server.deps import AgentsDep
+from sec_server.deps import AgentsDep, UserDep
 
 router = APIRouter(tags=["agents"])
 
@@ -53,6 +53,8 @@ class AgentSummaryOut(BaseModel):
     id: str
     name: str
     description: str
+    scope: str = "builtin"
+    """`builtin`（只读内置）/ `user`（当前用户自己的）。"""
     root: str
     """目录路径 —— 前端用来告诉用户「改的是哪个文件」。"""
     tools: list[ResourceOut]
@@ -145,6 +147,7 @@ def _resources(
 def _summary(
     loaded: LoadedAgent,
     agents: dict[str, LoadedAgent] | None = None,
+    scope: str = "builtin",
 ) -> AgentSummaryOut:
     resources = _resources(loaded, agents)
     runtime = loaded.definition.runtime
@@ -153,6 +156,7 @@ def _summary(
         id=loaded.definition.id,
         name=loaded.definition.name,
         description=loaded.definition.description,
+        scope=scope,
         root=str(loaded.root),
         tools=resources["tools"],
         skills=resources["skills"],
@@ -180,9 +184,13 @@ def _summary(
 def _detail(
     loaded: LoadedAgent,
     agents: dict[str, LoadedAgent] | None = None,
+    scope: str = "builtin",
 ) -> AgentDetailOut:
-    summary = _summary(loaded, agents)
-    return AgentDetailOut(**summary.model_dump(), instructions=loaded.definition.instructions)
+    summary = _summary(loaded, agents, scope)
+    # `AgentDetailOut` 继承 `AgentSummaryOut`，`instructions` 已经包含在
+    # `model_dump()` 里（父类字段），**不能再传一次**，否则
+    # `TypeError: got multiple values for keyword argument 'instructions'`。
+    return AgentDetailOut(**summary.model_dump())
 
 
 def _require(agents: dict[str, LoadedAgent], agent_id: str) -> LoadedAgent:
@@ -196,29 +204,38 @@ def _require(agents: dict[str, LoadedAgent], agent_id: str) -> LoadedAgent:
 
 
 @router.get("/agents")
-async def list_agents(agents: AgentsDep) -> AgentsOut:
-    state = agents
+async def list_agents(agents: AgentsDep, user_id: UserDep) -> AgentsOut:
+    registry = agents.registry_for(user_id)
     return AgentsOut(
-        items=[_summary(loaded, state.registry) for loaded in state.registry.values()],
-        error=state.error,
+        items=[
+            _summary(loaded, registry, agents.scope_for(user_id, name))
+            for name, loaded in registry.items()
+        ],
+        error=agents.error_for(user_id),
     )
 
 
 @router.get("/agents/{agent_id}")
-async def get_agent(agent_id: str, agents: AgentsDep) -> AgentDetailOut:
-    return _detail(_require(agents.registry, agent_id), agents.registry)
+async def get_agent(agent_id: str, agents: AgentsDep, user_id: UserDep) -> AgentDetailOut:
+    registry = agents.registry_for(user_id)
+    return _detail(_require(registry, agent_id), registry, agents.scope_for(user_id, agent_id))
 
 
 @router.put("/agents/{agent_id}")
-async def put_agent(agent_id: str, body: AgentPatch, agents: AgentsDep) -> AgentDetailOut:
-    """改声明并写回目录。
+async def put_agent(
+    agent_id: str, body: AgentPatch, agents: AgentsDep, user_id: UserDep
+) -> AgentDetailOut:
+    """改声明并写回**当前用户**的目录。builtin 只读，403。
 
     只改 `harness.yaml` / `instructions.md` 里那几个字段 —— 绑定关系
     （工具 / 技能 / handoff）不从 REST 改：那是目录结构的表达，改了要重解析。
     """
     from dataclasses import replace
 
-    loaded = _require(agents.registry, agent_id)
+    registry = agents.registry_for(user_id)
+    loaded = _require(registry, agent_id)
+    if agents.scope_for(user_id, agent_id) == "builtin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "builtin agent 只读，不能修改")
     definition = loaded.definition
     if body.name is not None:
         definition = replace(definition, name=body.name)
@@ -239,19 +256,19 @@ async def put_agent(agent_id: str, body: AgentPatch, agents: AgentsDep) -> Agent
 
     # `save` 只读 `definition` + `root`（`agent` 不参与写盘），所以这里传旧实例即可
     save(LoadedAgent(definition=definition, agent=loaded.agent, root=loaded.root))
-    # 写盘后重载整个目录（yaml 是唯一真相，不在内存里改状态）
-    agents.reload()
-    return _detail(_require(agents.registry, agent_id), agents.registry)
+    # 写盘后重载该用户目录（yaml 是唯一真相，不在内存里改状态）
+    agents.reload(user_id)
+    registry = agents.registry_for(user_id)
+    return _detail(_require(registry, agent_id), registry, "user")
 
 
 @router.get("/agents/{agent_id}/diff")
-async def diff_agent(agent_id: str, against: str, agents: AgentsDep) -> list[DiffOut]:
-    """和另一份目录里的同名 agent 比较（`against` = 目录路径）。
-
-    `against` 走的是「另一个 harness 目录」，不是版本号 —— git 已经管版本了，
-    这里只要「两个目录有什么不同」。
-    """
-    current = _require(agents.registry, agent_id)
+async def diff_agent(
+    agent_id: str, against: str, agents: AgentsDep, user_id: UserDep
+) -> list[DiffOut]:
+    """和另一份目录里的同名 agent 比较（`against` = 目录路径）。"""
+    registry = agents.registry_for(user_id)
+    current = _require(registry, agent_id)
     other_root = Path(against).expanduser()  # noqa: ASYNC240 — 见下
     # 这是磁盘 IO（扫整个目录），但只在用户主动点「比较」时走一次；
     # `run_in_threadpool` 反而让错误栈更难读。列表页不碰它。

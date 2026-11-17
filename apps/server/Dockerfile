@@ -50,6 +50,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
     SEC_WORKSPACE=/data
 
 USER sec
+# **运行时工作目录 = workspace**（`/data`，sec 可写、且是持久卷）。
+# `/app` 是 `WORKDIR` 建的（root 属主）+ 只读代码，agent 在那里 `write` 会
+# `Permission denied`（实测：coder 写 `hello_world.py` 直接失败）。
+# 代码靠 `PYTHONPATH` / `PATH` 定位，不依赖 cwd。
+WORKDIR /data
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \

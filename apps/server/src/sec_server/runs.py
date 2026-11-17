@@ -69,7 +69,7 @@ class RunManager:
         *,
         store: SessionStore,
         settings: Settings,
-        agent_factory: Callable[[str], Agent],
+        agent_factory: Callable[[str, str], Agent],
         timeout_s: float = 900.0,
         provider: Any = None,
         bus_setup: Callable[[EventBus, str], None] | None = None,
@@ -108,6 +108,9 @@ class RunManager:
         #: 程序记忆（每用户一套 `ProceduralStore`）。`None` = 没配模型，整体关闭。
         self._procedural = procedural
         self._slots: dict[str, _Slot] = {}  # session_id -> slot
+        #: 挂起（`waiting_input`）时仍排队未消费的 steer/followup；
+        #: 审批续跑时灌回新 mailbox（否则 run 级 mailbox 一死就丢了）。
+        self._suspended_mail: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
         self._by_run: dict[str, str] = {}  # run_id -> session_id
         # **每个 session 一个常驻 EventBus**（不是每个 run 一个）。
         # 订阅者（WS 连接）比单个 run 活得久：用户可能在 WS 空闲时才发消息，
@@ -137,7 +140,7 @@ class RunManager:
         self._buses.pop(session_id, None)
 
     @property
-    def agent_factory(self) -> Callable[[str], Agent]:
+    def agent_factory(self) -> Callable[[str, str], Agent]:
         """审批续跑要同一个 registry（工具面必须与首次 run 一致）。"""
         return self._agent_factory
 
@@ -192,6 +195,16 @@ class RunManager:
             snapshot = await self._store.load(session_id, user_id=user_id)
             if snapshot is not None and snapshot.agent_id:
                 agent_id = snapshot.agent_id
+            elif agent_id and snapshot is not None:
+                # **首轮就把 agent_id 持久化**：否则审批续跑（`_resume` 不带 agent_id）
+                # 会回退到默认 `assistant` —— 那个 agent 手里没有当前工具，
+                # `approve()` 拿到的是 `tool not found`（实测）。
+                try:
+                    await self._store.update_settings(
+                        session_id, agent_id=agent_id, user_id=user_id
+                    )
+                except Exception:  # noqa: BLE001 — 写配置失败不该拦住发送
+                    logger.warning("持久化 session.agent_id 失败（session=%s）", session_id)
             handle = RunHandle(
                 run_id=new_id(),
                 session_id=session_id,
@@ -200,11 +213,17 @@ class RunManager:
                 agent_id=agent_id or "",
                 mailbox=Mailbox(),
             )
+            # 把挂起时存下的排队消息灌回新 mailbox（见 `_suspended_mail`）
+            pending_steer, pending_follow = self._suspended_mail.pop(session_id, ((), ()))
+            for text in pending_steer:
+                handle.mailbox.steer(text)
+            for text in pending_follow:
+                handle.mailbox.follow_up(text)
             # ⚠️ 订阅必须在 `create_task` **之前**：run 可能几十毫秒就跑完，
             # 先启动再订阅会漏掉全部事件（实测只收到 run_start + run_end）。
             if subscribe is not None:
                 subscribe(bus, handle.run_id)
-            agent = self._agent_factory(handle.agent_id)
+            agent = self._agent_factory(handle.agent_id, handle.user_id)
             slot = _Slot(
                 handle=handle,
                 task=asyncio.create_task(
@@ -239,7 +258,9 @@ class RunManager:
         memory_on = snapshot.memory_enabled if snapshot is not None else True
         extra_corpora = snapshot.knowledge_corpora if snapshot is not None else ()
         agent_corpora = (
-            self._agents.corpora_for(handle.agent_id) if self._agents is not None else ()
+            self._agents.corpora_for(handle.user_id, handle.agent_id)
+            if self._agents is not None
+            else ()
         )
         # **只增不减**：agent 配的是能力边界，会话只能追加
         corpora = tuple(dict.fromkeys((*agent_corpora, *extra_corpora)))
@@ -303,6 +324,16 @@ class RunManager:
                     if regenerate is not None
                     else await agent.run(task, **common)
                 )
+            # **跨挂起保留排队的 steer/followup**：run 在 `waiting_input` 时
+            # 不再吞 follow-up（否则会插进 tool_call / tool_result 之间 → 400），
+            # 但 mailbox 是 run 级的，不搬走就丢了。审批续跑时重新灌回去。
+            if slot.result is not None and slot.result.approval_pending:
+                self._suspended_mail[handle.session_id] = (
+                    tuple(handle.mailbox.pending_steering_texts()),
+                    tuple(handle.mailbox.pending_follow_up_texts()),
+                )
+            else:
+                self._suspended_mail.pop(handle.session_id, None)
         except asyncio.CancelledError:
             slot.cancelled = True
             logger.info("run cancelled", extra={"run_id": handle.run_id})
@@ -362,8 +393,12 @@ class RunManager:
         arguments: dict[str, Any] | None,
         *,
         user_id: str,
+        require_waiting: bool = True,
     ) -> None:
-        """审批：普通 pending 直接批；子 run（as_tool）pending 路由到子 session。"""
+        """审批：普通 pending 直接批；子 run（as_tool）pending 路由到子 session。
+
+        `require_waiting=False` 用于**批量审批**（批完一条后状态已是 RUNNING）。
+        """
         from sec.runtime.runner import approve, clear_pending_approval
 
         snapshot = await store.load(session_id, user_id=user_id)
@@ -374,7 +409,7 @@ class RunManager:
             raise ValueError(f"pending approval not found: {tool_use_id}")
         if target.sub_session_id and target.sub_tool_use_id:
             # 子 run 审批：用子 agent 的 registry，路由到子 session
-            sub_agent = self._agent_factory(target.sub_agent or "")
+            sub_agent = self._agent_factory(target.sub_agent or "", user_id)
             await approve(
                 store,
                 sub_agent.registry(),
@@ -382,17 +417,36 @@ class RunManager:
                 target.sub_tool_use_id,
                 arguments,
                 user_id=user_id,
+                require_waiting=require_waiting,
             )
             # 清父 session 的这条 + 父转 RUNNING（之后父 resume 续跑）
             await clear_pending_approval(store, session_id, tool_use_id, user_id=user_id)
         else:
-            agent = self._agent_factory(snapshot.agent_id or "")
+            # **优先用 pending 自带的执行 agent**；旧 pending 没有这个字段时，
+            # 回退到 session.agent_id，并且校验它手里**确实有**这把工具 ——
+            # 否则 `approve()` 会写一条 `tool not found` 的错误结果。
+            preferred = target.agent or snapshot.agent_id or ""
+            agent = self._agent_factory(preferred, user_id)
+            if agent.registry().get(target.name) is None and self._agents is not None:
+                agent = self._agents.agent_with_tool(user_id, target.name, prefer=preferred)
             await approve(
-                store, agent.registry(), session_id, tool_use_id, arguments, user_id=user_id
+                store,
+                agent.registry(),
+                session_id,
+                tool_use_id,
+                arguments,
+                user_id=user_id,
+                require_waiting=require_waiting,
             )
 
     async def deny_routed(
-        self, store: Any, session_id: str, tool_use_id: str, *, user_id: str
+        self,
+        store: Any,
+        session_id: str,
+        tool_use_id: str,
+        *,
+        user_id: str,
+        require_waiting: bool = True,
     ) -> None:
         """拒绝：普通 pending 直接拒；子 run pending 路由到子 session。"""
         from sec.runtime.runner import clear_pending_approval, deny
@@ -404,10 +458,18 @@ class RunManager:
         if target is None:
             raise ValueError(f"pending approval not found: {tool_use_id}")
         if target.sub_session_id and target.sub_tool_use_id:
-            await deny(store, target.sub_session_id, target.sub_tool_use_id, user_id=user_id)
+            await deny(
+                store,
+                target.sub_session_id,
+                target.sub_tool_use_id,
+                user_id=user_id,
+                require_waiting=require_waiting,
+            )
             await clear_pending_approval(store, session_id, tool_use_id, user_id=user_id)
         else:
-            await deny(store, session_id, tool_use_id, user_id=user_id)
+            await deny(
+                store, session_id, tool_use_id, user_id=user_id, require_waiting=require_waiting
+            )
 
     def deliver(self, session_id: str, text: str, mode: str) -> bool:
         """往正在跑的 run 投一条用户消息（`steer` / `followup`）。

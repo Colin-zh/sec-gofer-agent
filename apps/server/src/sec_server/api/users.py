@@ -100,7 +100,9 @@ async def delete_user(
     if not target.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "user_id 不能为空")
 
-    sessions = await store.list_sessions(user_id=target, limit=200)
+    # **包含子 run**：`as_tool` 委派出的子会话也是这个用户的数据，
+    # 会话列表默认不列它们，但删用户时必须一起清掉（否则留孤儿）。
+    sessions = await store.list_sessions(user_id=target, limit=200, include_subruns=True)
     removed_sessions = 0
     for summary in sessions:
         snapshot = await store.load(summary.id, user_id=target)
