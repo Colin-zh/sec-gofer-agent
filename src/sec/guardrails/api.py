@@ -365,7 +365,11 @@ class Guardrails:
             suggestion=suggestion,
         )
         session.pending_approval = tuple(session.pending_approval) + (pending,)
-        session.transition(SessionStatus.WAITING_INPUT)
+        # **幂等**：同一条 assistant 里多个工具都命中审批时，第二个再迁一次会抛
+        # `ValueError: 非法迁移 waiting_input -> waiting_input`，把整个 handler 干挂
+        # （实测：一场 run 里 2 个危险工具 → 审批事件处理器报错）。
+        if session.status != SessionStatus.WAITING_INPUT:
+            session.transition(SessionStatus.WAITING_INPUT)
         await store.set_pending_approval(session.id, session.pending_approval)
         await store.update_status(session.id, str(session.status))
         # 挂起：不写 tool_result（等 approve/deny），否则同一个 tool_use 会有两条结果

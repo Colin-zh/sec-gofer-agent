@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,8 @@ from sec.messages.message import AnyMessage, Message
 from sec.prompt import SchemaPrompt, parse_json
 from sec.storage.vector_store import Vector
 
+_log = logging.getLogger(__name__)
+
 
 @dataclass
 class ExtractInput:
@@ -27,8 +30,11 @@ class ExtractInput:
 @dataclass
 class MemoryEntryOut:
     content: str
-    type: str  # preference|profile|fact|constraint|goal|decision|relationship
-    source: str  # user|assistant
+    #: **用 `Literal` 而不是裸 `str`**：这样生成的 JSON schema 带 `enum`，
+    #: 模型不能自由编值（之前模型偶尔返回非 user/assistant 的 source，
+    #: 严格解析器直接报错，整轮记忆整理都挂掉）。
+    type: Literal["preference", "profile", "fact", "constraint", "goal", "decision", "relationship"]
+    source: Literal["user", "assistant"]
     subject: str | None = None  # 关于谁（可选）
 
 
@@ -71,6 +77,33 @@ _VALID_TYPES = {
     "decision",
     "relationship",
 }
+
+#: `source` 常见跑偏写法的归一化（模型有时写 "用户" / "AI" / "助手"）。
+_SOURCE_ALIASES = {
+    "user": "user",
+    "human": "user",
+    "用户": "user",
+    "本人": "user",
+    "assistant": "assistant",
+    "ai": "assistant",
+    "model": "assistant",
+    "助手": "assistant",
+    "模型": "assistant",
+}
+
+
+def _normalize_type(raw: object) -> str | None:
+    """工具字段归一化：大小写/空白；不属于合法枚举时返回 `None`（跳过该条）。"""
+    if not isinstance(raw, str):
+        return None
+    key = raw.strip().lower()
+    return key if key in _VALID_TYPES else None
+
+
+def _normalize_source(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    return _SOURCE_ALIASES.get(raw.strip().lower())
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,36 +312,52 @@ class MemoryConsolidator:
 
 
 def _parse_entries(data: dict) -> list[MemoryEntry]:
-    """严格区分合法空结果和非法提取结果（`data` 已由 `parse_json` 解析）。"""
+    """严格区分合法空结果和非法提取结果（`data` 已由 `parse_json` 解析）。
+
+    **单条不合法只跳过 + 告警，不整轮失败**：模型偶尔会把 `source` 写成
+    "用户" / "AI" 之类（schema 现在已带 `enum`，但非结构化/老模型仍可能跑偏）。
+    一条坏 entry 不该让整轮记忆整理挂掉—— 实测表现是 trace 里
+    `maintenance · memory` 只是 `status=error`（错误被吞），用户只看到
+    「记忆管理出错」却无法自查。
+    """
     entries = data.get("entries")
     if not isinstance(entries, list):
         raise ValueError("memory extraction entries must be a list")
 
     result: list[MemoryEntry] = []
+    skipped: list[str] = []
     for e in entries:
         if not isinstance(e, dict):
             raise ValueError("memory extraction entry must be an object")
         content = e.get("content")
-        typ = e.get("type")
-        subject = e.get("subject")
-        source = e.get("source")
         if not isinstance(content, str) or not content.strip():
-            raise ValueError("memory extraction content must be nonempty")
+            skipped.append("empty content")
+            continue
         if _is_ephemeral(content):
             continue
-        if not isinstance(typ, str) or typ not in _VALID_TYPES:
-            raise ValueError("invalid memory extraction type")
-        if source not in ("user", "assistant"):
-            raise ValueError("invalid memory extraction source")
-        if subject is not None and not isinstance(subject, str):
-            raise ValueError("invalid memory extraction subject")
+        typ = _normalize_type(e.get("type"))
+        if typ is None:
+            skipped.append(f"bad type {e.get('type')!r}")
+            continue
+        source = _normalize_source(e.get("source"))
+        if source is None:
+            skipped.append(f"bad source {e.get('source')!r}")
+            continue
+        raw_subject = e.get("subject")
+        if raw_subject is not None and not isinstance(raw_subject, str):
+            skipped.append(f"bad subject {raw_subject!r}")
+            continue
         result.append(
             MemoryEntry(
                 content=content.strip(),
                 type=cast(SemanticType, typ),
-                source=source,
-                subject=subject if isinstance(subject, str) and subject else None,
+                source="assistant" if source == "assistant" else "user",
+                subject=raw_subject if isinstance(raw_subject, str) and raw_subject else None,
             )
+        )
+    if skipped:
+        _log.warning(
+            "memory extraction: 跳过 %d 条不合法 entry（前几条：%s）", len(skipped), skipped[:5]
         )
     return result
 

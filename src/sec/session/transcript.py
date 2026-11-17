@@ -175,6 +175,14 @@ def transcript(session: Session) -> tuple[TranscriptMessage, ...]:
                 stop_reason=last_stop,
             )
         )
+        # **必须重映射 `pending`**：缓冲里的工具 id 现在落在刚 append 的这条消息上。
+        # 不重映射的话，下一个 tool_result 还按 ("buffer", i) 去索引 `buffered`，
+        # 而它已被清空 → `IndexError: list index out of range`（实测：steer/followup
+        # 插在工具执行中间时，GET /session 直接 500）。
+        msg_index = len(messages) - 1
+        for tool_id, target in list(pending.items()):
+            if target[0] == "buffer":
+                pending[tool_id] = ("message", msg_index, target[1])
         buffered = []
         buffered_at = None
 

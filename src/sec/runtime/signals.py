@@ -5,7 +5,7 @@
 `orchestration → runtime`。
 
 本模块**零逻辑**：只有数据结构和异常类型。
-「怎么生成交接工具」在 [[orchestration/handoff]]。
+「怎么生成交接工具」在 [[runtime/handoff]]。
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class HandoffRequest:
 class HandoffSignal(Exception):  # noqa: N818 — 是控制流信号，不是错误
     """交接信号：从工具执行器抛到 ``dispatch_tools``。
 
-    **作用域只有一个函数**：`orchestration/handoff.py` 的 `_HandoffExecutor` 抛，
+    **作用域只有一个函数**：`runtime/handoff_tools.py` 的 `_HandoffExecutor` 抛，
     `runtime/dispatch.py` 的 `dispatch_tools` 捕。loop / runner 永远看不到它。
 
     不能复用 `LocalExecutor`——它会 `except Exception` 把信号当成工具错误吞掉。

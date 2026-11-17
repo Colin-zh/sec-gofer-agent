@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -180,6 +180,21 @@ class TraceRecorder:
             for key, state in self._runs.items()
             if state.trace_start is not None
         }
+
+    def forget(self, session_ids: Iterable[str]) -> None:
+        """丢弃这些 run 的观测状态（**落库后调用**）。
+
+        为什么必须丢弃：recorder 挂在**会话级常驻 bus** 上（`runs.bus_for` 按
+        session 缓存），而 `as_tool` 子 run 是独立 `session_id` 的 state，
+        **不会随主 run 的 `agent_start` 重置**。不清掉的话：
+
+        - 下一轮 `freeze_all()` 会把**上一轮已落库的子 run** 再交出去；
+        - `trace_spans` 主键就是 `span_id`，重复 INSERT → `UniqueViolationError`；
+        - `_write` 是一个事务，于是**整条新 trace 也跟着回滚**（实测：只有第一条
+          trace 落库，后续 run 全部消失）。
+        """
+        for session_id in session_ids:
+            self._runs.pop(session_id, None)
 
     def _main_state(self) -> _RunState | None:
         """最早 `agent_start` 的那个 run（= 父 run，子 run 都是它派生出来的）。"""

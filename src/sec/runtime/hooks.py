@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, overload
 
 from sec.utils.id import new_trace_id
-from sec.utils.logging import get_logger
+from sec.utils.logging import bind, get_logger
 from sec.utils.redact import redact, redact_mapping
 
 # 当前正在执行的工具 id（loop 设置，span() 用它决定 parent）
@@ -931,6 +931,11 @@ class EventBus:
             # 构造时生成一次就固定的话，同一会话的多轮 run 全用同一个 id →
             # trace 表按 id 做 PK，后一次覆盖前一次（实测：多轮对话只有一条）。
             self._context = replace(self._context, trace_id=new_trace_id())
+            # **重绑日志上下文**：`runner` 在 `agent_start` 之前 bind 过一次，
+            # 那时 `bus.context.trace_id` 还是上一个 run 的——as_tool 子 run 因此
+            # 会共用父的 trace_id（实测两个子 run 日志里同 id）。这里用新 id 覆盖，
+            # 让日志里的 trace_id 和 span 实际落库的一致。
+            bind(trace_id=self._context.trace_id)
         if event_name in _LOG_EVENTS:
             _log.info(event_name, extra={"sec_fields": _event_fields(event)})
         handlers = self._handlers.get(event_name, [])

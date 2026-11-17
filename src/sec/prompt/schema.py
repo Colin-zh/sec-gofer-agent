@@ -86,7 +86,15 @@ def _field_schema(typ: t.Any, _seen: set[type]) -> dict:
         return _object_schema(typ, _seen)
     if typ is dict:
         return {"type": "object"}
-    # 兜底（Literal 等）当作字符串
+    # `Literal[...]` → 枚举（**必须有 enum**）：不写的话 schema 只能表达
+    # "type": "string"，模型可以自由编值（实测：`source` 返回了非 user/assistant
+    # 的值 → 严格解析器直接报错 → 整轮记忆整理挂掉）。
+    if origin is t.Literal:
+        values = list(get_args(typ))
+        if all(isinstance(v, str) for v in values):
+            return {"type": "string", "enum": values}
+        return {"enum": values}
+    # 兜底当字符串
     return {"type": "string"}
 
 

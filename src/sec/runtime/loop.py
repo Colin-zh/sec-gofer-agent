@@ -173,13 +173,18 @@ async def run_loop(
 
             # **重派发**：resume 时上一轮挂起的委派工具（无 tool_result）要先补完，
             # 否则模型看到「tool_use 没结果」（子审批后父 resume 时就是这种情况）。
-            # 补完后 `_incomplete_assistant` 返回 None，后续迭代自动跳过。
-            incomplete = _incomplete_assistant(session)
-            if incomplete is not None and incomplete.tool_uses:
+            # **只打缺结果的 tool_use**：整条重派发会把已经执行过的工具再跑一遍
+            # （重复副作用 + 重复 tool_result）。补完后自动跳过。
+            incomplete = _incomplete_tool_uses(session)
+            if incomplete is not None:
+                source_msg, missing = incomplete
+                # `AssistantMessage.tool_uses` 是**派生属性**（从 `content` 里筛 ToolUseContent），
+                # 不是 dataclass 字段，所以只能换 `content`。
+                synthetic = replace(source_msg, content=missing)
                 try:
-                    outcome = await dispatch_tools(bus, registry, incomplete, cancel=cancel)
+                    outcome = await dispatch_tools(bus, registry, synthetic, cancel=cancel)
                 except asyncio.CancelledError:
-                    await _persist_cancelled_tools(session, store, bus, incomplete, "cancelled")
+                    await _persist_cancelled_tools(session, store, bus, synthetic, "cancelled")
                     raise
                 for r in outcome.results:
                     await _append_and_persist(session, store, r)
@@ -378,10 +383,14 @@ async def run_loop(
             session.entries[end_entry.id] = end_entry
         await bus.dispatch(Event.turn_end(stop_reason=end_reason))
 
-        # refrain / handoff：立即结束 run。refrain = 禁止继续；handoff = 交回
-        # runner 换人 —— 不能在这里吃 follow-up，否则 follow-up 会被「交接前
-        # 的 agent」当成自己的下一轮处理掉（实测：交接后 follow-up 落错人）。
-        if end_reason in ("refrained", "handoff"):
+        # refrain / handoff / **waiting_input**：立即结束 run —— 不能在这里吃 follow-up。
+        # · refrain：禁止继续；
+        # · handoff：交回 runner 换人（吃了会被「交接前的 agent」当成自己的下一轮）；
+        # · waiting_input：工具挂起等审批，**此时开新 turn 会把 user 消息插进
+        #   `assistant(tool_calls)` 与它的 `tool_result` 之间** → 下轮请求
+        #   provider 直接 400（`an assistant message with tool_calls must be
+        #   followed by tool messages`，实测）。
+        if end_reason in ("refrained", "handoff", "waiting_input"):
             break
 
         # follow-up：内层结束后检查，若有则开启新的外层迭代。
@@ -579,11 +588,14 @@ async def _drain(source: AsyncIterator[str] | None) -> str | None:
         return None
 
 
-def _incomplete_assistant(session: Session) -> AssistantMessage | None:
-    """找 leaf 路径上「有 tool_use 但缺 tool_result」的最后一条 assistant。
+def _incomplete_tool_uses(
+    session: Session,
+) -> tuple[AssistantMessage, tuple[Any, ...]] | None:
+    """找 leaf 路径上「有 tool_use 但缺 tool_result」的最后一条 assistant，
+    返回 `(该条 assistant, 缺结果的 tool_use 子集)`；没有则 `None`。
 
-    resume（子审批后）时，父 session 里委派工具的 tool_use 没有 tool_result
-    （结果在子 session 里），模型看不到完整历史。这里把它找出来让 loop 重派发。
+    resume（审批后续跑 / 子审批后父 resume）时，session 里可能有 tool_use 没结果。
+    **只返回缺失的子集**：整条重派发会把已经执行过的工具再跑一遍（重复副作用）。
     """
     path = session.collect(stop_at_first_kept=False)
     resolved: set[str] = set()
@@ -597,9 +609,13 @@ def _incomplete_assistant(session: Session) -> AssistantMessage | None:
         msg = entry.message
         if not isinstance(msg, AssistantMessage):
             continue
-        for tool_use in getattr(msg, "tool_uses", ()) or ():
-            if getattr(tool_use, "id", "") not in resolved:
-                return msg
+        missing = tuple(
+            use
+            for use in (getattr(msg, "tool_uses", ()) or ())
+            if getattr(use, "id", "") not in resolved
+        )
+        if missing:
+            return msg, missing
     return None
 
 
