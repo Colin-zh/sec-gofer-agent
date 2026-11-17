@@ -29,6 +29,7 @@ interface Props {
   onRetry: (entryId: string) => void;
   onShare: (entry: MessageOut) => void;
   onCopy: (text: string) => void;
+  hasPendingApproval?: boolean;
 }
 
 export function MessageList({
@@ -42,6 +43,7 @@ export function MessageList({
   onRetry,
   onShare,
   onCopy,
+  hasPendingApproval = false,
 }: Props) {
   const visible = useMemo(() => {
     if (pendingUsers.length === 0) return entries;
@@ -158,6 +160,7 @@ export function MessageList({
             onShare={onShare}
             onCopy={onCopy}
             isLast={entry === visible[visible.length - 1]}
+            hasPendingApproval={hasPendingApproval}
             registerNode={(node) => {
               if (node) anchors.current.set(entry.id, node);
               else anchors.current.delete(entry.id);
@@ -217,6 +220,7 @@ function MessageRow({
   onShare,
   onCopy,
   isLast,
+  hasPendingApproval = false,
   registerNode,
 }: {
   entry: MessageOut;
@@ -229,6 +233,7 @@ function MessageRow({
   onShare: (entry: MessageOut) => void;
   onCopy: (text: string) => void;
   isLast: boolean;
+  hasPendingApproval?: boolean;
   registerNode: (node: HTMLElement | null) => void;
 }) {
   const isUser = entry.role === "user";
@@ -241,19 +246,21 @@ function MessageRow({
     !entry.id.startsWith("stream-");
 
   if (isUser) {
-    // 交接说明：不是真正的用户输入，渲染成独立的系统卡片，别当用户气泡
+    // 交接说明：不是真正的用户输入，渲染成独立的系统卡片，别当用户气泡。
+    // **默认折叠**：只有「交接 X → Y」一行，展开才看到具体 task
+    // （完整 task 往往很长，展开时会把对话撑得很难翻）。
     if (entry.handoff) {
       return (
         <div className="row row-handoff" ref={registerNode}>
-          <div className="handoff-card">
-            <div className="handoff-head">
+          <details className="handoff-card">
+            <summary className="handoff-head">
               <span className="handoff-label">交接</span>
               <code>{entry.handoff.from}</code>
               <span className="handoff-arrow">→</span>
               <code>{entry.handoff.to}</code>
-            </div>
+            </summary>
             <p className="handoff-task">{entry.text}</p>
-          </div>
+          </details>
         </div>
       );
     }
@@ -291,7 +298,7 @@ function MessageRow({
           <GuardrailHits hits={entry.guardrails ?? []} />
         )}
 
-        {entry.text.trim() !== "" && (
+        {entry.text.trim() !== "" && (entry.stop_reason !== "tool_use" || isLast) && (
           <div className="agent-actions">
             <ActionButton
               icon="copy"
@@ -340,11 +347,15 @@ function MessageRow({
               title="导出这段对话为 Markdown 文件"
               onClick={() => onShare(entry)}
             />
-            {entry.stop_reason && entry.stop_reason !== "stop" && (
-              <span className={`stop-notice ${entry.stop_reason}`}>
-                {stopNoticeText(entry.stop_reason)}
-              </span>
-            )}
+            {isLast &&
+              entry.stop_reason &&
+              entry.stop_reason !== "stop" &&
+              // 有待审批时 `tool_use` 不是异常（就是挂起等批），下面有审批卡片了
+              !(entry.stop_reason === "tool_use" && hasPendingApproval) && (
+                <span className={`stop-notice ${entry.stop_reason}`}>
+                  {stopNoticeText(entry.stop_reason)}
+                </span>
+              )}
             {/* 耗时 / 时间在**所有图标之后**，整组靠左（不推到最右） */}
             <span className="actions-divider" />
             <span className="agent-footnote">
@@ -491,17 +502,26 @@ function ProcessGroup({
                 .join(" ")}
             >
               {step.kind === "tool" ? (
-                <>
-                  {step.delegate_to && (
-                    <span className="delegate-label">委派</span>
-                  )}
-                  <code>{step.label}</code>
-                  {step.delegate_to && <code className="delegate-to">{step.delegate_to}</code>}
-                  {step.detail && (
-                    <span className="step-detail">{step.detail}</span>
-                  )}
-                  {step.is_error && <span className="step-error">失败</span>}
-                </>
+                // 委派也默认折叠：标题「委派 X → Y」，展开才看 task 参数
+                step.delegate_to ? (
+                  <details className="delegate-step">
+                    <summary className="delegate-head">
+                      <span className="delegate-label">委派</span>
+                      <code>{step.label}</code>
+                      <span className="handoff-arrow">→</span>
+                      <code className="delegate-to">{step.delegate_to}</code>
+                      {step.running && <span className="live-hint">执行中</span>}
+                      {step.is_error && <span className="step-error">失败</span>}
+                    </summary>
+                    {step.detail && <p className="delegate-task">{step.detail}</p>}
+                  </details>
+                ) : (
+                  <>
+                    <code>{step.label}</code>
+                    {step.detail && <span className="step-detail">{step.detail}</span>}
+                    {step.is_error && <span className="step-error">失败</span>}
+                  </>
+                )
               ) : (
                 <span className="step-thought">{summarize(step.label)}</span>
               )}
@@ -513,7 +533,12 @@ function ProcessGroup({
   );
 }
 
-/** 非 `stop` 结束的原因 → 一句话。刷新后看历史也要能看出来。 */
+/** 非 `stop` 结束的原因 → 一句话。刷新后看历史也要能看出来。
+ *
+ * **只在最后一条消息上展示**（调用方用 `isLast` 把关）：每条调工具的 assistant
+ * 消息，`stop_reason` 天然就是 `tool_use`（LLM 的正常返回：本轮要调工具），
+ * 不过滤的话每个中途步骤都会挂一条「停在工具调用上」的假警告（实测反馈）。
+ */
 function stopNoticeText(reason: string): string {
   if (reason === "max_steps") return "已达到最大步数，回答没有写完";
   if (reason === "refrained") return "护栏判定不该回答";

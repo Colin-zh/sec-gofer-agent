@@ -1937,17 +1937,27 @@ button:disabled {
 }
 .trace-left-head {
   display: flex; align-items: center; gap: 6px;
-  flex-wrap: wrap;                       /* 计数 + 收起按钮一行，chips 换到下一行 */
+  /* **不换行**：计数 + 收起按钮 + kind 多选必须是同一行。
+     以前是 `wrap`——窄屏时 chips 掉到第二行，收起按钮就孤零零留在第一行。 */
+  flex-wrap: nowrap;
   font-size: 11px; color: var(--text-muted);
   letter-spacing: 0.03em; margin-bottom: 8px;
+}
+/* 计数可以压缩（省略号），但不能把 chips / 按钮挤下去 */
+.trace-left-head > span:first-child {
+  flex: 0 1 auto; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* chips 跟在计数后面；`flex: 1 1 auto` 吃剩余空间，收起按钮靠 `order`
    留在最右侧（见 `.trace-left-head .tree-toggle`） */
 .kind-filter {
   flex: 1 1 auto; justify-content: flex-end;
   /* 不换行：7 个标签 + 计数 + 收起按钮必须排在同一行，收起按钮才在「最右侧」 */
-  flex-wrap: nowrap; min-width: 0; overflow: hidden;
+  flex-wrap: nowrap; min-width: 0;
+  /* 实在太窄就横向滚，而不是把收起按钮挤走 */
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
+.kind-filter::-webkit-scrollbar { display: none; }
 .trace-left-head .tree-toggle { order: 9; flex: 0 0 auto; margin-left: 4px; }
 .tree-toggle {
   display: inline-flex; align-items: center; justify-content: center;
@@ -2218,7 +2228,29 @@ button:disabled {
 }
 .handoff-head {
   display: flex; align-items: center; gap: 6px;
-  margin-bottom: 4px;
+  /* 折叠卡片的标题行：可点击 + 去掉默认三角形（自己画 caret） */
+  cursor: pointer;
+  list-style: none;
+}
+.handoff-head::-webkit-details-marker { display: none; }
+.handoff-card[open] .handoff-head { margin-bottom: 6px; }
+/* 折叠/展开图标（"交接" 二字前）：CSS 三角，展开时旋转 90° */
+.handoff-head::before,
+.delegate-head::before {
+  content: "";
+  width: 0;
+  height: 0;
+  flex: none;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform 0.15s;
+  transform-origin: 30% 50%;
+  color: var(--text-muted);
+}
+.handoff-card[open] > .handoff-head::before,
+.delegate-step[open] > .delegate-head::before {
+  transform: rotate(90deg);
 }
 .handoff-task {
   margin: 0; color: var(--text-secondary);
@@ -2240,6 +2272,22 @@ button:disabled {
 }
 .delegate-to {
   color: #4338ca; font-weight: 600;
+}
+
+/* 委派步骤默认折叠：标题行「委派 X → Y」，展开才看 task 参数 */
+.delegate-step { display: block; }
+.delegate-head {
+  display: flex; align-items: center; gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.delegate-head::-webkit-details-marker { display: none; }
+.delegate-task {
+  margin: 4px 0 0 18px;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
 }
 
 /* ── Trace session 视图 ── */
@@ -2697,7 +2745,41 @@ button:disabled {
   color: #047857;
   font-weight: 400;
 }
+/* agent 归属徽标：内置（只读）灰、我的（可改）蓝 */
+.badge.agent-mine {
+  margin-left: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 400;
+}
+.badge.agent-mine + .agent-card-badge {
+  margin-left: 6px;
+}
 .badge-quiet {
   background: #f3f4f6;
   color: #6b7280;
 }
+
+/* ── 批量审批条（一屏多个挂起操作时）──────────────────── */
+.approval-bulk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--warn);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  font-size: 12.5px;
+}
+.approval-bulk span { flex: 1; color: var(--text-secondary); }
+.approval-bulk button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.approval-bulk button.danger { color: #b91c1c; border-color: #fecaca; }
+.approval-bulk button:disabled { opacity: 0.5; cursor: default; }

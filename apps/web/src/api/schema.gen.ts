@@ -32,7 +32,7 @@ export interface paths {
         get: operations["get_agent_api_agents__agent_id__get"];
         /**
          * Put Agent
-         * @description 改声明并写回目录。
+         * @description 改声明并写回**当前用户**的目录。builtin 只读，403。
          *
          *     只改 `harness.yaml` / `instructions.md` 里那几个字段 —— 绑定关系
          *     （工具 / 技能 / handoff）不从 REST 改：那是目录结构的表达，改了要重解析。
@@ -55,9 +55,6 @@ export interface paths {
         /**
          * Diff Agent
          * @description 和另一份目录里的同名 agent 比较（`against` = 目录路径）。
-         *
-         *     `against` 走的是「另一个 harness 目录」，不是版本号 —— git 已经管版本了，
-         *     这里只要「两个目录有什么不同」。
          */
         get: operations["diff_agent_api_agents__agent_id__diff_get"];
         put?: never;
@@ -900,6 +897,11 @@ export interface components {
             name: string;
             /** Description */
             description: string;
+            /**
+             * Scope
+             * @default builtin
+             */
+            scope: string;
             /** Root */
             root: string;
             /** Tools */
@@ -940,6 +942,11 @@ export interface components {
             name: string;
             /** Description */
             description: string;
+            /**
+             * Scope
+             * @default builtin
+             */
+            scope: string;
             /** Root */
             root: string;
             /** Tools */
@@ -1054,6 +1061,12 @@ export interface components {
             name: string;
             /** Session Id */
             session_id?: string | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Memory Enabled */
+            memory_enabled?: boolean | null;
+            /** Knowledge Corpora */
+            knowledge_corpora?: string[] | null;
         };
         /** DiffOut */
         DiffOut: {
@@ -1203,6 +1216,16 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HandoffOut
+         * @description 交接说明：`{from, to}`。
+         */
+        HandoffOut: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+        };
         /** IngestBody */
         IngestBody: {
             /** Document Id */
@@ -1346,6 +1369,7 @@ export interface components {
             stop_reason: string;
             /** Duration Ms */
             duration_ms?: number | null;
+            handoff?: components["schemas"]["HandoffOut"] | null;
         };
         /** ParamOut */
         ParamOut: {
@@ -1406,6 +1430,8 @@ export interface components {
              * @default false
              */
             running: boolean;
+            /** Delegate To */
+            delegate_to?: string | null;
         };
         /**
          * ResourceOut
@@ -1463,6 +1489,11 @@ export interface components {
             max_steps?: number | null;
             /** Max Handoffs */
             max_handoffs?: number | null;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
         };
         /** ScoreBody */
         ScoreBody: {
@@ -1609,6 +1640,10 @@ export interface components {
             cost_usd: number;
             /** Running Run Id */
             running_run_id?: string | null;
+            /** Pending Steering */
+            pending_steering?: string[];
+            /** Pending Follow Ups */
+            pending_follow_ups?: string[];
         };
         /**
          * SessionSettingsBody
@@ -1927,7 +1962,9 @@ export interface operations {
     list_agents_api_agents_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1942,12 +1979,23 @@ export interface operations {
                     "application/json": components["schemas"]["AgentsOut"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_agent_api_agents__agent_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
             path: {
                 agent_id: string;
             };
@@ -1978,7 +2026,9 @@ export interface operations {
     put_agent_api_agents__agent_id__put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
             path: {
                 agent_id: string;
             };
@@ -2015,7 +2065,9 @@ export interface operations {
             query: {
                 against: string;
             };
-            header?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
             path: {
                 agent_id: string;
             };
@@ -2068,7 +2120,9 @@ export interface operations {
     list_tools_api_tools_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "x-sec-user"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -2081,6 +2135,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

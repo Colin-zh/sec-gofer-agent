@@ -23,6 +23,7 @@ import remarkGfm from "remark-gfm";
 
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { spanMatches } from "../components/trace/spanMatch";
 import { Panel } from "../components/Panel";
 import { ChatPreview } from "../components/trace/ChatPreview";
 import { JsonTree } from "../components/trace/JsonTree";
@@ -198,11 +199,7 @@ export function TracePage() {
       const byId = new Map(block.flat.map((item) => [item.span.id, item]));
       const keep = new Set<string>();
       for (const item of block.flat) {
-        if (
-          keepKind(item.span.kind) &&
-          (item.span.name.toLowerCase().includes(needle) ||
-            item.span.kind.toLowerCase().includes(needle))
-        ) {
+        if (keepKind(item.span.kind) && spanMatches(item.span, needle)) {
           keep.add(item.span.id);
           let parent = item.span.parent_id;
           while (parent) {
@@ -244,7 +241,7 @@ export function TracePage() {
           <div className="trace-filterbar">
             <input
               type="search"
-              placeholder="筛选：run id / 时间 / 正常·已修正·出错，或 span 名字 / kind"
+              placeholder="筛选：run id / 时间 / 状态，或 span 名字 / kind / **内容**（工具参数、结果、模型输入输出）"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

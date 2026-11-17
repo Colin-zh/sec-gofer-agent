@@ -190,10 +190,10 @@ export function ToolsPage() {
           {agentsError && <p className="panel-error">{agentsError}</p>}
           {agents.length === 0 && !agentsError && (
             <p className="panel-hint">
-              还没有 agent。在 <code>SEC_WORKSPACE/agents/</code>{" "}
+              还没有自己的 agent。在 <code>SEC_WORKSPACE/{"{user_id}"}/</code>{" "}
               下放一个目录（含
               <code>harness.yaml</code> + <code>instructions.md</code>
-              ）就会出现在这里。
+              ）就会出现在这里；SDK 内置的会始终列出。
             </p>
           )}
           <div className="card-grid">
@@ -224,6 +224,12 @@ export function ToolsPage() {
                 <article key={agent.id} className="card">
                   <h3>
                     {agent.name}
+                    <span
+                      className={`badge ${agent.scope === "user" ? "agent-mine" : ""}`}
+                      title={agent.scope === "user" ? "你自己的 agent（可改）" : "SDK 内置（只读）"}
+                    >
+                      {agent.scope === "user" ? "我的" : "内置"}
+                    </span>
                     {agent.as_subagent && (
                       <span
                         className="badge agent-card-badge"

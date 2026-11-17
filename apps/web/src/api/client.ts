@@ -157,6 +157,19 @@ export const api = {
       method: "POST",
     }),
 
+  /** 一次性批准/拒绝全部挂起的工具（一条 assistant 里多把破坏性工具时用）。 */
+  approveAll: (sessionId: string) =>
+    request<RunStarted>(`/sessions/${sessionId}/approvals/approve-all`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  denyAll: (sessionId: string) =>
+    request<RunStarted>(`/sessions/${sessionId}/approvals/deny-all`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
   // ── 反馈 ──
   putFeedback: (
     sessionId: string,

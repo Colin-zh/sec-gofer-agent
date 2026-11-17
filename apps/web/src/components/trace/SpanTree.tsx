@@ -12,6 +12,7 @@
 import { useMemo } from "react";
 
 import { formatMs, type FlatSpan } from "./SpanWaterfall";
+import { spanMatches } from "./spanMatch";
 
 const KIND_ICON: Record<string, string> = {
   run: "▣",
@@ -113,10 +114,8 @@ export function SpanTree({
               // 分支（全局轴），它的条会铺满 100%，而它实际只占主 run 的一小段
               // （实测：subagent 的 run span 全 100%）。
               const isRun = node.kind === "run" && node.parent_id === null;
-              const hit =
-                needle.length > 0 &&
-                (node.name.toLowerCase().includes(needle) ||
-                  node.kind.toLowerCase().includes(needle));
+              // 命中判定（高亮）：名字 / kind / **内容**（工具参数与结果、模型输入输出……）
+              const hit = needle.length > 0 && spanMatches(node, needle);
               // run 行的第二行：状态 + 指标（类似 tool 的 `args · result`）
               const subline = isRun ? block.metrics : attrHint(node.attrs);
               return (

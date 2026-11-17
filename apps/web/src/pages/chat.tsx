@@ -503,6 +503,25 @@ export function ChatPage() {
     [sessionId],
   );
 
+  /** 一次性处理全部挂起（一条 assistant 里多把破坏性工具时避免逐个点）。 */
+  const approveAll = useCallback(async () => {
+    setBusy(true);
+    try {
+      await api.approveAll(sessionId);
+    } finally {
+      setBusy(false);
+    }
+  }, [sessionId]);
+
+  const denyAll = useCallback(async () => {
+    setBusy(true);
+    try {
+      await api.denyAll(sessionId);
+    } finally {
+      setBusy(false);
+    }
+  }, [sessionId]);
+
   /**
    * **「停止」只在「正在跑 且 输入框为空」时出现**（desktop 的 `_update_send_button`）。
    *
@@ -632,6 +651,7 @@ export function ChatPage() {
         onRetry={(entryId) => void retry(entryId)}
         onShare={share}
         onCopy={(text) => void doCopy(text)}
+        hasPendingApproval={state.pending.length > 0}
       />
 
       {/* 当前在干什么：**固定**在输入框上方。
@@ -639,6 +659,25 @@ export function ChatPage() {
       <RunStatus memory={state.memory} streaming={state.streaming} />
 
       <QueueBar items={state.queued} />
+
+      {state.pending.length > 1 && (
+        <div className="approval-bulk">
+          <span>
+            {state.pending.length} 个操作等待审批
+          </span>
+          <button type="button" disabled={busy} onClick={() => void approveAll()}>
+            全部批准
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => void denyAll()}
+          >
+            全部拒绝
+          </button>
+        </div>
+      )}
 
       {state.pending.map((pending) => (
         <ApprovalCard
