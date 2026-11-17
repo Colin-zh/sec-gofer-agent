@@ -108,7 +108,7 @@ export function MemoryPage() {
               <span className="spacer" />
               <time>{new Date(item.updated_at * 1000).toLocaleString()}</time>
               <IconButton
-                icon="stop"
+                icon="delete"
                 title="删除这条记忆"
                 size={14}
                 onClick={async () => {
