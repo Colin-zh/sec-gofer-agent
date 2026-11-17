@@ -1,0 +1,27 @@
+# ─────────────────────────────────────────────────────────────
+# orchestrator：任务编排者（纯协调：只委派 + 交接，自己不动手）
+#
+# 目录设计见 docs/notes/SecGoferAgent/harness/builtin_agents.md
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: orchestrator
+name: orchestrator
+description: 拆解任务、并行委派调研/分析、汇总后交接给 coder
+instructions: instructions.md
+runtime: runtime.yaml
+
+# 委派（as_tool）：控制权留在 orchestrator，子 agent 干完返回结果。
+# 目标是只读的 → 父能并行 fan-out。
+tools:
+  - ref: agent:researcher
+    alias: researcher
+    description: 需要查资料、读文档、调研背景时调用（只读，可并行）
+  - ref: agent:data-analyst
+    alias: data-analyst
+    description: 需要数据分析、统计、跑脚本时调用
+
+# 交接（handoff）：汇总出明确任务后，把控制权交给 coder
+handoffs:
+  - target: coder
+    alias: coder
+    description: 调研/分析已汇总成明确编码任务，转给 coder 写代码

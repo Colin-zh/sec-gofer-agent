@@ -1,0 +1,20 @@
+# ─────────────────────────────────────────────────────────────
+# triage：任务分流台（判断类型 → 交接给对应专家）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: triage
+name: triage
+description: 分流：判断任务类型，交接给对应专家
+instructions: instructions.md
+runtime: runtime.yaml
+
+handoffs:
+  - target: coder
+    alias: coder
+    description: 编码/开发类任务（写代码、修 bug、加功能、重构）
+  - target: data-analyst
+    alias: data-analyst
+    description: 数据类任务（分析、统计、报表、数据清洗）
+  - target: test-ops
+    alias: test-ops
+    description: 测试/运维类任务（跑测试、部署、环境排障、CI）

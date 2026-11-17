@@ -1,0 +1,32 @@
+# ─────────────────────────────────────────────────────────────
+# data-analyst：数据分析员（跑脚本统计、解读结果）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: data-analyst
+name: data-analyst
+description: 数据分析：跑脚本、统计、解读结果
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+  - ref: builtin:bash
+    alias: bash
+  # 本地工具：实现随 agent 走（tools/calc.py），load 期加载
+  - ref: local:calc.py:calc
+
+# 技能（渐进式披露：元数据进 prompt，正文按需 load_skill）
+skills:
+  - dir: skills
+
+# 可被 orchestrator 委派；有 bash（写权限）→ 不能并行
+as_subagent:
+  read_only: false
+  max_turns: 8

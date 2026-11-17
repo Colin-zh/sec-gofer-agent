@@ -1,0 +1,4 @@
+# 纯协调者：零内置工具（只委派 + 交接）
+read_only: true
+max_steps: 20      # 拆解 + 多轮委派 + 汇总
+max_handoffs: 1    # 只交接一次（给 coder）

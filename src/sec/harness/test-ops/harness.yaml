@@ -1,0 +1,29 @@
+# ─────────────────────────────────────────────────────────────
+# test-ops：测试 + 运维（跑测试、部署、排障）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: test-ops
+name: test-ops
+description: 测试 + 运维：跑测试、部署、排障
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+  - ref: builtin:bash
+    alias: bash
+  - ref: builtin:write
+    alias: write
+  - ref: builtin:edit
+    alias: edit
+
+# 技能（渐进式披露）
+skills:
+  - dir: skills

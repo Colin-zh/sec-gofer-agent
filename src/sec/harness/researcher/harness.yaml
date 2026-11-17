@@ -1,0 +1,28 @@
+# ─────────────────────────────────────────────────────────────
+# researcher：只读调研员（查资料、读代码/文档）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: researcher
+name: researcher
+description: 只读调研：查资料、读代码/文档、梳理背景
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+
+# 技能（渐进式披露）
+skills:
+  - dir: skills
+
+# 可被 orchestrator 用 ref: agent: 委派；只读 → 父可并行
+as_subagent:
+  read_only: true
+  max_turns: 6

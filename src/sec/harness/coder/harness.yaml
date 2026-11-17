@@ -1,0 +1,34 @@
+# ─────────────────────────────────────────────────────────────
+# coder：程序员（按明确任务写代码）
+# ─────────────────────────────────────────────────────────────
+schema_version: 1
+id: coder
+name: coder
+description: 写代码：按明确任务实现功能，写完交接审查
+instructions: instructions.md
+runtime: runtime.yaml
+
+tools:
+  - ref: builtin:read
+    alias: read
+  - ref: builtin:grep
+    alias: grep
+  - ref: builtin:ls
+    alias: ls
+  - ref: builtin:find
+    alias: find
+  - ref: builtin:bash
+    alias: bash
+  - ref: builtin:write
+    alias: write
+  - ref: builtin:edit
+    alias: edit
+
+# 技能（渐进式披露）
+skills:
+  - dir: skills
+
+handoffs:
+  - target: code-reviewer
+    alias: code-reviewer
+    description: 代码写完并自测通过，转给 code-reviewer 审查

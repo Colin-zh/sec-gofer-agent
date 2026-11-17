@@ -2,4 +2,4 @@ read_only: false     # 需要 write / edit / bash
 # 读代码 + 改 + 验证经常要十几步；8 步实测会在还没改完时就撞上限
 # （`max_steps` 退出时模型停在 tool_use，用户看到的就是「突然不说话了」）
 max_steps: 24
-max_handoffs: 0      # 不再转交
+max_handoffs: 1      # 修完转 test-ops 跑测试/部署

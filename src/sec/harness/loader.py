@@ -19,6 +19,7 @@ harness/code-reviewer/
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -189,6 +190,48 @@ def _split_ref(raw: str, *, where: Path) -> ResourceRef:
     return ResourceRef(namespace=namespace, resource_id=resource_id)
 
 
+def _load_local_tool(directory: Path, target: str) -> Tool:
+    """加载 agent 目录下 `tools/` 里的本地工具（`local:` namespace）。
+
+    `target` 形如 `calc.py:calc`（文件:属性名）或 `calc.py`（属性名默认文件 stem）。
+    用 `spec_from_file_location` 从文件加载模块，**不碰 sys.path**（避免跨 agent 污染），
+    合成唯一模块名 `sec.harness._local.<agent>.<file>`。
+
+    **信任边界**：`exec_module` 会跑模块顶层代码（load 期执行）。假设 agent 作者 =
+    可信主体（决策 A），多租户沙箱另议。
+    """
+    file_name, _, qualname = target.partition(":")
+    if not file_name:
+        raise HarnessError(f"{directory}/harness.yaml: local ref must be 'file[:qualname]'")
+    if not file_name.endswith(".py"):
+        file_name = f"{file_name}.py"
+    qualname = qualname or file_name[:-3]  # 默认 = 文件 stem
+    tool_path = directory / "tools" / file_name
+    if not tool_path.is_file():
+        raise HarnessError(f"missing local tool file {tool_path}")
+
+    module_name = f"sec.harness._local.{directory.name}.{file_name[:-3]}"
+    spec = importlib.util.spec_from_file_location(module_name, tool_path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"cannot load local tool {tool_path}")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # noqa: BLE001 — 工具代码报错要转成 HarnessError
+        raise HarnessError(f"error executing local tool {tool_path}: {exc}") from exc
+
+    obj: Any = module
+    for part in qualname.split("."):
+        obj = getattr(obj, part, None)
+        if obj is None:
+            raise HarnessError(f"{tool_path} has no attribute {qualname!r}")
+    if not isinstance(obj, Tool):
+        raise HarnessError(
+            f"{target!r} resolves to {type(obj).__name__}, not a Tool; decorate it with @tool"
+        )
+    return obj
+
+
 def _read_spec(
     directory: Path,
     resolver: ToolResolver,
@@ -226,8 +269,17 @@ def _read_spec(
         if not isinstance(item, dict) or "ref" not in item:
             raise HarnessError(f"{directory}/harness.yaml: tools[{index}] must have 'ref'")
         ref = _split_ref(str(item["ref"]), where=directory / "harness.yaml")
-        alias = str(item.get("alias") or ref.resource_id)
         raw_desc = item.get("description")
+        # 默认别名：取 resource_id 最后一段（`local:calc.py:calc` → `calc`、
+        # `python:host:calc` → `calc`）；builtin/agent 的 resource_id 无冒号，直接用。
+        # 但 `local:` 要先加载文件才知道工具真名，所以先解析再定别名（只加载一次）。
+        if ref.namespace == "local":
+            tool = _load_local_tool(directory, ref.resource_id)
+            default_alias = tool.spec.name
+        else:
+            tool = None
+            default_alias = ref.resource_id.rsplit(":", 1)[-1]
+        alias = str(item.get("alias") or default_alias)
         tool_bindings.append(
             ToolBinding(
                 binding_id=f"tool-{alias}",
@@ -254,7 +306,8 @@ def _read_spec(
                     f"(allowed: {sorted(_READ_ONLY_BUILTINS)})"
                 )
             continue
-        tool = resolver.resolve(ref)
+        if tool is None:
+            tool = resolver.resolve(ref)
         extra_tools.append(tool if alias == tool.spec.name else _renamed(tool, alias))
 
     # ── 技能 ──

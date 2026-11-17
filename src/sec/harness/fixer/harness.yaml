@@ -24,4 +24,8 @@ tools:
   - ref: builtin:find
     alias: find
 
-# 没有 handoffs：修完就结束，不再转交（避免 A→B→A 的回环）
+# 交接：修完转 test-ops 跑测试/部署（线性接力，不回环）
+handoffs:
+  - target: test-ops
+    alias: test-ops
+    description: 修复完成，转给 test-ops 跑测试和部署
