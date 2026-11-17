@@ -231,7 +231,7 @@ class EvalConfig:
     perturbation: Perturbation = field(default_factory=Perturbation)
     samples: int = 1                   # N 次采样（阶段 3 才需要 > 1）
     confidence: float = 0.95
-    thresholds: dict[str, float] = field(default_factory=dict)
+    thresholds: dict[str, float] = field(default_factory=dict)  # 由 evaluate(eval_config=…) 注入生效
     subset_seed: int | None = None     # 固定子集采样，防过拟合
 
     def variant(self, **kw) -> "EvalConfig":
@@ -407,3 +407,11 @@ def dominates(a: CostProfile, b: CostProfile) -> bool:
 - [[evaluation/评估总览]]
 - [[agent/definition]]（`RuntimePolicy` 缺口）
 - [[guardrails/policy]]（为什么 `guardrails` 永久 pinned）
+
+**`thresholds` 怎么生效**：`evaluate(..., eval_config=cfg)` 把它传给 `_score()`，
+对每个结果做 `dataclasses.replace(threshold=…, threshold_explicit=True)`。
+是**覆盖结果**而不是改指标实例——指标对象在 `asyncio.gather` 里是共享的，
+改实例会让一条样本的阈值串到另一条。
+
+没配阈值的指标在报告里算「未判」（`EvaluationReport.unjudged`），
+它的 `passed` 仍按默认 0.5 机械计算，但**不该被读成权威结论**。

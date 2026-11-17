@@ -14,7 +14,12 @@ import types
 import typing as t
 from typing import Literal
 
-from sec.evaluation.metrics.result import Diagnosis, MetricResult, Status
+from sec.evaluation.metrics.result import (
+    DEFAULT_THRESHOLD,
+    Diagnosis,
+    MetricResult,
+    Status,
+)
 
 if t.TYPE_CHECKING:
     from collections.abc import Mapping
@@ -32,7 +37,7 @@ class Metric:
     """
 
     name: str
-    threshold: float = 0.5
+    threshold: float = DEFAULT_THRESHOLD
     lower_is_better: bool = False
     sample_type: Literal["single", "multi"] | None = None
     """样本类型约束（`None` = 不限）。
@@ -147,5 +152,7 @@ class Metric:
             diagnosis=diagnosis,
             threshold=self.threshold,
             lower_is_better=self.lower_is_better,
+            # 阈值是人配的还是默认 0.5？报告靠它区分「判过」与「未判」。
+            threshold_explicit=self.threshold != DEFAULT_THRESHOLD,
             traces=traces,
         )

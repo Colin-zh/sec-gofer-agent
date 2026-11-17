@@ -27,11 +27,21 @@ class CaseEvaluation:
 
     @property
     def passed(self) -> bool:
-        """**所有 scored 指标都过**才算过（skipped 不计入失败）。"""
+        """**所有 scored 指标都过**才算过（skipped 不计入失败）。
+
+        注意：这里看的是 `passed`（对生效阈值的机械比较），为了不破坏自愈循环
+        （`runner.run_sample` 用 `partial.passed` 决定要不要再纠正一次）。
+        「算不算已判定」看 `judged`。
+        """
         if self.error is not None:
             return False
         scored = [m for m in self.metrics if m.status == "scored"]
         return all(m.passed for m in scored)
+
+    @property
+    def judged(self) -> bool:
+        """至少有一个指标是「人配了阈值」的（否则这条结论不具备判定资格）。"""
+        return any(m.judged for m in self.metrics)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +63,27 @@ class EvaluationReport:
     @property
     def pass_rate(self) -> float:
         return self.passed / self.total if self.total else 0.0
+
+    @property
+    def unjudged(self) -> tuple[str, ...]:
+        """**没配阈值**的指标（结果仍按默认 0.5 算了 `passed`，但不算「已判定」）。
+
+        ragas 故意不设 threshold，因为它只测量。sec 需要闸门，但把「未判」显式列出来：
+        一个全部指标都没配阈值的 `pass_rate` 没有解释力，不该被读成“质量合格”。
+        """
+        names = {
+            m.metric
+            for r in self.results
+            for m in r.metrics
+            if m.status == "scored" and not m.threshold_explicit
+        }
+        return tuple(sorted(names))
+
+    @property
+    def judged_metrics(self) -> tuple[str, ...]:
+        """已配阈值的指标名（与人配的阈值或指标自带非默认阈值）。"""
+        names = {m.metric for r in self.results for m in r.metrics if m.judged}
+        return tuple(sorted(names))
 
     @property
     def score_by_metric(self) -> dict[str, float]:
@@ -120,6 +151,10 @@ class EvaluationReport:
                 if m.metric == name and m.status == "scored" and not m.passed
             )
             lines.append(f"{name:<{width}}   {scores[name]:>6.2f}  {min(values):>6.2f}  {fails:>4}")
+
+        if self.unjudged:
+            lines.append("")
+            lines.append(f"未判指标（未配阈值，passed 仅供参考）: {', '.join(self.unjudged)}")
 
         if self.failures:
             lines.append("")

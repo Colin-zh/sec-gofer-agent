@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from sec.evaluation.bounds import EvalConfig
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.remedy import Correction, Remedy
@@ -65,6 +66,7 @@ async def run_sample(
     remedies: Sequence[Remedy] = (),
     max_attempts: int = 1,
     timeout_per_metric: float | None = None,
+    eval_config: EvalConfig | None = None,
 ) -> SampleRun:
     """跑**一个**样本，返回填好的 `SampleRun`。
 
@@ -84,6 +86,7 @@ async def run_sample(
     # 配置错就在入口炸（漏列 / 列名拼错 / 样本类型错配），
     # 不要让它变成一条 status="error" 的指标结果。
     validate_metrics((sample,), metrics)
+    thresholds = dict(eval_config.thresholds) if eval_config is not None else {}
 
     bus = EventBus()
     retrieved: list[str] = []
@@ -126,6 +129,7 @@ async def run_sample(
             error=run.error,
             output=run.sample.response or "",
             timeout_per_metric=timeout_per_metric,
+            thresholds=thresholds,
         )
         if partial.passed:
             break
@@ -163,6 +167,7 @@ async def evaluate(
     max_concurrency: int = 4,
     on_case: Callable[[CaseEvaluation], None] | None = None,
     timeout_per_metric: float | None = None,
+    eval_config: EvalConfig | None = None,
 ) -> EvaluationReport:
     """并发跑完整数据集并打分。
 
@@ -181,6 +186,7 @@ async def evaluate(
         raise ValueError("max_concurrency must be >= 1")
 
     validate_metrics(dataset.samples, metrics)
+    thresholds = dict(eval_config.thresholds) if eval_config is not None else {}
 
     semaphore = asyncio.Semaphore(max_concurrency)
     started = time.monotonic()
@@ -205,6 +211,7 @@ async def evaluate(
                     tokens=_tokens(run),
                     duration_ms=run.duration_ms,
                     timeout_per_metric=timeout_per_metric,
+                    thresholds=thresholds,
                 )
             else:  # MultiTurnSample：预录会话，直接打分
                 evaluation = await _score(
@@ -213,6 +220,7 @@ async def evaluate(
                     case_id=str(index),
                     output="",
                     timeout_per_metric=timeout_per_metric,
+                    thresholds=thresholds,
                 )
             if on_case is not None:
                 on_case(evaluation)
@@ -236,13 +244,17 @@ async def _score(
     tokens: int = 0,
     duration_ms: float = 0.0,
     timeout_per_metric: float | None = None,
+    thresholds: Mapping[str, float] | None = None,
 ) -> CaseEvaluation:
     """跑全部指标；**指标本身失败不中断**（返回 `status="error"` + reason）。"""
     outcomes: list[MetricResult] = []
+    overrides = thresholds or {}
     for metric in metrics:
         cols = {c: columns.get(c) for c in metric.required_columns()}
         try:
-            outcomes.append(await _ascore(metric, cols, timeout_per_metric))
+            outcomes.append(
+                _with_threshold(await _ascore(metric, cols, timeout_per_metric), overrides)
+            )
         except TimeoutError:
             outcomes.append(
                 MetricResult(
@@ -271,6 +283,18 @@ async def _score(
         tokens=tokens,
         duration_ms=duration_ms,
     )
+
+
+def _with_threshold(result: MetricResult, overrides: Mapping[str, float]) -> MetricResult:
+    """把人配的阈值套到结果上（`EvalConfig.thresholds` 生效点）。
+
+    用 `dataclasses.replace` 而不是改指标实例：指标对象在并发里是共享的，
+    改实例会串味（一条样本的阈值覆盖另一条）。
+    """
+    override = overrides.get(result.metric)
+    if override is None:
+        return result
+    return replace(result, threshold=override, threshold_explicit=True)
 
 
 async def _ascore(

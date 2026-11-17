@@ -1,9 +1,23 @@
 """MetricResult + Diagnosis：对齐 ragas value/reason/traces + sec 扩展。
 
 - `value` / `reason` / `traces`：对齐 ragas `MetricResult`
-- `metric` / `status` / `diagnosis` / `threshold`：sec 扩展
+- `metric` / `status` / `diagnosis` / `threshold` / `judged`：sec 扩展
 
-设计文档：docs/notes/SecGoferAgent/evaluation/指标清单.md
+ragas 故意不给 `MetricResult` 加 threshold（它是纯测量库）。sec 需要闸门——
+自愈循环与 CI 卡口都问「过没过」——所以保留，但**把「未配阈值」显式标出来**：
+
+| 字段 | 含义 |
+| --- | --- |
+| `threshold` | 生效的阈值（未配时是默认 0.5） |
+| `threshold_explicit` | 这个阈值是不是**人配的** |
+| `judged` | `status="scored"` 且阈值是人配的 |
+| `passed` | 对**生效阈值**的机械比较 |
+
+`passed` 与 `judged` 分开：`remedy` / 自愈循环靠 `passed` 决定「要不要纠正」，
+而报告靠 `judged` 回答「这个结论到底算不算判过」。没配阈值时 `passed` 仍可算
+（比如默认 0.5），但它**不该被读成权威结论**。
+
+设计文档：docs/notes/SecGoferAgent/evaluation/report.md
 """
 
 from __future__ import annotations
@@ -11,7 +25,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-__all__ = ["Diagnosis", "MetricResult"]
+DEFAULT_THRESHOLD: float = 0.5
+"""未配阈值时的回退值。**不代表推荐值**——生产必须显式配。"""
+
+__all__ = ["DEFAULT_THRESHOLD", "Diagnosis", "MetricResult"]
 
 Status = Literal["scored", "skipped", "error"]
 
@@ -47,12 +64,20 @@ class MetricResult:
     traces: dict[str, Any] = field(default_factory=dict)
     status: Status = "scored"
     diagnosis: Diagnosis | None = None
-    threshold: float = 0.5
+    threshold: float = DEFAULT_THRESHOLD
     lower_is_better: bool = False
     """`True` 时 `value <= threshold` 算通过（如 `NoiseSensitivity`，越低越好）。"""
+    threshold_explicit: bool = False
+    """`threshold` 是否由人配置（指标构造参数或 `EvalConfig.thresholds`）。"""
+
+    @property
+    def judged(self) -> bool:
+        """这条结果能不能当「判过了」用（要求：有分且阈值是人配的）。"""
+        return self.status == "scored" and self.threshold_explicit
 
     @property
     def passed(self) -> bool:
+        """对**生效阈值**的机械比较（默认 0.5 也算，故不等于「已判定」）。"""
         if self.status != "scored":
             return False
         if self.lower_is_better:

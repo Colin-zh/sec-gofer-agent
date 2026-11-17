@@ -218,6 +218,32 @@ def judge(a: Harness, b: Harness, *, bounds: HarnessBounds) -> DiffVerdict:
 | 132 | `class ReportDiff` | 两版报告的差异。 |
 | 168 | `def diff` | 比较两份报告（只看两版都有的指标）。 |
 
+## 通过 vs 已判定（`passed` / `judged`）
+
+ragas 的 `MetricResult` 只有 `value` / `reason` / `traces`——它是纯测量库，pass/fail
+留给用户。sec 需要闸门（`Remedy` 自愈、CI 卡口），所以保留阈值，但**把「未配阈值」
+显式标出来**，避免 `pass_rate` 被读成「质量合格」。
+
+| 字段 | 含义 |
+| --- | --- |
+| `MetricResult.threshold` | 生效的阈值（未配时是 `DEFAULT_THRESHOLD = 0.5`） |
+| `MetricResult.threshold_explicit` | 这个阈值是不是人配的 |
+| `MetricResult.judged` | `status="scored"` 且阈值是人配的 |
+| `MetricResult.passed` | 对**生效阈值**的机械比较（默认 0.5 也会算） |
+| `CaseEvaluation.judged` | 至少一个指标已判定 |
+| `EvaluationReport.unjudged` | 没配阈值的指标名（`render()` 会单独列一行） |
+
+**为什么两个概念都要**：`passed` 不能改语义——`runner.run_sample` 的自愈循环和
+`Remedy` 都用它对**所有**指标下判断；而「这个结论算不算判过」必须能区分出来。
+
+阈值来源有两条，都会让 `threshold_explicit=True`：
+
+1. `EvalConfig.thresholds = {"faithfulness": 0.8}` → `evaluate(eval_config=…)` 注入
+   （用 `dataclasses.replace` 覆盖结果，**不改共享的指标实例**——并发会串味）
+2. 指标自带非默认阈值（`ExactMatch` = 1.0、`Faithfulness` = 0.8），视为有人想过
+
+显式写 `threshold=0.5` 与不写等价（都算未配）——0.5 就是那个「没依据的占位值」。
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）
