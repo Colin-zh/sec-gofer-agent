@@ -379,4 +379,4 @@ async with span(f"agent:{agent.name}", kind="tool", subagent=agent.name, task=ta
 | 交接执行（中断 + 重入） | `src/sec/runtime/handoff.py`、`src/sec/runtime/runner.py` |
 | yaml 加载 / 解析 `ref: agent:` | `src/sec/harness/loader.py` |
 | 定义 diff（`bindings.handoffs` 已在比对里） | `src/sec/harness/diff.py` |
-| 四种模式的可运行案例 | `examples/11_multi_agent_patterns.py` |
+| 四种模式的可运行案例 | `tutorial/demos/11_multi_agent_patterns.py` |

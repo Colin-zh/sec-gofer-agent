@@ -131,6 +131,25 @@ cost_usd / errors / warns / status` 列。`flush()` 写库时顺带从 span 树�
 `ensure_tables()` 里跑一次幂等的 `_backfill_aggregates()`，给老数据补算聚合，
 顺带把 0 时长的老 trace 用 spans 的最晚结束时间重算 `duration_ms` / `ended_at`。
 
+### ⑥ `trace_spans` 主键就是 `span_id`，所以**同一批 span 不能写两次**
+
+`_write` 先按 `trace_id` 删旧 span，然后 `INSERT`（主键 = `span.span_id`）。
+如果一个 span 已经被**另一个 trace_id** 写过，再插一次就撞主键：
+
+```
+asyncpg.exceptions.UniqueViolationError: duplicate key value violates unique constraint "trace_spans_pkey"
+```
+
+而 `_write` 是**一个事务**——撞主键会让整条新 trace 一起回滚，表现为
+「后面的 run 全都没有 trace」（实测：一个会话只看得见第一条）。
+
+**币在哪里**：`TraceRecorder` 挂在**会话级常驻 bus** 上（`runs.bus_for` 按 session 缓存），
+而 `as_tool` 子 run 是**独立 `session_id`** 的 state，**不随主 run 的 `agent_start` 重置**。
+于是第 2 轮的 `freeze_all()` 把第 1 轮已落库的子 run 也一并交了出来。
+
+**修复**：`flush()` 写完就调 `recorder.forget(roots.keys())` 丢弃这些 run 的状态。
+回归测试：`apps/server/tests/test_trace_store.py::test_second_run_with_subagent_does_not_collide`。
+
 ## 与 SDK `TraceRecorder` 的关系
 
 | | SDK `TraceRecorder` | server `TraceStore` |

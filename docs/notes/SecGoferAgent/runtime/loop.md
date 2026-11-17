@@ -132,6 +132,25 @@ step = 一次「模型调用 → 工具执行」
 **为什么必须补**：provider 下次请求会校验「每个 `tool_calls` 都有对应 `tool` 消息」，
 缺一条就 400。**这是中断后 session 报废的根因**。
 
+### 决策 3b：`waiting_input` 必须立即结束 run，**不能吃 follow-up**
+
+工具挂起等审批时，loop 的 `end_reason` 是 `waiting_input`。此时如果像正常收尾那样
+去吃 `follow_ups` / `user_messages` 并开新 turn，就会把一条 **user 消息插到
+`assistant(tool_calls)` 与它的 `tool_result` 之间**：
+
+```
+assistant [tool_calls: write]
+user      [followup 文本]        ← 插进来了
+tool_result [write 的结果]       ← 被排到 user 后面
+```
+
+下轮请求 provider 直接 400：
+`an assistant message with 'tool_calls' must be followed by tool messages`。
+
+所以 `waiting_input` 和 `refrained` / `handoff` 一样，**立即 break 外层循环**；
+排队的 follow-up 由 server 侧跨挂起保留（run 级 mailbox 一死就丢了，见
+`runs._suspended_mail`）。
+
 ### 决策 4：工具并发执行，按序回填
 
 `_dispatch_tools` 用 `asyncio.gather` 并发跑同一批 `tool_use`，但**结果严格按原顺序**

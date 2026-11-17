@@ -233,6 +233,25 @@ as_tool 子 run 是**独立 session**，但子 run 命中审批（`ask` 挂起�
 | --- | --- | --- |
 | 44 | `def as_tool` | 把一个 `Agent` 包成 `Tool`。 |
 
+## 子 run 的会话归属（`parent_session_id`）
+
+`as_tool` 的子 run 不只是「另一个 session」——它还**记着父会话**：
+
+| 字段 | 含义 |
+| --- | --- |
+| `SessionSnapshot.parent_session_id` | 子会话 → 父会话 id；普通会话为 `NULL` |
+
+为什么需要它：
+
+1. **会话列表去噪**：子 run 是委派的内部实现，不该出现在用户的对话列表里。
+   `list_sessions()` 默认 `include_subruns=False`（过滤 `parent_session_id IS NOT NULL`）；
+   删用户时传 `include_subruns=True`，否则会留下孤儿。
+2. **可追溯**：知道一段子 run 属于哪次对话，排查「这次委派到底干了什么」时能对上。
+
+注意：子 run **没有独立的 trace**。整棵 run 树（主 + 子）落成一条 trace，
+子 run 以嵌套 `run` span 的形式在里面，委托 span 上的 `attrs.sub_session`
+指向子会话 id（前端瀑布图靠**时间区间**把子 run 挂回父的 `agent:*` 条下）。
+
 ## 相关
 
 - [[runtime/handoff]]（控制权转移，本质相反）

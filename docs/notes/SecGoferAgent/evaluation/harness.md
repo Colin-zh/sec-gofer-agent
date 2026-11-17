@@ -145,8 +145,8 @@ result = await run(
 跑完整演示（不需要 API key 的部分）：
 
 ```bash
-uv run python examples/10_harness.py          # 只打印结构
-uv run python examples/10_harness.py --run    # 真实跑一轮（需要 .env）
+uv run python tutorial/demos/10_harness.py          # 只打印结构
+uv run python tutorial/demos/10_harness.py --run    # 真实跑一轮（需要 .env）
 ```
 
 **加载规则（`loader.py` 强制）**：
@@ -167,17 +167,14 @@ uv run python examples/10_harness.py --run    # 真实跑一轮（需要 .env）
 
 ```text
 harnesses/code-reviewer/
-├── harness.yaml            # id / schema_version / name / description
-├── instructions.md         # system prompt          ← mutable
-├── runtime.yaml            # max_steps / max_handoffs / compaction ← 阶段 2
-├── policy.yaml             # memory use policy      ← pinned
-├── tools/
-│   ├── fs.read.yaml        # ResourceRef + description 覆写 ← mutable
-│   └── shell.bash.yaml
-├── skills/
-│   └── sql-tuning/
-│       └── SKILL.md        # 渐进式披露的技能正文     ← mutable
-└── handoffs.yaml           # 目标 alias 列表         ← mutable
+├── harness.yaml            # schema_version / id / name / description / tools / skills / handoffs
+├── instructions.md         # system prompt（harness.yaml 的 instructions: 引用）
+├── runtime.yaml            # read_only / max_steps / max_handoffs（runtime: 引用）
+├── tools/                  # 可选：本地工具实现（tools: 里用 local: 引用）
+│   └── calc.py             # @tool 装饰的函数 → 模块级 Tool
+└── skills/
+    └── sast-review/
+        └── SKILL.md        # 渐进式披露的技能正文
 ```
 
 `harness.yaml` 的最小内容：
@@ -189,15 +186,14 @@ name: code-reviewer
 description: 审查代码质量与安全问题的专家
 instructions: instructions.md          # 相对路径，正文在独立文件
 runtime: runtime.yaml
-policy: policy.yaml
 tools:
-  - ref: fs.read
+  - ref: builtin:read
     alias: read                         # 可覆写模型可见名
-  - ref: shell.bash
+  - ref: local:calc.py:calc             # agent 本地工具（tools/calc.py）
 skills:
-  - dir: skills/sql-tuning
+  - dir: skills
 handoffs:
-  - target: security-reviewer           # 只能是 host 已注册的 agent
+  - target: fixer                       # 只能引用同一 root 下的 agent
 ```
 
 **为什么 `instructions` 是独立文件而不是 YAML 里的字符串**：
@@ -207,7 +203,38 @@ handoffs:
 | 内联进 `harness.yaml` | 多行字符串 diff 噪音大；RSI 改动难读 |
 | **独立 `instructions.md`** | 纯文本 diff；可以贴进 PR review；编辑器语法友好 |
 
-**资源引用的落盘形式**：`tools/*.yaml` 只声明 `ResourceRef`（`fs.read` / `mcp:github__issue`），**不落盘实现代码**。工具实现属于 SDK 或宿主，Harness 只「选」不「写」——这是 [[evaluation/bounds]] 里 `pinned` 的直接来源。
+**资源引用的落盘形式**：`harness.yaml` 的 `tools:` 列表只声明 `ResourceRef`（`builtin:read` /
+`python:host:calc` / `mcp:github__issue` / `local:calc.py:calc`）。**除 `local:` 外不落盘实现
+代码**——内置/宿主工具 Harness 只「选」不「写」。`local:` 是唯一例外：实现随 agent 目录走
+（见下），这是 [[evaluation/bounds]] 里 `pinned` 的直接来源。
+
+## agent 本地工具（`local:` namespace）
+
+Agent 目录可以自带工具实现（`tools/` + `local:` 引用），用于：
+
+1. **用户自定义 agent**：除了引用内置/宿主工具，还能随 agent 一起发布自己的专属工具。
+2. **RSI**：优化器能生成工具文件，随 harness 一起版本化、diff。
+
+### 与 `python:` 的区别
+
+| | `local:` | `python:` |
+| --- | --- | --- |
+| 模块来源 | agent 目录的 `tools/` | 宿主 import（`importlib.import_module`） |
+| 归属 | 随 agent 走（可 git / 可 diff / 可 RSI 改） | 宿主，与 agent 无关 |
+| 单机可加载 | ✅ | ❌（宿主没提供就 `ResolveError`） |
+
+### 加载机制
+
+`loader` 用 `importlib.util.spec_from_file_location` 从 `<agent>/tools/<file>` 加载模块
+（合成唯一模块名 `sec.harness._local.<agent>.<file>`），再 `getattr(<qualname>)`。
+**不碰 `sys.path`**（避免跨 agent 污染）。工具文件应自包含：可 import `sec` / 标准库，
+不支持 import 同目录兄弟文件。
+
+### 信任边界（决策 A）
+
+`local:` 工具在 **load 期执行**（`exec_module` 跑模块顶层代码），早于审批护栏。
+**假设：agent 作者 = 可信主体**（本地单用户 / 企业内可信用户）。多租户 SaaS 需要
+沙箱（`@tool(isolated=True)` 子进程），暂不做。
 
 ## 关键决策
 
@@ -240,6 +267,12 @@ handoffs:
 ### 决策 4：`instructions` 用独立文件
 
 见上文目录形态的对比表。**收益**：diff 可读性、PR review 友好、编辑器支持。**代价**：多一次文件读取（可忽略）。
+
+### 决策 5：`local:` 工具信任用户（决策 A）
+
+agent 本地工具在 load 期执行代码，早于审批护栏。当前部署形态是「反代注入 user_id、无登录」
+的受控环境，**假设 agent 作者 = 可信主体**。多租户 SaaS 化时再引入沙箱（`@tool(isolated=True)`
+子进程执行器是现成的底子）。
 
 ## 未实现
 
@@ -281,7 +314,7 @@ handoffs:
 ## 相关
 
 - [[evaluation/bounds]]（Harness 的哪些字段可被 RSI 搜索）
-- `examples/10_harness.py`（可运行演示）
+- `tutorial/demos/10_harness.py`（可运行演示）
 - [[evaluation/评估总览]]
 - [[evaluation/report]]（`diff` / `Candidate`）
 - [[agent/definition]]（`AgentDefinition` 与 `RuntimePolicy` 缺口）

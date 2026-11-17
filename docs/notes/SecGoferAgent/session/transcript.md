@@ -57,6 +57,12 @@ SDK 提供的不是 UI，而是**投影**。树里有大量只有模型关心的
 `tool_result` 的配对表要跟着变形：工具落在缓冲里时记 `("buffer", idx)`，
 合并进消息后重写成 `("message", msg_idx, step_idx)`。
 
+⚠️ **`flush_buffered()` 也要重写**：新 turn 开始时把缓冲补成一条只有 `process`
+的 assistant，同样要把 `("buffer", i)` 改成 `("message", 新消息下标, i)`。
+漏了这一步的话，下一个 `tool_result` 还按 `("buffer", i)` 去索引**已经清空**的
+`buffered` → `IndexError: list index out of range` → `GET /session` 直接 500。
+触发条件是「工具执行中间插了 steer / follow-up」（用户消息一插入就触发 flush）。
+
 ### ③ 只走 leaf 路径
 
 `Session.collect()` 而不是 `snapshot.entries`。后者含所有分支，

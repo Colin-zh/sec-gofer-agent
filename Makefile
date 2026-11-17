@@ -27,11 +27,10 @@ lint:
 format:
 	uv run ruff format .
 
-# 类型检查（src + tutorial + examples 都要，CI 也一样）
+# 类型检查（src + tutorial（含 demos） + server 都要，CI 也一样）
 typecheck:
 	uv run pyright
 	uv run pyright tutorial/
-	uv run pyright examples/
 	uv run pyright apps/server/src apps/server/tests
 
 # 文档一致性：严格双链 + 所属模块存在 + 示例 import 可解析
@@ -49,7 +48,7 @@ types: ## 生成 apps/web/src/api/schema.gen.ts
 	from sec_server.config import ServerSettings;\
 	from sec_server.main import create_app;\
 	from pathlib import Path;\
-	app = create_app(settings=ServerSettings(sdk=Settings(openai_api_key='d', storage_backend='in_memory'), workspace=Path('/tmp/t')), store=SessionStore('in_memory'), agent_factory=lambda a: Agent(name=a or 'a', instructions='x'));\
+	app = create_app(settings=ServerSettings(sdk=Settings(openai_api_key='d', storage_backend='in_memory'), workspace=Path('/tmp/t')), store=SessionStore('in_memory'), agent_factory=lambda a, u: Agent(name=a or 'a', instructions='x'));\
 	Path('../../openapi.json').write_text(json.dumps(app.openapi(), ensure_ascii=False))"
 	cd apps/web && npm run types
 

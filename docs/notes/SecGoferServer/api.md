@@ -46,15 +46,20 @@ status: planned
 
 ## ② agents（`api/agents.py`）
 
-> **✅ 已实现**（`api/agents.py` + `agent_registry.py`）
+> **✅ 已实现**（`api/agents.py` + `agent_registry.py`）。
+> 供给模型（builtin + 每用户）见 [[SecGoferServer/agents]]。
 
 
 | 方法 | 路径 | 说明 | SDK |
 | --- | --- | --- | --- |
-| `GET` | `/agents` | 列出 workspace 里的 agent | `harness.load_all(workspace/agents)` |
+| `GET` | `/agents` | 当前用户的**合并视图**（builtin + `workspace/{user_id}/`，同名 user 覆盖 builtin）；每项带 `scope ∈ {builtin, user}` | `harness.load_all()` ×2 |
 | `GET` | `/agents/{id}` | 单份定义（含 `definition` / `runtime`） | `load_all()` 的 `LoadedAgent` |
-| `PUT` | `/agents/{id}` | 保存（写回目录） | `harness.save(loaded, directory=)` |
-| `GET` | `/agents/{id}/diff?against=<rev>` | 两版差异 | `harness.diff(a, b)` |
+| `PUT` | `/agents/{id}` | 保存（写回目录）。**builtin 只读 → 403** | `harness.save(loaded, directory=)` |
+| `GET` | `/agents/{id}/diff?against=<dir>` | 两份目录的差异 | `harness.diff(a, b)` |
+
+**目录快照自动失效**：`AgentRegistry` 缓存每用户目录，但每次取用前比一次
+「目录签名」（agent 目录名 + `harness.yaml` 的 mtime）。在宿主上直接增删/编辑目录
+（git、编辑器）**不用重启也不用 PUT** 就能生效 —— 否则前端一直看到旧列表（实测）。
 
 **为什么 agent 存目录不存 DB**：harness 的设计目的就是「可进 git / 可 diff / 可分享」。
 进 DB 就失去 diff 能力。
