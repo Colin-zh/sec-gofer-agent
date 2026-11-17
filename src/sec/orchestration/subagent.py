@@ -2,7 +2,7 @@
 
 父调用 → 子 `run()`（**独立 session**）→ 返回文本 → 父继续推理。
 
-与 [[orchestration/handoff]] 本质相反：那边是控制权转移（父退出），
+与 [[runtime/handoff]] 本质相反：那边是控制权转移（父退出），
 这里是委托并回收（父拿结果继续）。两者的详细对照见 [[orchestration/编排总览]]。
 
     researcher = Agent(name="researcher", instructions="查资料。", read_only=True)
@@ -147,6 +147,12 @@ def as_tool(
         # 覆盖它，子 run 结束后不恢复。这里存一份，子 run 返回后还原 —— 否则父的
         # `dispatch_tools` 处理 `ApprovalSignal` 时读到的是子 session（实测）。
         parent_context = getattr(bus, "context", None) if bus is not None else None
+        # 子 run 的会话归属：用于会话列表里**隐藏子 run**（它们是委派的内部实现）。
+        parent_session_id = (
+            getattr(getattr(parent_context, "session", None), "id", None)
+            if parent_context is not None
+            else None
+        )
         # **审批后 resume**：上一次这里命中 HITL 时存了子 session id，现在续跑它。
         resume_session_id = sub_sessions.pop(parent_tool_id, None)
         # `max_turns` 走 `Settings.max_steps`（`Agent.run` 不单独收这个参数）：
@@ -169,6 +175,7 @@ def as_tool(
                 cognition=cognition,
                 provider=provider,
                 user_id=user_id,
+                parent_session_id=parent_session_id,
                 store=store,
                 session_id=resume_session_id,
                 resume_turn=resume_session_id is not None,
@@ -235,6 +242,7 @@ def expand_agent_refs(
     resolve: Callable[[str], ResolvedSubagent | None],
     *,
     settings: Settings,
+    provider: ModelProvider | None = None,
     cognition: Cognition | None = None,
     user_id: str = "local",
     store: SessionStore | None = None,
@@ -292,6 +300,7 @@ def expand_agent_refs(
                 # 不是 B 的自我介绍。`None` 时 `as_tool` 回落到 `agent.description`。
                 description=binding.description,
                 max_turns=resolved.profile.max_turns,
+                provider=provider,
                 cognition=cognition,
                 user_id=user_id,
                 store=store,

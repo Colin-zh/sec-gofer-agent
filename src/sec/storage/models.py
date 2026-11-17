@@ -49,6 +49,11 @@ class SessionRow(Base):
     #: 用户**额外**追加的语料库（JSON 数组）。agent 在 `KnowledgeBinding` 里
     #: 配的是它的能力边界，会话只能在这个基础上**增加**，不能删减。
     knowledge_corpora: Mapped[str] = mapped_column(Text, default="[]")
+    #: 子 run 归属：`as_tool` 委派出的子会话在这里指向父会话（NULL = 普通对话）。
+    #: 会话列表默认不列子 run（它们是委派的内部实现，不是用户的对话）。
+    parent_session_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True, default=None
+    )
 
 
 class MessageRow(Base):

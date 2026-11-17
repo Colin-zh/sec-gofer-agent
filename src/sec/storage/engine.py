@@ -136,6 +136,8 @@ def _add_missing_columns(sync_conn: Any) -> None:
         ("sessions", "agent_id", "VARCHAR(64) DEFAULT ''"),
         ("sessions", "memory_enabled", "BOOLEAN DEFAULT TRUE NOT NULL"),
         ("sessions", "knowledge_corpora", "TEXT DEFAULT '[]'"),
+        # `as_tool` 子 run 归属（NULL = 普通会话；非 NULL 的默认不在列表里）
+        ("sessions", "parent_session_id", "VARCHAR(255)"),
         # 护栏 per-user：主键自带用户前缀，这列只用于过滤/索引
         ("guardrail_instances", "user_id", "VARCHAR(64) DEFAULT 'local'"),
         # span 状态三档：ok / warn（护栏修正）/ error

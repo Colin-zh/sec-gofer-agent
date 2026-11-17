@@ -102,7 +102,7 @@ class Agent:
         if self.skills is not None and not isinstance(self.skills, SkillSource):
             object.__setattr__(self, "skills", SkillSource(directories=[Path(self.skills)]))
         _validate_handoffs(self)
-        # handoffs 由 `registry()` 生成 transfer_to_<name> 工具（见 orchestration/handoff.py）
+        # handoffs 由 `registry()` 生成 transfer_to_<name> 工具（见 runtime/handoff_tools.py）
 
     def registry(self, extra_tools: tuple[Tool, ...] = ()) -> ToolRegistry:
         """组装 registry：内置工具 + `tools` + `extra_tools`（重名报错）。
@@ -173,6 +173,7 @@ class Agent:
         cognition: Cognition | None = None,
         bus: EventBus | None = None,
         user_id: str = "local",
+        parent_session_id: str | None = None,
         corpora: tuple[str, ...] | None = None,
         session_id: str | None = None,
         store: SessionStore | None = None,
@@ -222,6 +223,7 @@ class Agent:
             follow_ups=mailbox.follow_up_stream if mailbox else follow_ups,
             procedural_context=procedural_context,
             user_id=user_id,
+            parent_session_id=parent_session_id,
             corpora=corpora,
             memory_maintenance_threshold=memory_maintenance_threshold,
             memory_maintenance_batch=memory_maintenance_batch,

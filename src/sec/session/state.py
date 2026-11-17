@@ -23,6 +23,12 @@ class PendingApproval:
     sub_session_id: str | None = None
     sub_tool_use_id: str | None = None
     sub_agent: str | None = None
+    #: 挂起时**正在执行的 agent**（主 session 的审批靠它解析 registry）。
+    #:
+    #: 为什么不用 `session.agent_id`：那个是**用户选的**（下次 run 用哪个），
+    #: 交接后当前执行者已经变了，改它会连带把前端的「agent 选择器」改掉
+    #: （实测反馈：选了 orchestrator，交接后 UI 变成 code-reviewer）。
+    agent: str = ""
 
 
 class SessionStatus(StrEnum):

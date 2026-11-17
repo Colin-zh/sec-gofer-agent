@@ -62,6 +62,8 @@ class SessionSnapshot:
     agent_id: str = ""
     memory_enabled: bool = True
     knowledge_corpora: tuple[str, ...] = ()
+    #: 子 run 归属（`as_tool` 委派的子会话 → 父会话 id；普通会话为 None）。
+    parent_session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +139,13 @@ def _totals_from_row(row: Any) -> SessionTotals:
 
 
 def _pending_to_json(pending: tuple[PendingApproval, ...]) -> str:
-    """待审批队列 → JSON（落盘）。"""
+    """待审批队列 → JSON（落盘）。
+
+    **所有字段都要写**：`sub_session_id` / `sub_tool_use_id` / `sub_agent` 是
+    `as_tool` 子 run 的审批路由信息，`agent` 是交接后的当前执行者。
+    早期只写 4 个字段 → 落库再读回来这些全丢（内存 store 不走 JSON，所以
+    测试没暴露），实际表现为「子 run 审批拿不到路由 / 审批报 tool not found」。
+    """
     return json.dumps(
         [
             {
@@ -145,6 +153,10 @@ def _pending_to_json(pending: tuple[PendingApproval, ...]) -> str:
                 "name": p.name,
                 "arguments": p.arguments,
                 "suggestion": p.suggestion,
+                "sub_session_id": p.sub_session_id,
+                "sub_tool_use_id": p.sub_tool_use_id,
+                "sub_agent": p.sub_agent,
+                "agent": p.agent,
             }
             for p in pending
         ],
@@ -163,6 +175,10 @@ def _pending_from_json(raw: str) -> tuple[Any, ...]:
             name=item["name"],
             arguments=item["arguments"],
             suggestion=item.get("suggestion"),
+            sub_session_id=item.get("sub_session_id"),
+            sub_tool_use_id=item.get("sub_tool_use_id"),
+            sub_agent=item.get("sub_agent"),
+            agent=item.get("agent") or "",
         )
         for item in data
     )
@@ -181,6 +197,7 @@ class SessionStoreProtocol(Protocol):
         *,
         user_id: str = "local",
         name: str = "",
+        parent_session_id: str | None = None,
     ) -> None: ...
     async def load(
         self, session_id: str, *, user_id: str | None = None
@@ -203,6 +220,7 @@ class SessionStoreProtocol(Protocol):
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_subruns: bool = False,
     ) -> tuple[SessionSummary, ...]: ...
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None: ...
     async def list_users(self) -> tuple[str, ...]:
@@ -421,9 +439,14 @@ class SessionStore:
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_subruns: bool = False,
     ) -> tuple[SessionSummary, ...]:
         return await self._store.list_sessions(
-            user_id=user_id, status=status, limit=limit, offset=offset
+            user_id=user_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+            include_subruns=include_subruns,
         )
 
     async def rename(self, session_id: str, name: str, *, user_id: str | None = None) -> None:
@@ -473,8 +496,11 @@ class SessionStore:
         *,
         user_id: str = "local",
         name: str = "",
+        parent_session_id: str | None = None,
     ) -> None:
-        return await self._store.create_session(session_id, status, user_id=user_id, name=name)
+        return await self._store.create_session(
+            session_id, status, user_id=user_id, name=name, parent_session_id=parent_session_id
+        )
 
     async def load(self, session_id: str, *, user_id: str | None = None) -> SessionSnapshot | None:
         return await self._store.load(session_id, user_id=user_id)
@@ -605,6 +631,7 @@ class DatabaseSessionStore:
         *,
         user_id: str = "local",
         name: str = "",
+        parent_session_id: str | None = None,
     ) -> None:
         if not user_id.strip():
             raise ValueError("session user_id must be nonempty")
@@ -618,6 +645,7 @@ class DatabaseSessionStore:
                     version=0,
                     status=status,
                     name=_normalize_name(name),
+                    parent_session_id=(parent_session_id or None),
                     created_at=now,
                     updated_at=now,
                 )
@@ -731,6 +759,7 @@ class DatabaseSessionStore:
             agent_id=row.agent_id or "",
             memory_enabled=bool(row.memory_enabled),
             knowledge_corpora=tuple(json.loads(row.knowledge_corpora or "[]")),
+            parent_session_id=row.parent_session_id or None,
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:
@@ -881,8 +910,12 @@ class DatabaseSessionStore:
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_subruns: bool = False,
     ) -> tuple[SessionSummary, ...]:
-        """按 `updated_at` 倒序列出会话（不含消息正文）。"""
+        """按 `updated_at` 倒序列出会话（不含消息正文）。
+
+        `include_subruns=False`（默认）不列 `as_tool` 子 run —— 它们是委派的内部实现。
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1")
         await self._ready()
@@ -915,6 +948,9 @@ class DatabaseSessionStore:
             stmt = stmt.where(SessionRow.user_id == user_id)
         if status is not None:
             stmt = stmt.where(SessionRow.status == status)
+        if not include_subruns:
+            # 子 run（`as_tool` 委派）默认不列：它们是内部实现，不是用户的对话
+            stmt = stmt.where(SessionRow.parent_session_id.is_(None))
 
         async with self._session() as s:
             rows = (await s.execute(stmt)).all()
@@ -1077,6 +1113,8 @@ class InMemorySessionStore:
         self._updated: dict[str, float] = {}  # session_id -> 最后写入时间
         #: 会话级配置（agent / 记忆开关 / 追加语料库）—— 和 SQL 后端的三列对应
         self._settings: dict[str, dict[str, Any]] = {}
+        #: 子 run 归属（`as_tool` 委派）—— 对应 SQL 的 `parent_session_id`
+        self._parent: dict[str, str | None] = {}
 
     @property
     def database(self) -> None:
@@ -1089,6 +1127,7 @@ class InMemorySessionStore:
         *,
         user_id: str = "local",
         name: str = "",
+        parent_session_id: str | None = None,
     ) -> None:
         if not user_id.strip():
             raise ValueError("session user_id must be nonempty")
@@ -1100,6 +1139,7 @@ class InMemorySessionStore:
         self._pending[session_id] = ()
         self._owners[session_id] = user_id
         self._names[session_id] = _normalize_name(name)
+        self._parent[session_id] = parent_session_id or None
         self._created[session_id] = time.time()
         self._updated[session_id] = self._created[session_id]
         self._settings[session_id] = {
@@ -1117,6 +1157,7 @@ class InMemorySessionStore:
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_subruns: bool = False,
     ) -> tuple[SessionSummary, ...]:
         if limit < 1:
             raise ValueError("limit must be >= 1")
@@ -1126,6 +1167,8 @@ class InMemorySessionStore:
             if user_id is not None and owner != user_id:
                 continue
             if status is not None and session_status != status:
+                continue
+            if not include_subruns and self._parent.get(session_id) is not None:
                 continue
             entries = self._entries.get(session_id, {})
             items.append(
@@ -1281,6 +1324,7 @@ class InMemorySessionStore:
             agent_id=str(settings.get("agent_id") or ""),
             memory_enabled=bool(settings.get("memory_enabled", True)),
             knowledge_corpora=tuple(settings.get("knowledge_corpora") or ()),
+            parent_session_id=self._parent.get(session_id),
         )
 
     async def load_totals(self, session_id: str, *, user_id: str | None = None) -> SessionTotals:

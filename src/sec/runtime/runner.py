@@ -101,6 +101,7 @@ async def run(
     cognition: Cognition | None = None,
     procedural_context: ProceduralContext | None = None,
     user_id: str = "local",
+    parent_session_id: str | None = None,
     corpora: tuple[str, ...] | None = None,
     memory_maintenance_threshold: int | None = None,
     memory_maintenance_batch: int | None = None,
@@ -176,7 +177,7 @@ async def run(
         context_manager = _build_context_manager(settings, provider)
 
     # 恢复/创建会话
-    session = await _load_or_create_session(store, session_id, user_id)
+    session = await _load_or_create_session(store, session_id, user_id, parent_session_id)
     bus.set_context(HookContext(session=session, store=store))
     # 观测：日志级别 + run 级上下文（session_id/trace_id 缝合到日志）
     configure(getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -299,6 +300,15 @@ async def run(
             except MemoryMaintenanceError as exc:
                 reports.append(exc.result)
                 failed = True
+                # **必须打日志**：trace 上只会显示 `status=error`，错误被吞掉的话
+                # 用户只看到「记忆管理出错」而无从自查（实测反馈）。
+                logger.warning(
+                    "记忆整理失败（session=%s scope=%s stage=%s）: %s",
+                    session.id,
+                    scope,
+                    exc.result.stage,
+                    exc.result.error,
+                )
                 await bus.dispatch(
                     MemoryMaintenanceEvent(
                         stage="failed", target="facts", detail=str(exc.result.error or "")
@@ -328,6 +338,8 @@ async def run(
             try:
                 pending = maintainer.pending_turns(session, maintenance_context)
             except ValueError as exc:
+                # 和 memory 同理：不日志的话用户只看到「程序记忆整理出错」，无从自查
+                logger.warning("程序记忆整理失败（session=%s stage=source）: %s", session.id, exc)
                 procedural_reports.append(
                     ProceduralMaintenanceResult(
                         session.id,
@@ -342,6 +354,12 @@ async def run(
             except ProceduralMaintenanceError as exc:
                 procedural_reports.append(exc.result)
                 procedural_failed = True
+                logger.warning(
+                    "程序记忆整理失败（session=%s stage=%s）: %s",
+                    session.id,
+                    getattr(exc.result, "stage", "?"),
+                    getattr(exc.result, "error", ""),
+                )
                 return
             if len(pending) < procedural_threshold:
                 return
@@ -363,6 +381,12 @@ async def run(
             except ProceduralMaintenanceError as exc:
                 procedural_reports.append(exc.result)
                 procedural_failed = True
+                logger.warning(
+                    "程序记忆整理失败（session=%s stage=%s）: %s",
+                    session.id,
+                    getattr(exc.result, "stage", "?"),
+                    getattr(exc.result, "error", ""),
+                )
 
         listeners.callback(bus.on(Event.TURN_END, maintain_procedural_on_end))
 
@@ -422,6 +446,17 @@ async def run(
                 # （不是「交接一次扣 1」——那会让 3 个 agent 各跑满 max_steps）
                 budget = max(1, budget - max(0, loop_result.steps_used))
                 if loop_result.handoff is None:
+                    # **给本次的审批打上「当前执行 agent」**：approve 要用它解析
+                    # 正确的 registry（交接后工具属于新 agent）。只标未标注的，
+                    # 避免把旧 pending 覆盖掉。
+                    if loop_result.end_reason == "waiting_input" and turn.name:
+                        stamped = tuple(
+                            replace(p, agent=turn.name) if not p.agent else p
+                            for p in session.pending_approval
+                        )
+                        if stamped != session.pending_approval:
+                            session.pending_approval = stamped
+                            await store.set_pending_approval(session.id, stamped)
                     break
                 request = loop_result.handoff
                 if len(handoff_records) >= max_handoffs:
@@ -455,14 +490,16 @@ async def run(
                 await session.append_and_persist(store, notice)
                 await bus.dispatch(HandoffEvent.from_request(request))
                 turn = turn.hand_off(request)
+                # **不改 `session.agent_id`**：它是「用户选的 agent」（下次 run 用哪个），
+                # 而交接后当前执行者是临时的。写进去会把前端的 agent 选择器改掉
+                # （实测反馈：选了 orchestrator，交接后 UI 变成 code-reviewer）。
+                # 审批需要的是「当前执行者」—— 那个记在 `PendingApproval.agent` 上。
     except asyncio.CancelledError:
         # CancelledError 继承 BaseException，必须单独捕（except Exception 抓不到）
-        session.transition(SessionStatus.CANCELLED)
-        await store.update_status(session.id, str(session.status))
+        await _safe_transition(store, session, SessionStatus.CANCELLED)
         raise
     except Exception:
-        session.transition(SessionStatus.FAILED)
-        await store.update_status(session.id, str(session.status))
+        await _safe_transition(store, session, SessionStatus.FAILED)
         raise
     finally:
         listeners.close()
@@ -522,7 +559,10 @@ async def _finish_early(
 
 
 async def _load_or_create_session(
-    store: SessionStore, session_id: str | None, user_id: str
+    store: SessionStore,
+    session_id: str | None,
+    user_id: str,
+    parent_session_id: str | None = None,
 ) -> Session:
     """恢复已有会话，或新建（含持久化）。
 
@@ -541,10 +581,10 @@ async def _load_or_create_session(
         if await store.load(session_id) is not None:
             raise ValueError(f"session {session_id!r} is not available for this run")
         session = Session(id=session_id)
-        await store.create_session(session_id, user_id=user_id)
+        await store.create_session(session_id, user_id=user_id, parent_session_id=parent_session_id)
         return session
     session = Session(id=new_id())
-    await store.create_session(session.id, user_id=user_id)
+    await store.create_session(session.id, user_id=user_id, parent_session_id=parent_session_id)
     return session
 
 
@@ -554,15 +594,42 @@ def _last_is_tool_result(session: Session) -> bool:
     return bool(path) and isinstance(path[-1].message, ToolResultMessage)
 
 
+async def _safe_transition(store: SessionStore, session: Session, target: SessionStatus) -> None:
+    """状态迁移 + 落库；**非法迁移只记日志、不抛**。
+
+    为什么：异常路径（`except Exception`）里再抛一个 `ValueError: 非法迁移
+    waiting_input -> failed` 会把**原始异常盖掉**，排障时只看到状态机报错，
+    看不到真正的失败原因（实测：approve 后 resume 的版本冲突被盖成迁移错误）。
+    """
+    if session.status == target:
+        return
+    try:
+        session.transition(target)
+    except ValueError:
+        logger.warning("跳过状态迁移 %s -> %s（session=%s）", session.status, target, session.id)
+        return
+    await store.update_status(session.id, str(session.status))
+
+
 async def _resolve_pending(
-    store: SessionStore, session_id: str, tool_use_id: str, user_id: str | None = None
+    store: SessionStore,
+    session_id: str,
+    tool_use_id: str,
+    user_id: str | None = None,
+    *,
+    require_waiting: bool = True,
 ) -> tuple[Session, PendingApproval]:
-    """校验会话处于 WAITING_INPUT 且存在待审批工具，返回 session + 目标。"""
+    """校验会话存在待审批工具，返回 session + 目标。
+
+    `require_waiting=False` 用于**批量审批**：一条 assistant 里可能同时挂起多个
+    破坏性工具，批完第一个后 `_finish_approval` 已把状态改成 RUNNING，
+    再批第二个会被「not waiting for approval」挡住。
+    """
     snapshot = await store.load(session_id, user_id=user_id)
     if snapshot is None:
         raise ValueError(f"session not found: {session_id!r}")
     session = Session.from_snapshot(snapshot)
-    if session.status != SessionStatus.WAITING_INPUT:
+    if require_waiting and session.status != SessionStatus.WAITING_INPUT:
         raise ValueError(f"session {session_id!r} is not waiting for approval")
     target = next((p for p in session.pending_approval if p.tool_use_id == tool_use_id), None)
     if target is None:
@@ -578,9 +645,15 @@ async def approve(
     arguments: dict[str, Any] | None = None,
     *,
     user_id: str = "local",
+    require_waiting: bool = True,
 ) -> None:
-    """批准待审批工具调用；arguments 非空时按修改后参数执行（采纳建议）。"""
-    session, target = await _resolve_pending(store, session_id, tool_use_id, user_id)
+    """批准待审批工具调用；arguments 非空时按修改后参数执行（采纳建议）。
+
+    `require_waiting=False` 用于批量审批（见 `_resolve_pending`）。
+    """
+    session, target = await _resolve_pending(
+        store, session_id, tool_use_id, user_id, require_waiting=require_waiting
+    )
     args = arguments if arguments is not None else target.arguments
     tool = registry.get(target.name)
     if tool is None:
@@ -598,9 +671,15 @@ async def deny(
     tool_use_id: str,
     *,
     user_id: str = "local",
+    require_waiting: bool = True,
 ) -> None:
-    """拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。"""
-    session, target = await _resolve_pending(store, session_id, tool_use_id, user_id)
+    """拒绝待审批工具调用：写 [denied] 结果 + WAITING_INPUT → RUNNING。
+
+    `require_waiting=False` 用于批量拒绝（见 `_resolve_pending`）。
+    """
+    session, target = await _resolve_pending(
+        store, session_id, tool_use_id, user_id, require_waiting=require_waiting
+    )
     result_message = Message.tool(tool_use_id, f"[denied] {target.name} 审批未通过", is_error=True)
     await session.append_and_persist(store, result_message)
     await _finish_approval(store, session, tool_use_id)
@@ -611,7 +690,9 @@ async def _finish_approval(store: SessionStore, session: Session, tool_use_id: s
     session.pending_approval = tuple(
         p for p in session.pending_approval if p.tool_use_id != tool_use_id
     )
-    session.transition(SessionStatus.RUNNING)
+    # 批量审批时可能已经是 RUNNING（上一条批完就转了），幂等处理
+    if session.status == SessionStatus.WAITING_INPUT:
+        session.transition(SessionStatus.RUNNING)
     await store.set_pending_approval(session.id, session.pending_approval)
     await store.update_status(session.id, str(session.status))
 
