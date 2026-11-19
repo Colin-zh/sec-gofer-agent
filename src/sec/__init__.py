@@ -40,7 +40,7 @@ if TYPE_CHECKING:
         deny,
         run,
     )
-    from sec.config import Settings
+    from sec.config import Settings, configure, current_settings
     from sec.llm import ModelProvider, OpenAIProvider
     from sec.messages import Message, SessionTotals, SummaryMessage, Usage
     from sec.observability import (
@@ -90,6 +90,8 @@ _LAZY: dict[str, str] = {
     "TruncatingSummarizer": "sec.runtime.context",
     # 配置
     "Settings": "sec.config",
+    "configure": "sec.config",
+    "current_settings": "sec.config",
     # 模型
     "ModelProvider": "sec.llm.base",
     "OpenAIProvider": "sec.llm.openai_provider",

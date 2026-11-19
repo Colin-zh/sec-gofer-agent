@@ -18,7 +18,7 @@ from sec.guardrails.policy import ApprovalPolicy, ReadOnlyApprovalPolicy
 from sec.guardrails.validator import OnFailAction, Validator
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, resolve_judge
 from sec.messages.content import TextContent
 from sec.messages.message import AssistantMessage, Message
 from sec.prompt import Prompt
@@ -128,15 +128,27 @@ class Guardrails:
 
     def __init__(
         self,
-        provider: ModelProvider | None = None,
+        llm_provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
         *,
-        judge: Judge | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
     ):
-        self.provider = provider
-        self.judge = judge or resolve_judge(settings, provider, kind=CallKind.GUARDRAILS_VALIDATE)
+        self.provider = llm_provider
+        # 懒解析：没给 llm_provider/settings 就先不造（`from_preset` 里多数护栏不用 LLM 判定）
+        self.judge = (
+            resolve_judge(
+                settings,
+                llm_provider,
+                system_one_provider=system_one_provider,
+                eval_mode=eval_mode,
+                kind=CallKind.GUARDRAILS_VALIDATE,
+            )
+            if llm_provider is not None or settings is not None or system_one_provider is not None
+            else None
+        )
         self.suggest_alternatives = suggest_alternatives  # 挂起时自动生成安全替代建议
         self._policy = policy or ReadOnlyApprovalPolicy()
         self._validators: list[tuple[Validator, OnFailAction | None, dict]] = []
@@ -173,19 +185,21 @@ class Guardrails:
     def from_config(
         cls,
         config: Sequence[ValidatorConfig | dict],
-        provider: ModelProvider | None = None,
+        llm_provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
         *,
-        judge: Judge | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
     ) -> Guardrails:
         """从配置 map 构建（唯一用户入口）。"""
         g = cls(
-            provider=provider,
+            llm_provider=llm_provider,
             policy=policy,
             suggest_alternatives=suggest_alternatives,
-            judge=judge,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
             settings=settings,
         )
         for item in config:
@@ -204,10 +218,11 @@ class Guardrails:
         cls,
         *presets: str,
         overrides: dict[str, Any] | None = None,
-        provider: ModelProvider | None = None,
+        llm_provider: ModelProvider | None = None,
         policy: ApprovalPolicy | None = None,
         suggest_alternatives: bool = False,
-        judge: Judge | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
     ) -> Guardrails:
         """套用内置配置模板 + overrides 覆盖参数。"""
@@ -220,10 +235,11 @@ class Guardrails:
             merged = _apply_overrides(merged, overrides)
         return cls.from_config(
             merged,
-            provider=provider,
+            llm_provider=llm_provider,
             policy=policy,
             suggest_alternatives=suggest_alternatives,
-            judge=judge,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
             settings=settings,
         )
 

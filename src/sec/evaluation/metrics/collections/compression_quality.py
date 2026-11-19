@@ -9,11 +9,12 @@ from sec.evaluation.metrics._llm import ask
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import SchemaPrompt, from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["CompressionQuality"]
 
@@ -51,8 +52,9 @@ class CompressionQuality(Metric):
 
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "compression_quality",
         weights: tuple[float, float, float] = (0.4, 0.4, 0.2),
@@ -61,14 +63,13 @@ class CompressionQuality(Metric):
     ) -> None:
         if len(weights) != 3 or all(w == 0 for w in weights) or any(w < 0 for w in weights):
             raise ValueError("weights 必须是三个非负权重，且至少一个非零")
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.name = name
         self.weights = weights
         self.threshold = threshold
@@ -100,7 +101,9 @@ class CompressionQuality(Metric):
 
     async def _claims(self, text: str) -> list[str]:
         try:
-            raw = await ask(self.provider, self.claim_prompt.to_string(TextClaimsInput(text=text)))
+            raw = await ask(
+                self.llm_provider, self.claim_prompt.to_string(TextClaimsInput(text=text))
+            )
             data = parse_json(raw)
             return from_dict(TextClaimsOutput, data).claims if data else []
         except Exception:  # noqa: BLE001

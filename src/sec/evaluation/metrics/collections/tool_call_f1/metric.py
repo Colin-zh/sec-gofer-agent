@@ -8,7 +8,7 @@ from sec.evaluation.metrics.collections.tool_call_f1.util import (
     tool_call_to_hashable,
 )
 from sec.evaluation.metrics.result import MetricResult
-from sec.evaluation.sample import AIMessage, ToolCall
+from sec.evaluation.sample import ToolCall, Turn
 
 __all__ = ["ToolCallF1"]
 
@@ -22,15 +22,13 @@ class ToolCallF1(Metric):
 
     async def ascore(
         self,
-        user_input: tuple,
+        turns: tuple[Turn, ...],
         reference_tool_calls: tuple[ToolCall, ...],
     ) -> MetricResult:
         expected = {tool_call_to_hashable(c) for c in reference_tool_calls}
-        actual: set = set()
-        for m in user_input:
-            if isinstance(m, AIMessage) and m.tool_calls:
-                for c in m.tool_calls:
-                    actual.add(tool_call_to_hashable(c))
+        actual = {
+            tool_call_to_hashable(call) for turn in turns for call in (turn.tools_called or ())
+        }
         tp = len(actual & expected)
         fp = len(actual - expected)
         fn = len(expected - actual)

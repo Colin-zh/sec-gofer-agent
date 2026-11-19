@@ -38,6 +38,18 @@ from sec.evaluation.metrics.collections.factual_correctness import FactualCorrec
 from sec.evaluation.metrics.collections.faithfulness import Faithfulness
 from sec.evaluation.metrics.collections.geval import GEval
 from sec.evaluation.metrics.collections.instance_specific_rubrics import InstanceSpecificRubrics
+from sec.evaluation.metrics.collections.jev_eval import (
+    Choice as JevChoice,
+)
+from sec.evaluation.metrics.collections.jev_eval import (
+    JevEval,
+)
+from sec.evaluation.metrics.collections.jev_eval import (
+    Noul as JevNoul,
+)
+from sec.evaluation.metrics.collections.jev_eval import (
+    Score as JevScore,
+)
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
 from sec.evaluation.metrics.collections.quoted_spans import QuotedSpansAlignment
 from sec.evaluation.metrics.collections.regex import Regex
@@ -72,6 +84,10 @@ __all__ = [
     "FactualCorrectness",
     "Faithfulness",
     "GEval",
+    "JevChoice",
+    "JevEval",
+    "JevNoul",
+    "JevScore",
     "InstanceSpecificRubrics",
     "NoiseSensitivity",
     "NonLLMStringSimilarity",

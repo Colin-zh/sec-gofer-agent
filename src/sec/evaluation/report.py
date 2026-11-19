@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from sec.evaluation.classifier import ClassificationResult
 from sec.evaluation.metrics.result import MetricResult
 
 __all__ = ["Candidate", "CaseEvaluation", "EvaluationReport", "ReportDiff", "diff"]
@@ -21,6 +22,7 @@ class CaseEvaluation:
     case_id: str
     output: str = ""
     metrics: tuple[MetricResult, ...] = ()
+    classifications: tuple[ClassificationResult, ...] = ()
     error: str | None = None
     tokens: int = 0
     duration_ms: float = 0.0
@@ -36,7 +38,8 @@ class CaseEvaluation:
         if self.error is not None:
             return False
         scored = [m for m in self.metrics if m.status == "scored"]
-        return all(m.passed for m in scored)
+        labeled = [c for c in self.classifications if c.judged]
+        return all(m.passed for m in scored) and all(c.passed for c in labeled)
 
     @property
     def judged(self) -> bool:
@@ -49,6 +52,10 @@ class EvaluationReport:
     """一次评估的完整结果。"""
 
     dataset: str
+    label: str | None = None
+    """这次评估的名字（`baseline` / `v2` …）——报告要能**自证身份**。"""
+    definition: object | None = None
+    """评的是哪一版 agent（`AgentDefinition`，用 `object` 避免 import 环）。"""
     results: tuple[CaseEvaluation, ...] = ()
     duration_ms: float = 0.0
 
@@ -76,6 +83,29 @@ class EvaluationReport:
             for r in self.results
             for m in r.metrics
             if m.status == "scored" and not m.threshold_explicit
+        }
+        return tuple(sorted(names))
+
+    @property
+    def label_distribution(self) -> dict[str, dict[str, int]]:
+        """每个分类器的标签分布——**看分布比看均分有意义**。"""
+        buckets: dict[str, dict[str, int]] = {}
+        for result in self.results:
+            for classification in result.classifications:
+                if classification.status != "scored" or classification.label is None:
+                    continue
+                bucket = buckets.setdefault(classification.classifier, {})
+                bucket[classification.label] = bucket.get(classification.label, 0) + 1
+        return buckets
+
+    @property
+    def unjudged_classifiers(self) -> tuple[str, ...]:
+        """样本**没声明期望**的分类器名（与 `unjudged` 指标并列）。"""
+        names = {
+            c.classifier
+            for r in self.results
+            for c in r.classifications
+            if c.status == "scored" and c.expected is None
         }
         return tuple(sorted(names))
 

@@ -8,8 +8,11 @@ from sec.evaluation.metrics._llm import ask, bigram_coverage, clip, cosine
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.collections.answer_relevancy.util import QuestionReversePrompt
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
+from sec.llm.providers import resolve_provider
 
 if TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
     from sec.llm.embedding import Embedder
 
 __all__ = ["AnswerRelevancy"]
@@ -18,12 +21,13 @@ __all__ = ["AnswerRelevancy"]
 class AnswerRelevancy(Metric):
     def __init__(
         self,
-        provider,
+        llm_provider: ModelProvider | None = None,
         embedder: Embedder | None = None,
+        settings: Settings | None = None,
         name: str = "answer_relevancy",
         threshold: float = 0.5,
     ) -> None:
-        self.provider = provider
+        self.llm_provider = llm_provider or resolve_provider(settings)
         self.embedder = embedder
         self.name = name
         self.threshold = threshold
@@ -34,7 +38,7 @@ class AnswerRelevancy(Metric):
             return self._result(0.0, reason="输出为空", status="error")
         prompt = self.prompt.format(response=clip(response))
         try:
-            text = await ask(self.provider, prompt)
+            text = await ask(self.llm_provider, prompt)
         except Exception as exc:  # noqa: BLE001
             return self._result(
                 0.0, reason=f"judge 调用失败: {type(exc).__name__}: {exc}", status="error"

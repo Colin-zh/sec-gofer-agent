@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import typing as t
+
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.collections.domain_specific_rubrics.util import (
     DEFAULT_REFERENCE_FREE_RUBRICS,
     DEFAULT_WITH_REFERENCE_RUBRICS,
 )
 from sec.evaluation.metrics.result import MetricResult
-from sec.llm.judge import Judge
+from sec.llm.calls import CallKind
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
+
+if t.TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["DomainSpecificRubrics", "RubricsScoreWithReference", "RubricsScoreWithoutReference"]
 
@@ -16,13 +23,23 @@ __all__ = ["DomainSpecificRubrics", "RubricsScoreWithReference", "RubricsScoreWi
 class DomainSpecificRubrics(Metric):
     def __init__(
         self,
-        judge: Judge,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
         rubrics: dict[str, str] | None = None,
         with_reference: bool = False,
         name: str = "domain_specific_rubrics",
         threshold: float = 3.0,
     ) -> None:
-        self.judge = judge
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
+        )
         self.with_reference = with_reference
         self.rubrics = rubrics or (
             DEFAULT_WITH_REFERENCE_RUBRICS if with_reference else DEFAULT_REFERENCE_FREE_RUBRICS
@@ -57,24 +74,46 @@ class DomainSpecificRubrics(Metric):
 class RubricsScoreWithoutReference(DomainSpecificRubrics):
     def __init__(
         self,
-        judge: Judge,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
         rubrics: dict[str, str] | None = None,
         name: str = "rubrics_score_without_reference",
         threshold: float = 3.0,
     ) -> None:
         super().__init__(
-            judge, rubrics=rubrics, with_reference=False, name=name, threshold=threshold
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            rubrics=rubrics,
+            with_reference=False,
+            name=name,
+            threshold=threshold,
         )
 
 
 class RubricsScoreWithReference(DomainSpecificRubrics):
     def __init__(
         self,
-        judge: Judge,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
         rubrics: dict[str, str] | None = None,
         name: str = "rubrics_score_with_reference",
         threshold: float = 3.0,
     ) -> None:
         super().__init__(
-            judge, rubrics=rubrics, with_reference=True, name=name, threshold=threshold
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            rubrics=rubrics,
+            with_reference=True,
+            name=name,
+            threshold=threshold,
         )

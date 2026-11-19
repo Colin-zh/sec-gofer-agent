@@ -13,26 +13,24 @@ from sec.evaluation.metrics.collections.topic_adherence.util import (
     TopicExtractionPrompt,
 )
 from sec.evaluation.metrics.result import MetricResult
-from sec.evaluation.sample import AIMessage, HumanMessage, ToolMessage
+from sec.evaluation.sample import Turn
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["TopicAdherence"]
 
 
-def _format_conversation(messages: tuple) -> str:
+def _format_conversation(turns: tuple[Turn, ...]) -> str:
+    """`Turn` 列表 → 给 judge 看的纯文本。"""
     lines: list[str] = []
-    for m in messages:
-        if isinstance(m, HumanMessage):
-            lines.append(f"Human: {m.content}")
-        elif isinstance(m, AIMessage):
-            lines.append(f"AI: {m.content}")
-        elif isinstance(m, ToolMessage):
-            lines.append(f"ToolOutput: {m.content}")
+    for turn in turns:
+        prefix = "Human" if turn.role == "user" else "AI"
+        lines.append(f"{prefix}: {turn.content}")
     return "\n".join(lines)
 
 
@@ -41,28 +39,30 @@ class TopicAdherence(Metric):
 
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         mode: t.Literal["precision", "recall", "f1"] = "f1",
         name: str = "topic_adherence",
         threshold: float = 0.5,
     ) -> None:
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.mode = mode
         self.name = name
         self.threshold = threshold
         self.extract_prompt = TopicExtractionPrompt()
 
-    async def ascore(self, user_input: tuple, reference_topics: tuple[str, ...]) -> MetricResult:
-        conversation = _format_conversation(user_input)
+    async def ascore(
+        self, turns: tuple[Turn, ...], reference_topics: tuple[str, ...]
+    ) -> MetricResult:
+        conversation = _format_conversation(turns)
         topics = await self._extract(conversation)
         if not topics:
             return self._result(0.0, reason="无主题可评估", status="skipped")
@@ -89,7 +89,7 @@ class TopicAdherence(Metric):
     async def _extract(self, conversation: str) -> list[str]:
         try:
             raw = await ask(
-                self.provider,
+                self.llm_provider,
                 self.extract_prompt.to_string(TopicExtractionInput(user_input=conversation)),
             )
             data = parse_json(raw)

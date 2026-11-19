@@ -14,11 +14,12 @@ from sec.evaluation.metrics.collections.answer_correctness.util import (
 )
 from sec.evaluation.metrics.result import MetricResult
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
     from sec.llm.embedding import Embedder
 
 __all__ = ["AnswerCorrectness"]
@@ -27,8 +28,9 @@ __all__ = ["AnswerCorrectness"]
 class AnswerCorrectness(Metric):
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         embedder: Embedder | None = None,
         name: str = "answer_correctness",
@@ -40,14 +42,13 @@ class AnswerCorrectness(Metric):
             raise ValueError("weights 必须是两个非负权重，且至少一个非零")
         if weights[1] > 0 and embedder is None:
             raise ValueError("similarity 权重 > 0 时必须提供 embedder")
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.embedder = embedder
         self.name = name
         self.weights = weights
@@ -70,7 +71,7 @@ class AnswerCorrectness(Metric):
     async def _statements(self, question: str, text: str) -> list[str]:
         try:
             raw = await ask(
-                self.provider,
+                self.llm_provider,
                 self.statement_prompt.to_string(
                     StatementGeneratorInput(question=question, answer=text)
                 ),

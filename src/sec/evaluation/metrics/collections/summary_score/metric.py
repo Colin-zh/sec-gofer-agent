@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sec.evaluation.metrics._llm import ask
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.collections.summary_score.util import (
@@ -16,7 +18,12 @@ from sec.evaluation.metrics.collections.summary_score.util import (
     QuestionsGenerated,
 )
 from sec.evaluation.metrics.result import MetricResult
+from sec.llm.providers import resolve_provider
 from sec.prompt import from_dict, parse_json
+
+if TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["SummaryScore"]
 
@@ -24,15 +31,16 @@ __all__ = ["SummaryScore"]
 class SummaryScore(Metric):
     def __init__(
         self,
-        provider,
+        llm_provider: ModelProvider | None = None,
         length_penalty: bool = True,
         coeff: float = 0.5,
+        settings: Settings | None = None,
         name: str = "summary_score",
         threshold: float = 0.5,
     ) -> None:
         if not (0.0 <= coeff <= 1.0):
             raise ValueError("coeff 必须在 0~1")
-        self.provider = provider
+        self.llm_provider = llm_provider or resolve_provider(settings)
         self.length_penalty = length_penalty
         self.coeff = coeff
         self.name = name
@@ -82,7 +90,7 @@ class SummaryScore(Metric):
 
     async def _gen(self, prompt, inp, output_cls, field: str) -> list[str]:
         try:
-            raw = await ask(self.provider, prompt.to_string(inp))
+            raw = await ask(self.llm_provider, prompt.to_string(inp))
             data = parse_json(raw)
             if data is None:
                 return []

@@ -302,7 +302,7 @@ class GuardrailStore:
         会话级 bus 是常驻的（WS 连接时建），所以改完配置不能等重连 ——
         `refresh_live()` 会把这些实例逐个 `rebuild()`。
         """
-        guard = Guardrails.from_config(self.configs(user_id), provider=provider, policy=policy)
+        guard = Guardrails.from_config(self.configs(user_id), llm_provider=provider, policy=policy)
         self._live.setdefault(user_id, weakref.WeakSet()).add(guard)
         return guard
 

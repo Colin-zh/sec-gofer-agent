@@ -14,18 +14,29 @@ from __future__ import annotations
 import json
 import re
 import typing as t
-from typing import Protocol
+from typing import Literal, Protocol
 
 from sec.llm.base import ModelProvider
 from sec.llm.calls import CallKind, call_kind
 from sec.llm.jev import JevClient
+from sec.llm.providers import resolve_provider
 from sec.messages.message import Message
 from sec.prompt import parse_json
 
 if t.TYPE_CHECKING:
     from sec.config.settings import Settings
 
-__all__ = ["Judge", "JevJudge", "LLMJudge"]
+__all__ = [
+    "EvalModeName",
+    "SUPPORTED_EVAL_MODES",
+    "SystemOneProvider",
+    "judge_and_provider",
+    "FallbackJudge",
+    "Judge",
+    "JevJudge",
+    "LLMJudge",
+    "resolve_judge",
+]
 
 
 class Judge(Protocol):
@@ -170,41 +181,163 @@ class JevJudge:
         return str(answers["q"]["choice"])
 
 
+class FallbackJudge:
+    """`primary` 失败时回落 `backup`（对应 deepeval 的 `system_one_fallback_reason`）。
+
+    **只在 `hybrid` 模式下用**：那时 LLM 本来就在用，Jev 挂了交给 LLM 是免费的。
+    `system_one` 模式**不该**包它——用户明确要 Jev，报错就是报错。
+
+    | 参数 | 作用 |
+    | --- | --- |
+    | `primary` | 首选（通常是 `JevJudge`） |
+    | `backup` | 回落（通常是 `LLMJudge`） |
+    | `allow_fallback` | `False` → 直接抛（等价于 `system_one` 语义） |
+
+    回落时会在返回的答案里留 `fallback_reason`（`decide` 的结果里），便于事后统计。
+    """
+
+    def __init__(self, primary: Judge, backup: Judge, *, allow_fallback: bool = True) -> None:
+        self.primary = primary
+        self.backup = backup
+        self.allow_fallback = allow_fallback
+        self.fallbacks = 0
+        self.last_reason = ""
+
+    async def _call(self, method: str, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        try:
+            return await getattr(self.primary, method)(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 — 任何失败都可回落
+            if not self.allow_fallback:
+                raise
+            self.fallbacks += 1
+            self.last_reason = f"{type(exc).__name__}: {exc}"
+            return await getattr(self.backup, method)(*args, **kwargs)
+
+    async def noul(self, state, instructions, *, criteria=None) -> float:  # noqa: ANN001
+        return await self._call("noul", state, instructions, criteria=criteria)
+
+    async def score(self, state, instructions, *, levels) -> float:  # noqa: ANN001
+        return await self._call("score", state, instructions, levels=levels)
+
+    async def choice(self, state, instructions, *, options) -> str:  # noqa: ANN001
+        return await self._call("choice", state, instructions, options=options)
+
+    async def decide(self, state, questions):  # noqa: ANN001
+        return await self._call("decide", state, questions)
+
+
+EvalModeName = Literal["llm", "hybrid", "system_one"]
+SystemOneProvider = Judge | JevClient
+"""`system_one_provider=` 接受的类型：已包装的 judge，或裸 Jev 客户端。"""
+SUPPORTED_EVAL_MODES: tuple[str, ...] = ("llm", "hybrid", "system_one")
+
+
+def resolve_judge(
+    settings: Settings | None,
+    llm_provider: ModelProvider | None = None,
+    *,
+    system_one_provider: Judge | JevClient | None = None,
+    eval_mode: EvalModeName | None = None,
+    kind: str = CallKind.CHAT,
+) -> Judge:
+    """选判定后端 —— deepeval `initialize_model` + `initialize_system_one_provider` 的合并版。
+
+    各指标/分类器只需要转发三个参数，不再暴露 `judge=`：
+
+    | 参数 | deepeval 对应 | 作用 |
+    | --- | --- | --- |
+    | `provider` | `model` | LLM；`None` 时由调用方从 `current_settings()` 现造 |
+    | `system_one_provider` | `system_one_provider` | 具体的 Jev（`JevJudge` 或裸 `JevClient`）；
+      `None` 时按 `settings.jev_base_url` 现造 |
+    | `eval_mode` | `eval_mode` | `llm`（默认）/ `hybrid` / `system_one` |
+
+    | 档 | 判定由谁做 | Jev 运行期失败 |
+    | --- | --- | --- |
+    | `llm` | LLM | — |
+    | `hybrid` | **Jev** | **回落 LLM**（`FallbackJudge`） |
+    | `system_one` | **纯 Jev** | **不回落，直接抛** |
+
+    默认恒为 `llm`（deepeval `DEFAULT_EVAL_MODE` 同款）：配了 `JEV_BASE_URL` 也**不会**自动走 Jev，
+    必须显式 `eval_mode="hybrid"` / `"system_one"`。
+    """
+    if eval_mode is None:
+        # 显式给了 Jev 实例 → 意图明确就是走 Jev（省掉一个必须重复写的参数）
+        mode: EvalModeName = "system_one" if system_one_provider is not None else "llm"
+    else:
+        mode = eval_mode
+    if mode not in SUPPORTED_EVAL_MODES:
+        raise ValueError(f"不支持的 eval_mode {mode!r}；可选：{', '.join(SUPPORTED_EVAL_MODES)}")
+
+    jev = _as_jev_judge(system_one_provider, settings)
+    if mode == "llm":
+        # `provider=None` → 从 settings/current_settings() 现造（deepeval `model=None` 同款）
+        return LLMJudge(llm_provider or resolve_provider(settings), kind=kind)
+
+    if jev is None:
+        if mode == "system_one":
+            raise ValueError(
+                "eval_mode='system_one' 需要 Jev：传 system_one_provider=，或配置 JEV_BASE_URL"
+            )
+        from sec.utils.logging import get_logger
+
+        get_logger(__name__).warning(
+            "eval_mode='hybrid' 但没有可用的 Jev；本次退化为纯 LLM（判定点没走 Jev）"
+        )
+        return LLMJudge(llm_provider or resolve_provider(settings), kind=kind)
+
+    if mode == "system_one":
+        return jev
+    if llm_provider is None:
+        return jev
+    return FallbackJudge(jev, LLMJudge(llm_provider, kind=kind))
+
+
+def judge_and_provider(
+    llm_provider: ModelProvider | None = None,
+    *,
+    system_one_provider: SystemOneProvider | None = None,
+    eval_mode: EvalModeName | None = None,
+    settings: Settings | None = None,
+    kind: str = CallKind.CHAT,
+) -> tuple[ModelProvider, Judge]:
+    """指标/分类器构造器的一行式入口：`provider` 缺省时从 settings 现造。
+
+    ```python
+    self.provider, self.judge = judge_and_provider(
+        provider, system_one_provider=system_one_provider, eval_mode=eval_mode,
+        settings=settings, kind=CallKind.EVALUATION_JUDGE,
+    )
+    ```
+    """
+    resolved_provider = llm_provider or resolve_provider(settings)
+    return resolved_provider, resolve_judge(
+        settings,
+        resolved_provider,
+        system_one_provider=system_one_provider,
+        eval_mode=eval_mode,
+        kind=kind,
+    )
+
+
+def _as_jev_judge(
+    system_one_provider: Judge | JevClient | None,
+    settings: Settings | None,
+) -> Judge | None:
+    """`system_one_provider` 归一成 `JevJudge`（接受已包装的 judge 或裸 client）。"""
+    if isinstance(system_one_provider, JevClient):
+        return JevJudge(system_one_provider)
+    if system_one_provider is not None:
+        return system_one_provider
+    if settings is None:
+        # 与 provider 一致：没给 settings 就用当前生效的那份（env / `sec.configure()`）
+        from sec.config import current_settings
+
+        settings = current_settings()
+    if settings.jev_base_url:
+        return JevJudge(JevClient.from_settings(settings))
+    return None
+
+
 def _extract_int(text: str) -> int:
     match = re.search(r"-?\d+", text)
     return int(match.group(0)) if match else 0
-
-
-@t.overload
-def resolve_judge(
-    settings: Settings | None,
-    provider: ModelProvider,
-    *,
-    kind: str = CallKind.CHAT,
-) -> Judge: ...
-
-
-@t.overload
-def resolve_judge(
-    settings: Settings | None,
-    provider: None,
-    *,
-    kind: str = CallKind.CHAT,
-) -> Judge | None: ...
-
-
-def resolve_judge(
-    settings: Settings | None,
-    provider: ModelProvider | None,
-    *,
-    kind: str = CallKind.CHAT,
-) -> Judge | None:
-    """按 .env 配置选 judge：有 `JEV_BASE_URL` 用 Jev，否则用 LLM（需 provider）。
-
-    返回 None 表示两者都未配置。
-    """
-    if settings is not None and settings.jev_base_url:
-        return JevJudge(JevClient.from_settings(settings))
-    if provider is not None:
-        return LLMJudge(provider, kind=kind)
-    return None

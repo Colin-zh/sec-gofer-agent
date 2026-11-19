@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import typing as t
+
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
-from sec.llm.judge import Judge
+from sec.llm.calls import CallKind
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
+
+if t.TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = [
     "ContextPrecision",
@@ -15,8 +22,23 @@ __all__ = [
 
 
 class _ContextPrecisionBase(Metric):
-    def __init__(self, judge: Judge, name: str, threshold: float = 0.5) -> None:
-        self.judge = judge
+    def __init__(
+        self,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
+        name: str,
+        threshold: float = 0.5,
+    ) -> None:
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
+        )
         self.name = name
         self.threshold = threshold
 
@@ -49,11 +71,22 @@ class _ContextPrecisionBase(Metric):
 class ContextPrecisionWithReference(_ContextPrecisionBase):
     def __init__(
         self,
-        judge: Judge,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
         name: str = "context_precision_with_reference",
         threshold: float = 0.5,
     ) -> None:
-        super().__init__(judge, name, threshold)
+        super().__init__(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            name=name,
+            threshold=threshold,
+        )
 
     async def ascore(
         self, user_input: str, reference: str, retrieved_contexts: tuple[str, ...]
@@ -69,11 +102,22 @@ class ContextPrecisionWithReference(_ContextPrecisionBase):
 class ContextPrecisionWithoutReference(_ContextPrecisionBase):
     def __init__(
         self,
-        judge: Judge,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
         name: str = "context_precision_without_reference",
         threshold: float = 0.5,
     ) -> None:
-        super().__init__(judge, name, threshold)
+        super().__init__(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            name=name,
+            threshold=threshold,
+        )
 
     async def ascore(
         self, user_input: str, response: str, retrieved_contexts: tuple[str, ...]
@@ -87,10 +131,40 @@ class ContextPrecisionWithoutReference(_ContextPrecisionBase):
 
 
 class ContextPrecision(ContextPrecisionWithReference):
-    def __init__(self, judge: Judge, threshold: float = 0.5) -> None:
-        super().__init__(judge, name="context_precision", threshold=threshold)
+    def __init__(
+        self,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
+        threshold: float = 0.5,
+    ) -> None:
+        super().__init__(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            name="context_precision",
+            threshold=threshold,
+        )
 
 
 class ContextUtilization(ContextPrecisionWithoutReference):
-    def __init__(self, judge: Judge, threshold: float = 0.5) -> None:
-        super().__init__(judge, name="context_utilization", threshold=threshold)
+    def __init__(
+        self,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
+        threshold: float = 0.5,
+    ) -> None:
+        super().__init__(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            name="context_utilization",
+            threshold=threshold,
+        )

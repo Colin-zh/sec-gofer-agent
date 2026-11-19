@@ -12,13 +12,14 @@ from sec.evaluation.metrics.collections.agent_goal_accuracy.util import (
     WorkflowOutput,
 )
 from sec.evaluation.metrics.result import MetricResult
-from sec.evaluation.sample import AIMessage, HumanMessage, ToolMessage
+from sec.evaluation.sample import Turn
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = [
     "AgentGoalAccuracy",
@@ -27,17 +28,16 @@ __all__ = [
 ]
 
 
-def _format_conversation(messages: tuple) -> str:
+def _format_conversation(turns: tuple[Turn, ...]) -> str:
+    """`Turn` 列表 → 给 judge 看的纯文本（per-turn 工具归属）。"""
     lines: list[str] = []
-    for m in messages:
-        if isinstance(m, HumanMessage):
-            lines.append(f"Human: {m.content}")
-        elif isinstance(m, AIMessage):
-            lines.append(f"AI: {m.content}")
-            for tc in m.tool_calls:
-                lines.append(f"  tool: {tc.name}{tc.args}")
-        elif isinstance(m, ToolMessage):
-            lines.append(f"ToolOutput: {m.content}")
+    for turn in turns:
+        if turn.role == "user":
+            lines.append(f"Human: {turn.content}")
+            continue
+        lines.append(f"AI: {turn.content}")
+        for call in turn.tools_called or ():
+            lines.append(f"  tool: {call.name} {call.args}")
     return "\n".join(lines)
 
 
@@ -45,14 +45,27 @@ class AgentGoalAccuracyWithReference(Metric):
     sample_type = "multi"
 
     def __init__(
-        self, judge: Judge, name: str = "agent_goal_accuracy", threshold: float = 0.5
+        self,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
+        settings: Settings | None = None,
+        name: str = "agent_goal_accuracy",
+        threshold: float = 0.5,
     ) -> None:
-        self.judge = judge
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
+        )
         self.name = name
         self.threshold = threshold
 
-    async def ascore(self, user_input: tuple, reference: str) -> MetricResult:
-        conversation = _format_conversation(user_input)
+    async def ascore(self, turns: tuple[Turn, ...], reference: str) -> MetricResult:
+        conversation = _format_conversation(turns)
         p = await self.judge.noul(
             {"conversation": conversation, "reference": reference},
             "工作流是否达成了这个期望结果？",
@@ -65,26 +78,27 @@ class AgentGoalAccuracyWithoutReference(Metric):
 
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        *,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "agent_goal_accuracy",
         threshold: float = 0.5,
     ) -> None:
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.name = name
         self.threshold = threshold
         self.workflow_prompt = InferGoalOutcomePrompt()
 
-    async def ascore(self, user_input: tuple) -> MetricResult:
-        conversation = _format_conversation(user_input)
+    async def ascore(self, turns: tuple[Turn, ...]) -> MetricResult:
+        conversation = _format_conversation(turns)
         try:
             out = await self._infer(conversation)
         except Exception as exc:  # noqa: BLE001
@@ -99,7 +113,7 @@ class AgentGoalAccuracyWithoutReference(Metric):
 
     async def _infer(self, conversation: str) -> WorkflowOutput:
         raw = await ask(
-            self.provider, self.workflow_prompt.to_string(WorkflowInput(workflow=conversation))
+            self.llm_provider, self.workflow_prompt.to_string(WorkflowInput(workflow=conversation))
         )
         data = parse_json(raw)
         if data is None:

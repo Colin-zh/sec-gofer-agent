@@ -39,6 +39,17 @@ class Metric:
     name: str
     threshold: float = DEFAULT_THRESHOLD
     lower_is_better: bool = False
+    strict_mode: bool = False
+    """**部分正确不算通过**：`value` 二值化（`>= threshold` → 1.0，否则 0.0）。
+
+    安全场景里 0.8 分的「部分泄露」和 0.0 一样不可接受——这条让阈值变成硬开关。
+    """
+    requires_trace: bool = False
+    """需要 `LLMTestCase.trace`（轨迹指标）。
+
+    `validation.validate_metrics` 用它做**入口报错**：配了轨迹指标但样本没 trace，
+    直接抛 `ValueError`，而不是等指标内部拿到 `None` 再 `skipped`。
+    """
     sample_type: Literal["single", "multi"] | None = None
     """样本类型约束（`None` = 不限）。
 
@@ -54,7 +65,9 @@ class Metric:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self.ascore(**columns))
+            from sec.utils.aio import run_sync
+
+            return run_sync(self.ascore(**columns))
         raise RuntimeError("不能在 async 上下文里调用 score()，请用 ascore()")
 
     def required_columns(self) -> tuple[str, ...]:
@@ -112,6 +125,15 @@ class Metric:
         for name, text in mapping.items():
             prompts[name].instruction = text
 
+    def turn_columns(self) -> tuple[str, ...]:
+        """多轮指标需要的 `Turn` 字段（如 `("content", "retrieval_context")`）。
+
+        单轮指标返回 `()`。`validation` 用它检查「样本的 turns 里到底有没有这些字段」——
+        比只检查最外层 `turns` 列更早发现问题（如「这批会话没有检索线索，
+        `TurnFaithfulness` 跑不了」）。
+        """
+        return ()
+
     def optional_columns(self) -> tuple[str, ...]:
         """`ascore` 里声明为 `X | None` 的列——缺列时指标**自己会跳过**。
 
@@ -144,6 +166,9 @@ class Metric:
         **traces: t.Any,
     ) -> MetricResult:
         """构造 `MetricResult`，`metric` / `threshold` 自动取自本指标。"""
+        if self.strict_mode:
+            passed = value <= self.threshold if self.lower_is_better else value >= self.threshold
+            value = 1.0 if passed else 0.0
         return MetricResult(
             metric=self.name,
             value=value,

@@ -447,7 +447,7 @@ Guardrails.from_preset(
     "input_safety",
     "output_json",                     # 要求 JSON 输出时
     overrides={"BanList.banned_words": ["公司机密"]},
-    provider=provider,                 # LLM 式 validator 需要
+    llm_provider=provider,             # LLM 式 validator 需要
 ).register(bus)
 ```
 

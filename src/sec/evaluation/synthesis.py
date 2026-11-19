@@ -27,10 +27,11 @@ import hashlib
 import random
 import re
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sec.cognition.knowledge.ingestion import content_hashes
-from sec.evaluation.sample import EvaluationDataset, SingleTurnSample
+from sec.evaluation.sample import EvaluationDataset, LLMTestCase
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
 from sec.prompt import SchemaPrompt, from_dict, parse_json
@@ -49,6 +50,7 @@ __all__ = [
     "QAPairs",
     "QuestionPrompt",
     "SingleHopSynthesizer",
+    "Evolution",
     "SynthesisConfig",
     "SynthesisResult",
 ]
@@ -93,11 +95,34 @@ class QuestionPrompt(SchemaPrompt["ChunkInput", "QAPairs"]):
 # ── 配置与产物 ──────────────────────────────────────────────────
 
 
+class Evolution(StrEnum):
+    """出题变体（deepeval `PromptEvolution` 的 sec 版，六种）。"""
+
+    REASONING = "reasoning"
+    CONCRETIZING = "concretizing"
+    CONSTRAINED = "constrained"
+    COMPARATIVE = "comparative"
+    HYPOTHETICAL = "hypothetical"
+    IN_BREADTH = "in_breadth"
+
+
+_EVOLUTION_HINTS: dict[Evolution, str] = {
+    Evolution.REASONING: "题目要求推理两步以上（如先判断条件再给结论）",
+    Evolution.CONCRETIZING: "题目给出具体时间/对象等细节，而不是泛指",
+    Evolution.CONSTRAINED: "题目附加一个明确约束（只能依据片段、不得推测）",
+    Evolution.COMPARATIVE: "题目要求比较两个对象的差异",
+    Evolution.HYPOTHETICAL: "题目以「如果…会怎样」的假设形式提出",
+    Evolution.IN_BREADTH: "题目覆盖片段里一个较小但重要的细节",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class SynthesisConfig:
     """合成参数。"""
 
     questions_per_chunk: int = 2
+    evolution: tuple[Evolution, ...] = ()
+    """出题变体（空 = 直出，不加变体）。"""
     chunk_size: int = 800
     max_chunks: int | None = None
     seed: int = 42
@@ -205,7 +230,7 @@ class SingleHopSynthesizer:
 
         answers = await asyncio.gather(*(_one(piece) for piece in chunks))
 
-        samples: list[SingleTurnSample] = []
+        samples: list[LLMTestCase] = []
         provenance: list[Provenance] = []
         seen_questions: set[str] = set()
         skipped = sum(1 for pairs in answers if pairs is None)
@@ -221,7 +246,7 @@ class SingleHopSynthesizer:
                     continue
                 seen_questions.add(key)
                 samples.append(
-                    SingleTurnSample(
+                    LLMTestCase(
                         user_input=question,
                         reference=answer,
                         reference_contexts=(piece.text,),
@@ -252,6 +277,9 @@ class SingleHopSynthesizer:
     async def _ask(self, piece: _Piece, cfg: SynthesisConfig) -> list[QAPair] | None:
         """对一个片段出题；解析失败返回 `None`（计入 skipped，不中断）。"""
         prompt = self.prompt.to_string(ChunkInput(text=piece.text, count=cfg.questions_per_chunk))
+        if cfg.evolution:
+            hints = "；".join(_EVOLUTION_HINTS[item] for item in cfg.evolution)
+            prompt = f"{prompt}\n\n出题变体要求：{hints}"
         with call_kind(CallKind.EVALUATION_SYNTHESIS):
             response = await self.provider.complete([Message.user(prompt)])
         data = parse_json(response.text or "")

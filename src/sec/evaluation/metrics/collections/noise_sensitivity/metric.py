@@ -14,11 +14,12 @@ from sec.evaluation.metrics.collections.noise_sensitivity.util import (
 )
 from sec.evaluation.metrics.result import MetricResult
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["NoiseSensitivity"]
 
@@ -26,8 +27,9 @@ __all__ = ["NoiseSensitivity"]
 class NoiseSensitivity(Metric):
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         mode: t.Literal["relevant", "irrelevant"] = "relevant",
         name: str = "noise_sensitivity",
@@ -35,14 +37,13 @@ class NoiseSensitivity(Metric):
     ) -> None:
         if mode not in ("relevant", "irrelevant"):
             raise ValueError("mode 必须是 'relevant' 或 'irrelevant'")
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.mode = mode
         self.name = name
         self.threshold = threshold
@@ -101,7 +102,7 @@ class NoiseSensitivity(Metric):
     async def _statements(self, text: str, question: str) -> list[str]:
         try:
             raw = await ask(
-                self.provider,
+                self.llm_provider,
                 self.statement_prompt.to_string(
                     StatementGeneratorInput(question=question, text=text)
                 ),

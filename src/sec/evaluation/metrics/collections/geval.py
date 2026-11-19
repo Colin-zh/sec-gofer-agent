@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sec.evaluation.metrics._llm import ask, clip
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
+from sec.llm.providers import resolve_provider
 from sec.prompt import SchemaPrompt, from_dict, parse_json
+
+if TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["GEval"]
 
@@ -51,13 +57,14 @@ class GEval(Metric):
 
     def __init__(
         self,
-        provider,
+        llm_provider: ModelProvider | None = None,
         criteria: str = "",
         steps: tuple[str, ...] = (),
+        settings: Settings | None = None,
         name: str = "geval",
         threshold: float = 0.7,
     ) -> None:
-        self.provider = provider
+        self.llm_provider = llm_provider or resolve_provider(settings)
         self.criteria = criteria
         self.steps = steps
         self.name = name
@@ -71,7 +78,7 @@ class GEval(Metric):
             GEvalInput(rubric=rubric, task=clip(user_input), output=clip(response))
         )
         try:
-            text = await ask(self.provider, prompt)
+            text = await ask(self.llm_provider, prompt)
         except Exception as exc:  # noqa: BLE001
             return self._result(
                 0.0, reason=f"judge 调用失败: {type(exc).__name__}: {exc}", status="error"

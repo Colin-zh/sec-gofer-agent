@@ -9,7 +9,7 @@
 ② bus 订阅 retrieve_completed 收集证据文本
 ③ 独立 session（不复用历史）
 ④ await agent.run(sample.user_input, ...)
-⑤ 填 SingleTurnSample(response / retrieved_contexts) + 派生 MultiTurnSample(工具轨迹)
+⑤ 填 LLMTestCase(response / retrieved_contexts) + 派生 ConversationalTestCase(工具轨迹)
 ⑥ for metric: 内省 required_columns → ascore(**columns) → CaseEvaluation
 ```
 """
@@ -18,47 +18,54 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from sec.config import current_settings
+from sec.evaluation.classifier import (
+    ClassificationResult,
+    Classifier,
+    validate_classifiers,
+)
 from sec.evaluation.eval_config import EvalConfig
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.remedy import Correction, Remedy
 from sec.evaluation.report import CaseEvaluation, EvaluationReport
 from sec.evaluation.sample import (
-    AIMessage,
+    ConversationalTestCase,
     EvaluationDataset,
-    HumanMessage,
-    MultiTurnSample,
+    LLMTestCase,
     SampleRun,
-    SingleTurnSample,
-    ToolCall,
-    ToolMessage,
 )
 from sec.evaluation.validation import validate_metrics
+from sec.observability.attach import attach
+from sec.observability.tracing import TraceRecorder
 from sec.runtime.hooks import Event, EventBus
+from sec.utils.aio import run_sync
 
 if TYPE_CHECKING:
     from sec.agent.agent import Agent
+    from sec.agent.definition import AgentDefinition
     from sec.cognition.api import Cognition
     from sec.config.settings import Settings
     from sec.llm.base import ModelProvider
     from sec.messages.message import AnyMessage
+    from sec.observability.tracing import Span
     from sec.runtime.runner import RunResult
     from sec.storage.session_store import SessionStore
 
 __all__ = ["AgentSelector", "evaluate", "run_sample"]
 
-type AgentSelector = "Agent | Callable[[SingleTurnSample], Agent]"
+type AgentSelector = "Agent | Callable[[LLMTestCase], Agent]"
 
 
 async def run_sample(
-    sample: SingleTurnSample,
+    sample: LLMTestCase,
     *,
-    settings: Settings,
-    agent: Agent | Callable[[SingleTurnSample], Agent],
+    agent: Agent | Callable[[LLMTestCase], Agent],
+    settings: Settings | None = None,
     store: SessionStore | None = None,
     cognition: Cognition | None = None,
     provider: ModelProvider | None = None,
@@ -81,6 +88,7 @@ async def run_sample(
     from sec.storage.session_store import SessionStore as _SessionStore
 
     resolved = agent(sample) if callable(agent) else agent
+    settings = settings or current_settings()
     store = store or _SessionStore("in_memory")
 
     # 配置错就在入口炸（漏列 / 列名拼错 / 样本类型错配），
@@ -89,6 +97,8 @@ async def run_sample(
     thresholds = dict(eval_config.thresholds) if eval_config is not None else {}
 
     bus = EventBus()
+    recorder = TraceRecorder(redact=True)
+    attach(bus, tracing=recorder, metrics=None, otel=False)
     retrieved: list[str] = []
 
     def _collect(event: object, _ctx: object = None) -> None:
@@ -122,7 +132,7 @@ async def run_sample(
         assert result is not None  # 上面 try 成功才会有 result
         if attempt + 1 >= attempts or not metrics or not remedies:
             break
-        run = _to_sample_run(result, sample, retrieved)
+        run = _to_sample_run(result, sample, retrieved, trace=recorder.span)
         partial = await _score(
             _columns_of_run(run),
             metrics,
@@ -147,91 +157,195 @@ async def run_sample(
         return SampleRun(
             sample=replace(sample, response="", retrieved_contexts=tuple(retrieved)),
             conversation=None,
+            trace=recorder.span,
             duration_ms=duration_ms,
             error=error,
         )
 
-    run = _to_sample_run(result, sample, retrieved)
+    run = _to_sample_run(result, sample, retrieved, trace=recorder.span)
     return replace(run, duration_ms=duration_ms)
 
 
-async def evaluate(
-    dataset: EvaluationDataset,
-    metrics: Sequence[Metric],
+def evaluate(
+    test_cases: Sequence[LLMTestCase | ConversationalTestCase] | EvaluationDataset,
+    metrics: Sequence[Metric] = (),
+    classifiers: Sequence[Classifier] = (),
     *,
-    settings: Settings,
-    agent: Agent | Callable[[SingleTurnSample], Agent],
-    store: SessionStore | None = None,
-    cognition: Cognition | None = None,
-    provider: ModelProvider | None = None,
-    max_concurrency: int = 4,
-    on_case: Callable[[CaseEvaluation], None] | None = None,
-    timeout_per_metric: float | None = None,
+    label: str | None = None,
+    definition: AgentDefinition | None = None,
     eval_config: EvalConfig | None = None,
-) -> EvaluationReport:
-    """并发跑完整数据集并打分。
+    timeout_per_metric: float | None = None,
+    on_case: Callable[[CaseEvaluation], None] | None = None,
+    max_concurrency: int = 4,
+    cache: Any = None,
+) -> EvaluationReport | Awaitable[EvaluationReport]:
+    """给**已有的输入输出对**打分（唯一入口；同步/异步内部判定）。
 
-    **每个样本独立 store**（默认 `in_memory`）：评估是离线批处理，互不污染。
+    - **同步**（脚本 / pytest）：`report = evaluate([case], metrics=[...])`
+    - **异步**（`async def` / notebook）：`report = await evaluate(...)`
 
-    - `SingleTurnSample`：先跑再评（`run_sample`），单轮指标消费 `run.sample`，
-      多轮指标消费 `run.conversation`。
-    - `MultiTurnSample`：预录会话，直接打分（不跑 agent）。
+    判定方式：`asyncio.get_running_loop()` —— 有 loop 就返回 coroutine（调用方必须
+    `await`），没有就在**常驻 loop** 上跑完（`sec.utils.aio.run_sync`）。
 
-    入口先跑 `validate_metrics()`：漏列 / 列名拼错 / 单轮指标配多轮样本都会
-    抛 `ValueError`（而不是静默出 0 分）。
+    为什么不用 `asyncio.run`：它会关闭 loop，而你手建的 `JevClient` / `Provider`
+    的连接池绑在那个 loop 上，之后 `aclose()` 会抛 `Event loop is closed`
+    （IPython 里必现）。
 
-    `timeout_per_metric`（秒）给每个指标一个上限；超时记 `status="error"`。
+    **本函数只评，不跑应用**（与 deepeval 的边界一致）：样本要自带 `response`。
+    要跑应用请用 `run_eval()`（`dataset.map` 的 sec 版）。
+
+    Args:
+        test_cases: 样本列表，或 `EvaluationDataset`（取它的 `samples` 与 `name`）。
+        metrics: 指标；空列表 → 只出空报告（便于先跑通链路）。
+        label: 这次评估的名字（落盘后报告能自证身份）。
+        definition: 评的是哪一版 agent（可选，进报告）。
+        eval_config: 阈值 / 采样等固定条件。
+        timeout_per_metric: 单指标上限（秒）。
+        on_case: 每完成一个样本回调一次（进度）。
+
+    Raises:
+        ValueError: 入口校验失败（缺列 / 列名拼错 / 单双轮错配 / 缺 trace）。
     """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return run_sync(
+            _evaluate(
+                test_cases,
+                metrics,
+                classifiers,
+                label=label,
+                definition=definition,
+                eval_config=eval_config,
+                timeout_per_metric=timeout_per_metric,
+                on_case=on_case,
+                max_concurrency=max_concurrency,
+                cache=cache,
+            )
+        )
+    return _evaluate(
+        test_cases,
+        metrics,
+        classifiers,
+        label=label,
+        definition=definition,
+        eval_config=eval_config,
+        timeout_per_metric=timeout_per_metric,
+        on_case=on_case,
+        max_concurrency=max_concurrency,
+        cache=cache,
+    )
+
+
+async def _evaluate(
+    test_cases: Sequence[LLMTestCase | ConversationalTestCase] | EvaluationDataset,
+    metrics: Sequence[Metric],
+    classifiers: Sequence[Classifier],
+    *,
+    label: str | None,
+    definition: AgentDefinition | None,
+    eval_config: EvalConfig | None,
+    timeout_per_metric: float | None,
+    on_case: Callable[[CaseEvaluation], None] | None,
+    max_concurrency: int,
+    cache: Any,
+) -> EvaluationReport:
+    """`evaluate` 的异步实现。"""
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be >= 1")
 
-    validate_metrics(dataset.samples, metrics)
+    samples, dataset_name = _unpack(test_cases)
+    validate_metrics(samples, metrics)
+    validate_classifiers(samples, classifiers)
     thresholds = dict(eval_config.thresholds) if eval_config is not None else {}
 
     semaphore = asyncio.Semaphore(max_concurrency)
     started = time.monotonic()
 
-    async def _one(index: int, sample: SingleTurnSample | MultiTurnSample) -> CaseEvaluation:
+    async def _one(index: int, sample: LLMTestCase | ConversationalTestCase) -> CaseEvaluation:
         async with semaphore:
-            if isinstance(sample, SingleTurnSample):
-                run = await run_sample(
-                    sample,
-                    settings=settings,
-                    agent=agent,
-                    store=store,
-                    cognition=cognition,
-                    provider=provider,
-                )
-                evaluation = await _score(
-                    _columns_of_run(run),
-                    metrics,
-                    case_id=str(index),
-                    error=run.error,
-                    output=run.sample.response or "",
-                    tokens=_tokens(run),
-                    duration_ms=run.duration_ms,
-                    timeout_per_metric=timeout_per_metric,
-                    thresholds=thresholds,
-                )
-            else:  # MultiTurnSample：预录会话，直接打分
-                evaluation = await _score(
-                    sample.to_dict(),
-                    metrics,
-                    case_id=str(index),
-                    output="",
-                    timeout_per_metric=timeout_per_metric,
-                    thresholds=thresholds,
-                )
+            evaluation = await _score(
+                sample.to_dict(),
+                metrics,
+                case_id=sample.name or str(index),
+                error=None,
+                output=getattr(sample, "response", "") or "",
+                timeout_per_metric=timeout_per_metric,
+                thresholds=thresholds,
+                classifiers=classifiers,
+                sample=sample,
+                result_cache=cache,
+            )
             if on_case is not None:
                 on_case(evaluation)
             return evaluation
 
-    results = await asyncio.gather(*(_one(i, s) for i, s in enumerate(dataset.samples)))
+    results = await asyncio.gather(*(_one(i, s) for i, s in enumerate(samples)))
     return EvaluationReport(
-        dataset=dataset.name,
+        dataset=dataset_name,
+        label=label,
+        definition=definition,
         results=tuple(results),
         duration_ms=(time.monotonic() - started) * 1000,
     )
+
+
+def _unpack(
+    test_cases: Sequence[LLMTestCase | ConversationalTestCase] | EvaluationDataset,
+) -> tuple[tuple[LLMTestCase | ConversationalTestCase, ...], str]:
+    if isinstance(test_cases, EvaluationDataset):
+        return test_cases.samples, test_cases.name
+    return tuple(test_cases), "cases"
+
+
+async def run_eval(
+    dataset: EvaluationDataset,
+    *,
+    agent: Agent | Callable[[LLMTestCase], Agent],
+    settings: Settings | None = None,
+    store: SessionStore | None = None,
+    cognition: Cognition | None = None,
+    provider: ModelProvider | None = None,
+    max_concurrency: int = 4,
+) -> EvaluationDataset:
+    """**驱动层**：跑 agent，把 goldens 填成带 `response` 的样本（不评分）。
+
+    与 `evaluate` 的分工（D4）：`run_eval` 跑应用，`evaluate` 只评。链式用法：
+
+        filled = await run_eval(goldens, agent=agent)
+        report = evaluate(filled, metrics=[...])
+
+    单条失败**不中断整批**：该样本 `response` 留空、`error` 记在 `SampleRun` 里
+    （`run_eval` 只返回样本，失败信息可从返回值中缺失的 `response` 观察；
+    需要细节请直接用 `run_sample`）。
+    """
+    if max_concurrency < 1:
+        raise ValueError("max_concurrency must be >= 1")
+
+    resolved_settings = settings or current_settings()
+    semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def _one(
+        index: int, sample: LLMTestCase | ConversationalTestCase
+    ) -> tuple[int, LLMTestCase | ConversationalTestCase]:
+        async with semaphore:
+            if isinstance(sample, ConversationalTestCase):
+                return index, sample  # 预录会话无需跑
+            run = await run_sample(
+                sample,
+                settings=resolved_settings,
+                agent=agent,
+                store=store,
+                cognition=cognition,
+                provider=provider,
+            )
+            return index, run.sample
+
+    # gather 的结果按 index 重排——**不能按 id()**：`run.sample` 是 `replace()` 出来的
+    # 新对象，`id` 与原样本对不上（曾经因此返回「完成顺序」，实测踩到）
+    pairs = await asyncio.gather(*(_one(i, s) for i, s in enumerate(dataset.samples)))
+    ordered = [sample for _, sample in sorted(pairs, key=lambda pair: pair[0])]
+    return EvaluationDataset(dataset.name, tuple(ordered))
 
 
 async def _score(
@@ -245,16 +359,29 @@ async def _score(
     duration_ms: float = 0.0,
     timeout_per_metric: float | None = None,
     thresholds: Mapping[str, float] | None = None,
+    classifiers: Sequence[Classifier] = (),
+    sample: LLMTestCase | ConversationalTestCase | None = None,
+    result_cache: Any = None,
 ) -> CaseEvaluation:
     """跑全部指标；**指标本身失败不中断**（返回 `status="error"` + reason）。"""
     outcomes: list[MetricResult] = []
     overrides = thresholds or {}
     for metric in metrics:
         cols = {c: columns.get(c) for c in metric.required_columns()}
+        cache_key: str | None = None
+        if result_cache is not None and sample is not None:
+            from sec.evaluation.cache import metric_config_key
+
+            cache_key = metric_config_key(metric, sample, cols)
+            hit = result_cache.get(cache_key)
+            if hit is not None:
+                outcomes.append(_with_threshold(hit, overrides))
+                continue
         try:
-            outcomes.append(
-                _with_threshold(await _ascore(metric, cols, timeout_per_metric), overrides)
-            )
+            scored = _with_threshold(await _ascore(metric, cols, timeout_per_metric), overrides)
+            if cache_key is not None and result_cache is not None:
+                result_cache.set(cache_key, scored)
+            outcomes.append(scored)
         except TimeoutError:
             outcomes.append(
                 MetricResult(
@@ -275,14 +402,64 @@ async def _score(
                     threshold=getattr(metric, "threshold", 0.5),
                 )
             )
+    classifications = await _classify(classifiers, columns, sample, timeout_per_metric)
     return CaseEvaluation(
         case_id=case_id,
         output=output,
         metrics=tuple(outcomes),
+        classifications=classifications,
         error=error,
         tokens=tokens,
         duration_ms=duration_ms,
     )
+
+
+async def _classify(
+    classifiers: Sequence[Classifier],
+    columns: dict,
+    sample: LLMTestCase | ConversationalTestCase | None,
+    timeout_per_metric: float | None,
+) -> tuple[ClassificationResult, ...]:
+    """跑分类器；**单个失败不中断**（记 `status="error"`）。"""
+    if not classifiers:
+        return ()
+    out: list[ClassificationResult] = []
+    multi = isinstance(sample, ConversationalTestCase)
+    for classifier in classifiers:
+        # 多轮样本没有 `response` 列——以前会导致 state 为空、分类器纯猜
+        cols = (
+            {"turns": sample.turns}
+            if multi and sample is not None
+            else {c: columns.get(c) for c in classifier.required_columns()}
+        )
+        expected = classifier.expected_of(sample) if sample is not None else None
+        try:
+            if timeout_per_metric is None:
+                result = await classifier.aclassify(**cols)
+            else:
+                async with asyncio.timeout(timeout_per_metric):
+                    result = await classifier.aclassify(**cols)
+        except TimeoutError:
+            result = ClassificationResult(
+                classifier=classifier.name,
+                label=None,
+                expected=expected,
+                reason=f"分类超时（>{timeout_per_metric}s）",
+                status="error",
+            )
+        out.append(
+            result
+            if result.expected is not None
+            else ClassificationResult(
+                classifier=result.classifier,
+                label=result.label,
+                expected=expected,
+                reason=result.reason,
+                status=result.status,
+                traces=result.traces,
+            )
+        )
+    return tuple(out)
 
 
 def _with_threshold(result: MetricResult, overrides: Mapping[str, float]) -> MetricResult:
@@ -323,53 +500,37 @@ def _tokens(run: SampleRun) -> int:
 
 def _to_sample_run(
     result: RunResult,
-    sample: SingleTurnSample,
+    sample: LLMTestCase,
     retrieved: list[str],
+    *,
+    trace: Span | None = None,
 ) -> SampleRun:
     """从 `RunResult` 填样本 + 派生多轮会话（含工具轨迹，不再丢参数）。"""
     filled = replace(
         sample,
         response=result.final.text if result.final is not None else "",
         retrieved_contexts=tuple(retrieved),
+        trace=trace if trace is not None else sample.trace,
     )
     return SampleRun(
         sample=filled,
-        conversation=_to_conversation(result.messages),
+        conversation=_to_conversation(result.messages, retrieved),
+        trace=filled.trace,
         model_calls=result.model_calls,
     )
 
 
-def _to_conversation(messages: list[AnyMessage]) -> MultiTurnSample | None:
-    """sec 消息 → ragas 风格消息（HumanMessage / AIMessage / ToolMessage）。"""
-    from sec.messages.message import (
-        AssistantMessage as SecAssistant,
-    )
-    from sec.messages.message import (
-        ToolResultMessage as SecToolResult,
-    )
-    from sec.messages.message import (
-        UserMessage as SecUser,
-    )
+def _to_conversation(
+    messages: list[AnyMessage],
+    retrieval: list[str],
+) -> ConversationalTestCase | None:
+    """sec 消息 → `Turn` 列表（**唯一派生点**，委托 `sample.turns_of`）。"""
+    from sec.evaluation.sample import turns_of
 
-    out: list[HumanMessage | AIMessage | ToolMessage] = []
-    for m in messages:
-        if isinstance(m, SecUser):
-            out.append(HumanMessage(content=m.text))
-        elif isinstance(m, SecAssistant):
-            out.append(
-                AIMessage(
-                    content=m.text,
-                    tool_calls=tuple(
-                        ToolCall(name=t.name, args=dict(t.arguments)) for t in m.tool_uses
-                    ),
-                )
-            )
-        elif isinstance(m, SecToolResult):
-            out.append(ToolMessage(content=m.text))
-        # System / Summary / Evidence 消息 ragas 无对应物，跳过
-    if not out:
+    turns = turns_of(messages, retrieval_context=tuple(retrieval))
+    if not turns:
         return None
-    return MultiTurnSample(user_input=tuple(out))
+    return ConversationalTestCase(turns=turns)
 
 
 def _first_correction(

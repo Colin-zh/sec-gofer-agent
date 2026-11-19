@@ -11,45 +11,81 @@ status: implemented
 
 ## 职责
 
-数据模型与 ragas 对齐（见 [[evaluation/指标清单]]）：**一个样本对象同时承载「静态期望」与「动态产物」**，
-用「填了哪些列」区分，不再分 `Case`/`CaseRun` 两类。
+**一个样本对象同时承载「静态期望」与「动态产物」**，用「填了哪些列」区分，不分 `Case`/`CaseRun`。
+
+**M1 起主参照换成 deepeval**（[[evaluation/deepeval借鉴规划]]）：列名保持 sec 现状，
+**结构**对齐 deepeval——类名 `LLMTestCase` / `ConversationalTestCase`，多轮用 `Turn` 列表。
 
 ```python
 @dataclass(frozen=True, slots=True)
-class SingleTurnSample:
-    user_input: str | None = None                    # = task
-    response: str | None = None                      # = output（跑完填）
-    retrieved_contexts: tuple[str, ...] | None = None  # 实际检索（跑完填）
-    reference_contexts: tuple[str, ...] | None = None  # goldens
-    reference: str | None = None                     # = expected
+class ToolCall:                       # 相等语义：name + args + output（不比 type）
+    name: str
+    args: dict[str, Any] = {}
+    type: ToolType = ToolType.FUNCTION   # function / mcp
+    output: Any = None                   # 工具返回（ToolUse / ArgumentCorrectness 要看）
+
+@dataclass(frozen=True, slots=True)
+class Turn:                           # per-turn 归属是它存在的理由
+    role: Literal["user", "assistant"]
+    content: str
+    retrieval_context: tuple[str, ...] | None = None   # 该轮检索到的
+    tools_called: tuple[ToolCall, ...] | None = None   # 该轮调用的
+    latency_ms: float | None = None
+    interrupted: bool | None = None                    # HITL
+    metadata: dict[str, Any] | None = None
+
+@dataclass(frozen=True, slots=True)
+class LLMTestCase:                    # 原 SingleTurnSample
+    # 基础三件套
+    user_input: str | None = None
+    response: str | None = None                          # 跑完填
+    reference: str | None = None
+    # RAG 线索
+    reference_contexts: tuple[str, ...] | None = None    # 预期线索（人标注）
+    retrieved_contexts: tuple[str, ...] | None = None    # 真实召回（运行期采）
+    # 工具
+    tools_called: tuple[ToolCall, ...] | None = None
+    reference_tool_calls: tuple[ToolCall, ...] | None = None
+    # 判定口径
+    expected_labels: dict[str, str] | None = None        # 分类器的期望标签
     rubric: dict[str, str] | None = None
+    # 证据与来源
+    trace: Span | None = None                            # 轨迹指标用（requires_trace）
+    mcp_servers: tuple[MCPServer, ...] | None = None
+    # 元信息
+    metadata / tags / name / flaky
     multi_responses: tuple[str, ...] | None = None
 
 @dataclass(frozen=True, slots=True)
-class MultiTurnSample:
-    user_input: tuple[HumanMessage | AIMessage | ToolMessage, ...]  # 会话消息流
-    reference: str | None = None
-    reference_tool_calls: tuple[ToolCall, ...] | None = None        # 期望工具（含 args）
-    rubric: dict[str, str] | None = None
-    reference_topics: tuple[str, ...] | None = None
+class ConversationalTestCase:         # 原 MultiTurnSample
+    turns: tuple[Turn, ...]                                  # **不得为空**
+    reference / reference_tool_calls / reference_topics / rubric
+    reference_contexts: tuple[str, ...] | None = None        # 会话级 goldens
+    expected_labels: dict[str, str] | None = None
+    scenario / user_description / expected_outcome / chatbot_role   # 模拟器输入（M4）
+    trace / mcp_servers / metadata / tags / name / flaky
 
 @dataclass(frozen=True, slots=True)
 class EvaluationDataset:
     name: str
-    samples: tuple[SingleTurnSample | MultiTurnSample, ...] = ()
+    samples: tuple[LLMTestCase | ConversationalTestCase, ...] = ()   # **不能混单双轮**
 
 @dataclass(frozen=True, slots=True)
 class SampleRun:
-    sample: SingleTurnSample                       # 已填 response / retrieved_contexts
-    conversation: MultiTurnSample | None = None    # 从 RunResult.messages 派生（工具轨迹）
+    sample: LLMTestCase
+    conversation: ConversationalTestCase | None = None   # 从 RunResult.messages 派生
+    trace: Span | None = None                            # run 的根 span（自动回填）
     model_calls: tuple[ModelCallRecord, ...] = ()
     duration_ms: float = 0.0
     error: str | None = None
 ```
 
+**`Turn` 由 `sec.messages` 派生**（`turns_of()`），不再自有一套消息模型——
+`HumanMessage` / `AIMessage` / `ToolMessage` 三个类已删除。
+
 ## 关键决策
 
-### 决策 1：一刀切删除 `Case`/`CaseRun`，对齐 ragas 列名
+### 决策 1：一刀切删除 `Case`/`CaseRun`（列名沿用 ragas 一套）
 
 `task→user_input`、`expected→reference`、`context→reference_contexts`、
 `output→response`、`retrieval_context→retrieved_contexts`、`expected_tools→reference_tool_calls`。
@@ -62,10 +98,14 @@ input+golden 列，`run_sample()` 跑完填 `response`/`retrieved_contexts` 等�
 ragas 假设样本已填好、只负责打分；sec 要「先跑再评」，所以 `run_sample()` 的产物
 （`model_calls`/`duration_ms`/`error` + 派生的 `conversation`）单独挂在 `SampleRun`，不污染样本列。
 
-### 决策 3：`conversation` 承载工具轨迹（不再丢参数）
+### 决策 3：`conversation` 承载工具轨迹（per-turn）
 
-`_collect_tool_calls` 之前只抽工具名；现在从 `RunResult.messages` 派生 `MultiTurnSample`，
-`AIMessage.tool_calls` 带 `ToolCall(name, args)`，供 P3 的 `ToolCallAccuracy`/`ToolCallF1` 用。
+`_to_conversation()` 委托 `turns_of()` 把 `RunResult.messages` 派生为 `Turn` 列表：
+工具调用挂在**该轮** `Turn.tools_called` 上，工具结果回填进 `ToolCall.output`。
+供 `ToolCallAccuracy` / `ToolCallF1` 用。
+
+> **已知限制**：`retrieval_context` 目前归到**最后一个 assistant 轮**（现有 run 只有全局
+> 检索列表，没有 per-turn 归属）。真正的 per-turn 检索归属是 M4 的活。
 
 ### 决策 4：`retrieved_contexts` 与 `reference_contexts` 分开
 

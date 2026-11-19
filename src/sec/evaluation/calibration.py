@@ -16,7 +16,7 @@ sec 现在的指标只会「出分」，从不回答「这个分可不可信」�
 
 ```python
 gold = [
-    CalibrationSample(SingleTurnSample(user_input="…", response="…", reference="…"), 1.0),
+    CalibrationSample(LLMTestCase(user_input="…", response="…", reference="…"), 1.0),
     ...
 ]
 report = await calibrate(ExactMatch(), gold)
@@ -38,7 +38,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sec.evaluation.sample import EvaluationDataset, MultiTurnSample, SingleTurnSample
+from sec.evaluation.sample import ConversationalTestCase, EvaluationDataset, LLMTestCase
 from sec.evaluation.validation import validate_metrics
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ __all__ = [
 class CalibrationSample:
     """一条人工标注：样本 + 人给的分数。"""
 
-    sample: SingleTurnSample | MultiTurnSample
+    sample: LLMTestCase | ConversationalTestCase
     gold_value: float
     gold_reason: str = ""
     annotator: str = ""

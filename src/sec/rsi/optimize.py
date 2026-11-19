@@ -49,6 +49,7 @@ metric.set_instructions(result.best.instructions)
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 from sec.llm.calls import CallKind, call_kind
@@ -73,7 +74,9 @@ __all__ = [
     "MSELoss",
     "OptimizationResult",
     "PromptCandidate",
+    "TieBreaker",
     "best_index",
+    "pareto_frontier",
 ]
 
 
@@ -136,12 +139,89 @@ class BinaryMetricLoss:
         raise ValueError(f"未知 metric: {self.metric}")
 
 
-def best_index(loss: Loss, values: Sequence[float]) -> int:
-    """按 loss 自己的方向取最优下标（`MSELoss` 取最小，`BinaryMetricLoss` 取最大）。"""
+class TieBreaker(StrEnum):
+    """同分时选谁（deepeval 同款三档）。
+
+    | 档 | 选 | 语义 |
+    | --- | --- | --- |
+    | `PREFER_ROOT` | 下标最小 | 偏祖先 = 「不改就不改」（baseline 通常排最前） |
+    | `PREFER_CHILD` | 下标最大 | 偏后代 = 「能改就改」 |
+    | `RANDOM` | 随机 | 抽签（需要 `seed`，保证可复现） |
+    """
+
+    PREFER_ROOT = "prefer_root"
+    PREFER_CHILD = "prefer_child"
+    RANDOM = "random"
+
+
+def best_index(
+    loss: Loss,
+    values: Sequence[float],
+    *,
+    tie_tolerance: float = 1e-9,
+    policy: TieBreaker = TieBreaker.PREFER_ROOT,
+    seed: int = 42,
+) -> int:
+    """按 loss 自己的方向取最优下标；同分按 `policy` 裁决。
+
+    `tie_tolerance` 让「差 1e-12」不算分出胜负——浮点比较的常识。
+    """
     if not values:
         raise ValueError("values 为空")
     better = max if loss.higher_is_better else min
-    return values.index(better(values))
+    best_value = better(values)
+    tied = [i for i, value in enumerate(values) if abs(value - best_value) <= tie_tolerance]
+    if len(tied) == 1:
+        return tied[0]
+    if policy is TieBreaker.PREFER_ROOT:
+        return tied[0]
+    if policy is TieBreaker.PREFER_CHILD:
+        return tied[-1]
+    import random as _random
+
+    return _random.Random(seed).choice(tied)
+
+
+def pareto_frontier(
+    candidates: Mapping[str, Sequence[float]],
+    *,
+    directions: Sequence[bool] | None = None,
+) -> tuple[str, ...]:
+    """多目标非支配集（**所有目标默认 maximize**）。
+
+    与 `evaluation/cost.py::pareto_front` 的区别：那个只吃 `CostProfile`（6 维成本），
+    这个吃任意 `{候选名: 各指标分数}`，用于 RSI 的多指标选型。
+
+    Args:
+        candidates: `{名字: 分数向量}`（长度必须一致）。
+        directions: 每个目标是否「越大越好」；`None` = 全部越大越好。
+
+    Returns:
+        非支配候选名（按输入顺序）。
+    """
+    names = list(candidates)
+    if not names:
+        return ()
+    vectors = {name: [float(v) for v in candidates[name]] for name in names}
+    width = len(next(iter(vectors.values())))
+    if any(len(v) != width for v in vectors.values()):
+        raise ValueError("所有候选的分数向量长度必须一致")
+    bigger = list(directions) if directions is not None else [True] * width
+    if len(bigger) != width:
+        raise ValueError("directions 长度必须与分数向量一致")
+
+    def dominates(a: Sequence[float], b: Sequence[float]) -> bool:
+        no_worse = all((x >= y) if up else (x <= y) for x, y, up in zip(a, b, bigger, strict=True))
+        strictly_better = any(
+            (x > y) if up else (x < y) for x, y, up in zip(a, b, bigger, strict=True)
+        )
+        return no_worse and strictly_better
+
+    return tuple(
+        name
+        for name in names
+        if not any(dominates(vectors[other], vectors[name]) for other in names if other != name)
+    )
 
 
 # ── 候选与结果 ──────────────────────────────────────────────────

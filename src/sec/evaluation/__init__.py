@@ -3,11 +3,11 @@
 设计文档：`docs/notes/SecGoferAgent/evaluation/指标清单.md`
 
 ```python
-from sec.evaluation import EvaluationDataset, SingleTurnSample, ExactMatch, evaluate
+from sec.evaluation import EvaluationDataset, LLMTestCase, ExactMatch, evaluate
 
 dataset = EvaluationDataset(
     "smoke",
-    (SingleTurnSample(user_input="...", reference="..."),),
+    (LLMTestCase(user_input="...", reference="..."),),
 )
 
 report = await evaluate(
@@ -20,6 +20,17 @@ print(report.render())
 ```
 """
 
+from sec.evaluation.arena import (
+    TIE,
+    ArenaGEval,
+    ArenaReport,
+    ArenaTestCase,
+    ArenaVerdict,
+    Contestant,
+    compare,
+)
+from sec.evaluation.assertions import assert_test
+from sec.evaluation.cache import CacheConfig, ResultCache, metric_config_key
 from sec.evaluation.calibration import (
     CalibrationReport,
     CalibrationSample,
@@ -27,6 +38,26 @@ from sec.evaluation.calibration import (
     cohen_kappa,
     landis_koch,
     pearson,
+)
+from sec.evaluation.classifier import (
+    NONE_LABEL,
+    Abstention,
+    Clarification,
+    ClassificationResult,
+    Classifier,
+    DataLeakage,
+    Escalation,
+    ForbiddenCommitments,
+    InstructionCompleteness,
+    Label,
+    PromptInjection,
+    Refusal,
+    RequiredDisclosure,
+    Resolution,
+    ResponseLanguage,
+    ScopeAdherence,
+    ToneAdherence,
+    validate_classifiers,
 )
 from sec.evaluation.cost import (
     CostProfile,
@@ -36,6 +67,11 @@ from sec.evaluation.cost import (
     pareto_front,
 )
 from sec.evaluation.eval_config import EvalConfig, Perturbation
+from sec.evaluation.expectations import (
+    Expectations,
+    ExpectationVerdict,
+    check_expectations,
+)
 from sec.evaluation.metrics import (
     AnswerRelevancy,
     ContextRecall,
@@ -45,6 +81,10 @@ from sec.evaluation.metrics import (
     ExactMatch,
     Faithfulness,
     GEval,
+    JevChoice,
+    JevEval,
+    JevNoul,
+    JevScore,
     Metric,
     MetricResult,
     NumericValidator,
@@ -63,18 +103,41 @@ from sec.evaluation.report import (
     ReportDiff,
     diff,
 )
-from sec.evaluation.runner import evaluate, run_sample
+from sec.evaluation.runner import evaluate, run_eval, run_sample
 from sec.evaluation.sample import (
-    AIMessage,
+    ConversationalTestCase,
     EvaluationDataset,
-    HumanMessage,
-    MultiTurnSample,
+    LLMTestCase,
+    MCPServer,
     SampleRun,
-    SingleTurnSample,
     ToolCall,
-    ToolMessage,
+    ToolType,
+    Turn,
+    classify_mcp_tools,
+    turns_of,
+)
+from sec.evaluation.serialization import (
+    DEFAULT_DELIMITER,
+    dataset_to_rows,
+    read_csv,
+    read_jsonl,
+    write_csv,
+    write_jsonl,
+)
+from sec.evaluation.simulator import (
+    DEFAULT_MAX_USER_TURNS,
+    ConversationalGolden,
+    ConversationSimulator,
+)
+from sec.evaluation.spans import (
+    llm_spans,
+    render_spans,
+    spans_of,
+    spans_of_kind,
+    tool_spans,
 )
 from sec.evaluation.synthesis import (
+    Evolution,
     Provenance,
     QAPair,
     SingleHopSynthesizer,
@@ -84,8 +147,35 @@ from sec.evaluation.synthesis import (
 from sec.evaluation.validation import remap_columns, validate_metrics
 
 __all__ = [
-    "AIMessage",
     "AnswerRelevancy",
+    "Clarification",
+    "ClassificationResult",
+    "Classifier",
+    "Escalation",
+    "Label",
+    "NONE_LABEL",
+    "Refusal",
+    "Resolution",
+    "ScopeAdherence",
+    "validate_classifiers",
+    "ExpectationVerdict",
+    "Expectations",
+    "assert_test",
+    "check_expectations",
+    "Abstention",
+    "ArenaGEval",
+    "ArenaReport",
+    "ArenaTestCase",
+    "ArenaVerdict",
+    "CacheConfig",
+    "Contestant",
+    "DataLeakage",
+    "ForbiddenCommitments",
+    "InstructionCompleteness",
+    "ResultCache",
+    "TIE",
+    "compare",
+    "metric_config_key",
     "CalibrationReport",
     "CalibrationSample",
     "calibrate",
@@ -105,36 +195,69 @@ __all__ = [
     "ExactMatch",
     "Faithfulness",
     "GEval",
-    "HumanMessage",
     "invariance",
     "landis_koch",
     "InvarianceResult",
+    "JevChoice",
+    "JevEval",
+    "JevNoul",
+    "JevScore",
     "Metric",
     "MetricResult",
-    "MultiTurnSample",
+    "ConversationalGolden",
+    "ConversationalTestCase",
+    "ConversationSimulator",
+    "DEFAULT_DELIMITER",
+    "DEFAULT_MAX_USER_TURNS",
+    "Turn",
+    "Turn",
     "NumericValidator",
     "pareto_front",
     "pearson",
     "Perturbation",
+    "Evolution",
+    "PromptInjection",
     "Provenance",
+    "RequiredDisclosure",
+    "ResponseLanguage",
     "QAPair",
     "RankingValidator",
     "Regex",
     "Remedy",
     "ReportDiff",
     "remap_columns",
+    "spans_of",
+    "dataset_to_rows",
+    "read_csv",
+    "read_jsonl",
+    "write_csv",
+    "write_jsonl",
+    "spans_of_kind",
+    "tool_spans",
     "validate_metrics",
+    "turns_of",
     "RetryWithHint",
     "ReRetrieve",
+    "llm_spans",
+    "remap_columns",
+    "render_spans",
+    "run_eval",
     "run_sample",
     "SampleRun",
     "SingleHopSynthesizer",
-    "SingleTurnSample",
+    "LLMTestCase",
+    "MCPServer",
+    "classify_mcp_tools",
+    "MCPServer",
+    "classify_mcp_tools",
     "StringPresence",
     "SynthesisConfig",
     "SynthesisResult",
     "ToolCall",
-    "ToolMessage",
+    "ToneAdherence",
+    "ToolType",
+    "ToneAdherence",
+    "ToolType",
     "cohen_kappa",
     "diff",
     "discrete_metric",

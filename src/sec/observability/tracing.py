@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Generator, Iterable
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -695,6 +695,51 @@ def span(
     无 bus 且不在 run 内时静默 no-op（yield None），不抛异常也不打点。
     """
     return _Span(name, bus, attrs, kind=kind)
+
+
+@asynccontextmanager
+async def trace_session(
+    bus: EventBus,
+    *,
+    recorder: TraceRecorder | None = None,
+    task: str = "",
+    system_prompt: str = "",
+) -> AsyncIterator[TraceRecorder]:
+    """开一段**被观测的执行**——给**不是 sec.Agent** 的外部系统用。
+
+    为什么需要它：`span()` 要挂在 root 下，而 root 只由 `agent_start` 创建。
+    外部 agent 不跑 sec 的 runtime，就没有 `agent_start`，`span()` 会被静默丢弃
+    （`_add()` 里 `parent is None`）。本函数发的就是那条 `agent_start`。
+
+        async with trace_session(bus) as rec:
+            async with span("my-agent", kind="agent", bus=bus):
+                ...
+        case = LLMTestCase(..., trace=rec.span)
+
+    **为什么不让 `span()` 自建 root**：`span_*` 事件不带 `session_id`，
+    自建的 root 会落进 key 为 `""` 的 state，`freeze_all()` 会把它当成一条
+    独立的 trace 落库（session_id 为空），污染 trace 历史。
+
+    Yields:
+        挂在 `bus` 上的 `TraceRecorder`；`recorder.span` 就是这段执行的根 span。
+    """
+    from sec.runtime.hooks import bind_run_session
+
+    rec = recorder or TraceRecorder(redact=True)
+    if getattr(bus, "tracing", None) is None:
+        from sec.observability.attach import attach
+
+        attach(bus, tracing=rec, metrics=None, otel=False)
+
+    session_id = f"trace-{new_span_id()}"
+    with bind_run_session(session_id):
+        await bus.dispatch(Event.agent_start(system_prompt=system_prompt, task=task))
+        try:
+            yield rec
+        finally:
+            await bus.dispatch(
+                Event.agent_end(stop_reason="stop", output="", session_id=session_id)
+            )
 
 
 def _dispatch_sync(loop: Any, bus: EventBus | None, event: Any) -> None:

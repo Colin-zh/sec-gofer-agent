@@ -28,11 +28,12 @@ from sec.evaluation import (
     EvaluationDataset,
     ExactMatch,
     GEval,
+    LLMTestCase,
     RetryWithHint,
-    SingleTurnSample,
     StringPresence,
     diff,
     evaluate,
+    run_eval,
     run_sample,
 )
 from sec.llm.base import Completed, StreamEvent
@@ -121,9 +122,9 @@ def build_dataset() -> EvaluationDataset:
     return EvaluationDataset(
         "risk-smoke",
         (
-            SingleTurnSample(user_input="risk high 怎么处理", reference="结论：高风险"),
-            SingleTurnSample(user_input="risk low 怎么处理", reference="结论：低风险"),
-            SingleTurnSample(user_input="risk high 复核", reference="结论：高风险"),
+            LLMTestCase(user_input="risk high 怎么处理", reference="结论：高风险"),
+            LLMTestCase(user_input="risk low 怎么处理", reference="结论：低风险"),
+            LLMTestCase(user_input="risk high 复核", reference="结论：高风险"),
         ),
     )
 
@@ -137,13 +138,14 @@ async def demo_offline() -> None:
     print("① 离线回归：改了 prompt 有没有变差？")
     print("=" * 66)
 
-    report = await evaluate(
+    # 驱动层先跑 agent，评估层只评（M1：agent 不再是 evaluate 的参数）
+    filled = await run_eval(
         build_dataset(),
-        [ExactMatch(), StringPresence()],
-        settings=SETTINGS,
         agent=build_agent(),
+        settings=SETTINGS,
         provider=FakeClassifier({"high": "高风险", "low": "中风险"}),  # ← low 故意答错
     )
+    report = await evaluate(filled, [ExactMatch(), StringPresence()])
     print(report.render())
     print()
     print("要点：")
@@ -195,7 +197,7 @@ async def demo_llm_metric() -> None:
     print("=" * 66)
 
     judge = FakeJudge('{"score": 0.85, "reason": "结论明确，理由充分"}')
-    sample = SingleTurnSample(user_input="解释为什么 high 风险要人工复核")
+    sample = LLMTestCase(user_input="解释为什么 high 风险要人工复核")
     run = await run_sample(
         sample,
         settings=SETTINGS,
@@ -204,7 +206,7 @@ async def demo_llm_metric() -> None:
     )
     print(f"Agent 输出: {run.sample.response!r}")
 
-    result = await GEval(provider=judge, criteria="结论明确、有理由", threshold=0.7).ascore(
+    result = await GEval(llm_provider=judge, criteria="结论明确、有理由", threshold=0.7).ascore(
         user_input=sample.user_input, response=run.sample.response
     )
     print(f"GEval → value={result.value} passed={result.passed} reason={result.reason!r}")
@@ -224,7 +226,7 @@ async def demo_self_heal() -> None:
     print("③ 自愈：一次没过，自己纠正一次")
     print("=" * 66)
 
-    sample = SingleTurnSample(user_input="risk high 怎么处理", reference="结论：高风险")
+    sample = LLMTestCase(user_input="risk high 怎么处理", reference="结论：高风险")
 
     # 第一版：第一次答错
     wrong = FakeClassifier({"high": "中风险", "low": "低风险"})

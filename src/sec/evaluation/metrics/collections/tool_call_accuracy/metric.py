@@ -8,9 +8,14 @@ from sec.evaluation.metrics.collections.tool_call_accuracy.util import (
     sorted_key_for_tool_call,
 )
 from sec.evaluation.metrics.result import MetricResult
-from sec.evaluation.sample import AIMessage, ToolCall
+from sec.evaluation.sample import ToolCall, Turn
 
 __all__ = ["ToolCallAccuracy"]
+
+
+def _tool_calls_of(turns: tuple[Turn, ...]) -> list[ToolCall]:
+    """按轮收集工具调用（`Turn.tools_called` 是 per-turn 的）。"""
+    return [call for turn in turns for call in (turn.tools_called or ())]
 
 
 class ToolCallAccuracy(Metric):
@@ -28,13 +33,10 @@ class ToolCallAccuracy(Metric):
 
     async def ascore(
         self,
-        user_input: tuple,
+        turns: tuple[Turn, ...],
         reference_tool_calls: tuple[ToolCall, ...],
     ) -> MetricResult:
-        pred: list[ToolCall] = []
-        for m in user_input:
-            if isinstance(m, AIMessage) and m.tool_calls:
-                pred.extend(m.tool_calls)
+        pred = _tool_calls_of(turns)
 
         if not pred and not reference_tool_calls:
             return self._result(1.0)

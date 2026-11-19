@@ -13,11 +13,12 @@ from sec.evaluation.metrics.collections.context_recall.util import (
 )
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
 from sec.llm.calls import CallKind
-from sec.llm.judge import Judge, resolve_judge
+from sec.llm.judge import EvalModeName, SystemOneProvider, judge_and_provider
 from sec.prompt import from_dict, parse_json
 
 if TYPE_CHECKING:
     from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["ContextRecall"]
 
@@ -25,20 +26,20 @@ __all__ = ["ContextRecall"]
 class ContextRecall(Metric):
     def __init__(
         self,
-        provider,
-        judge: Judge | None = None,
+        llm_provider: ModelProvider | None = None,
+        system_one_provider: SystemOneProvider | None = None,
+        eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "context_recall",
         threshold: float = 0.7,
     ) -> None:
-        self.provider = provider
-        resolved = (
-            judge
-            if judge is not None
-            else resolve_judge(settings, provider, kind=CallKind.EVALUATION_JUDGE)
+        self.llm_provider, self.judge = judge_and_provider(
+            llm_provider,
+            system_one_provider=system_one_provider,
+            eval_mode=eval_mode,
+            settings=settings,
+            kind=CallKind.EVALUATION_JUDGE,
         )
-        assert resolved is not None  # provider 必传，resolve_judge 必返回 Judge
-        self.judge = resolved
         self.name = name
         self.threshold = threshold
         self.claim_prompt = ReferenceClaimPrompt()
@@ -91,7 +92,7 @@ class ContextRecall(Metric):
     async def _split(self, reference: str) -> list[str]:
         try:
             raw = await ask(
-                self.provider, self.claim_prompt.to_string(ReferenceClaimInput(text=reference))
+                self.llm_provider, self.claim_prompt.to_string(ReferenceClaimInput(text=reference))
             )
             data = parse_json(raw)
             return from_dict(ReferenceClaimOutput, data).claims if data else []

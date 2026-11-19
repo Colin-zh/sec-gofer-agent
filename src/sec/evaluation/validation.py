@@ -21,13 +21,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
-from sec.evaluation.sample import MultiTurnSample, SingleTurnSample
+from sec.evaluation.sample import ConversationalTestCase, LLMTestCase
 
 if TYPE_CHECKING:
     from sec.evaluation.metrics.base import Metric
 
 __all__ = [
     "ALL_COLUMNS",
+    "LIST_COLUMNS",
     "MULTI_COLUMNS",
     "RUNTIME_FILLED",
     "SINGLE_COLUMNS",
@@ -35,9 +36,23 @@ __all__ = [
     "validate_metrics",
 ]
 
-SINGLE_COLUMNS = frozenset(f.name for f in fields(SingleTurnSample))
-MULTI_COLUMNS = frozenset(f.name for f in fields(MultiTurnSample))
+SINGLE_COLUMNS = frozenset(f.name for f in fields(LLMTestCase))
+MULTI_COLUMNS = frozenset(f.name for f in fields(ConversationalTestCase))
 ALL_COLUMNS = SINGLE_COLUMNS | MULTI_COLUMNS
+
+LIST_COLUMNS = frozenset(
+    {
+        "retrieved_contexts",
+        "reference_contexts",
+        "tools_called",
+        "reference_tool_calls",
+        "reference_topics",
+        "multi_responses",
+        "tags",
+        "turns",
+    }
+)
+"""元组/列表型列——CSV 里是分隔符连接的字符串，读回来要切。"""
 
 RUNTIME_FILLED = frozenset({"response", "retrieved_contexts"})
 """由 `run_sample()` **跑完**才填的列，输入样本允许空。
@@ -49,7 +64,7 @@ RUNTIME_FILLED = frozenset({"response", "retrieved_contexts"})
 
 
 def validate_metrics(
-    samples: Iterable[SingleTurnSample | MultiTurnSample],
+    samples: Iterable[LLMTestCase | ConversationalTestCase],
     metrics: Sequence[Metric],
     *,
     allow_runtime: bool = True,
@@ -70,7 +85,7 @@ def validate_metrics(
     _check_column_names(metrics)
 
     for index, sample in enumerate(samples):
-        multi = isinstance(sample, MultiTurnSample)
+        multi = isinstance(sample, ConversationalTestCase)
         kind = "multi" if multi else "single"
         present = set(sample.to_dict())
         for metric in metrics:
@@ -83,6 +98,30 @@ def validate_metrics(
             need = set(metric.required_columns()) - set(metric.optional_columns())
             if not multi and allow_runtime:
                 need -= RUNTIME_FILLED
+            if metric.requires_trace and getattr(sample, "trace", None) is None:
+                raise ValueError(
+                    f"样本 #{index}: 指标 {metric.name} 需要 trace（轨迹指标），"
+                    f"但 {type(sample).__name__}.trace 为 None"
+                )
+            turn_need = set(metric.turn_columns())
+            if turn_need:
+                if not multi:
+                    raise ValueError(
+                        f"样本 #{index}: 指标 {metric.name} 需要 Turn 字段 {sorted(turn_need)}，"
+                        f"但拿到的是单轮样本"
+                    )
+                available = {
+                    field.name
+                    for turn in sample.turns
+                    for field in fields(turn)
+                    if getattr(turn, field.name) is not None
+                }
+                missing_turn = sorted(turn_need - available)
+                if missing_turn:
+                    raise ValueError(
+                        f"样本 #{index}: 指标 {metric.name} 需要 Turn 字段 {missing_turn}，"
+                        f"但这批会话里一个都没有（如「没有检索线索，TurnFaithfulness 跑不了」）"
+                    )
             missing = sorted(need - present)
             if missing:
                 raise ValueError(
@@ -98,7 +137,7 @@ def remap_columns(
     """把自定义列名搬成标准列名（`{源列: 目标列}`）。
 
     只填**目标列为空**的槽位（不覆盖已有值）；源列不存在就跳过。
-    用于把 CSV / JSON 行对齐到 `SingleTurnSample` 的列名。
+    用于把 CSV / JSON 行对齐到 `LLMTestCase` 的列名。
 
     ```python
     remap_columns({"问题": "怎么退款", "response": "7 天无理由"},
@@ -123,7 +162,7 @@ def _check_column_names(metrics: Sequence[Metric]) -> None:
         if unknown:
             raise ValueError(
                 f"指标 {_name(metric)} 声明了未知列 {unknown}；"
-                f"合法列见 SingleTurnSample / MultiTurnSample"
+                f"合法列见 LLMTestCase / ConversationalTestCase"
             )
 
 

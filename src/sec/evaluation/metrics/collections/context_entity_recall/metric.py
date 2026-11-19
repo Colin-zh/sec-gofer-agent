@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sec.evaluation.metrics._llm import ask
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.collections.context_entity_recall.util import (
@@ -10,16 +12,26 @@ from sec.evaluation.metrics.collections.context_entity_recall.util import (
     ExtractEntitiesPrompt,
 )
 from sec.evaluation.metrics.result import MetricResult
+from sec.llm.providers import resolve_provider
 from sec.prompt import from_dict, parse_json
+
+if TYPE_CHECKING:
+    from sec.config.settings import Settings
+    from sec.llm.base import ModelProvider
 
 __all__ = ["ContextEntityRecall"]
 
 
 class ContextEntityRecall(Metric):
     def __init__(
-        self, provider, name: str = "context_entity_recall", threshold: float = 0.5
+        self,
+        llm_provider: ModelProvider | None = None,
+        *,
+        settings: Settings | None = None,
+        name: str = "context_entity_recall",
+        threshold: float = 0.5,
     ) -> None:
-        self.provider = provider
+        self.llm_provider = llm_provider or resolve_provider(settings)
         self.name = name
         self.threshold = threshold
         self.prompt = ExtractEntitiesPrompt()
@@ -34,7 +46,9 @@ class ContextEntityRecall(Metric):
 
     async def _extract(self, text: str) -> list[str]:
         try:
-            raw = await ask(self.provider, self.prompt.to_string(ExtractEntitiesInput(text=text)))
+            raw = await ask(
+                self.llm_provider, self.prompt.to_string(ExtractEntitiesInput(text=text))
+            )
             data = parse_json(raw)
             if data is None:
                 return []
