@@ -183,8 +183,12 @@ export function ChatPage() {
     [notify],
   );
 
-  const notifySessions = useCallback(() => {
-    window.dispatchEvent(new Event("sec:sessions-changed"));
+  /** 通知侧栏刷新。带 `renamed` 时把「谁改成了什么名字」也传过去 ——
+   *  聊天页据此**立刻**更新标题，不用等用户切页面。 */
+  const notifySessions = useCallback((renamed?: { id: string; name: string }) => {
+    window.dispatchEvent(
+      new CustomEvent("sec:sessions-changed", { detail: renamed ?? null }),
+    );
   }, []);
 
   const reload = useCallback(async () => {
@@ -235,6 +239,19 @@ export function ChatPage() {
     if (!sessionId) return;
     void reload();
   }, [sessionId, isDraft, reload]);
+
+  // ①b 改名同步：侧栏改名后这里要跟着变（两边任一边改都立刻生效）
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const renamed = (event as CustomEvent<{ id: string; name: string } | null>).detail;
+      if (!renamed || renamed.id !== sessionId) return;
+      // 已经叫这个名字了（就是本页刚改的）→ 不重复拉
+      if (renamed.name === (detail?.name ?? "")) return;
+      void reload();
+    };
+    window.addEventListener("sec:sessions-changed", onChanged);
+    return () => window.removeEventListener("sec:sessions-changed", onChanged);
+  }, [sessionId, detail?.name, reload]);
 
   // ② WS：连上后收增量；`run_end` 时对一次账
   useEffect(() => {
@@ -473,7 +490,9 @@ export function ChatPage() {
     if (next === null) return;
     await api.renameSession(sessionId, next);
     await reload();
-  }, [detail, sessionId, reload]);
+    // **改名后必须广播**：否则左侧边栏还显示旧名字（实测：标题改了、侧栏没动）
+    notifySessions({ id: sessionId, name: next });
+  }, [detail, sessionId, reload, notifySessions]);
 
   const copySessionId = useCallback(() => {
     void doCopy(sessionId);

@@ -161,7 +161,13 @@ export function SessionSidebar() {
                 const next = window.prompt("新名字", item.name);
                 if (next === null) return;
                 await api.renameSession(item.id, next);
-                void reload();
+                // 广播（带名字）：聊天页据此立刻更新标题；本页的监听器会顺手
+                // 刷新列表，所以这里不用再 `reload()` 一次。
+                window.dispatchEvent(
+                  new CustomEvent("sec:sessions-changed", {
+                    detail: { id: item.id, name: next },
+                  }),
+                );
               }}
             >
               改名
