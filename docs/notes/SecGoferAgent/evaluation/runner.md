@@ -74,6 +74,8 @@ print(run.sample.response, run.sample.retrieved_contexts, run.error)
 
 ## 相关
 
+- [[evaluation/repeats]]（重复采样：`pass@k` / `pass^k`，`run_eval(repeats=n)`）
+
 - [[evaluation/评估总览]]（MOC）
 - [[evaluation/dataset]]（样本模型）
 - [[evaluation/metric]]（`ascore`）

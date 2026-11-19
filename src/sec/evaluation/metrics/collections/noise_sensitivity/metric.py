@@ -33,7 +33,7 @@ class NoiseSensitivity(Metric):
         settings: Settings | None = None,
         mode: t.Literal["relevant", "irrelevant"] = "relevant",
         name: str = "noise_sensitivity",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         if mode not in ("relevant", "irrelevant"):
             raise ValueError("mode 必须是 'relevant' 或 'irrelevant'")
@@ -46,7 +46,7 @@ class NoiseSensitivity(Metric):
         )
         self.mode = mode
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.lower_is_better = True  # 越低越好：噪声敏感度 <= threshold 算通过
         self.statement_prompt = StatementGeneratorPrompt()
 
@@ -108,6 +108,9 @@ class NoiseSensitivity(Metric):
                 ),
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(StatementGeneratorOutput, data).statements if data else []
         except Exception:  # noqa: BLE001
             return []

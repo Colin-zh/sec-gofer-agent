@@ -14,21 +14,29 @@ __all__ = ["ToolCallF1"]
 
 
 class ToolCallF1(Metric):
-    sample_type = "multi"
+    #: 单轮 / 多轮都支持（同 `ToolCallAccuracy`）。
+    sample_type = None
 
-    def __init__(self, name: str = "tool_call_f1", threshold: float = 0.5) -> None:
+    def __init__(self, name: str = "tool_call_f1", threshold: float | None = None) -> None:
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(
         self,
-        turns: tuple[Turn, ...],
         reference_tool_calls: tuple[ToolCall, ...],
+        tools_called: tuple[ToolCall, ...] | None = None,
+        turns: tuple[Turn, ...] | None = None,
     ) -> MetricResult:
+        if tools_called is None and turns is None:
+            return self._result(
+                0.0, reason="样本没有 tools_called / turns，无法判定工具调用", status="skipped"
+            )
+        if tools_called is None:
+            tools_called = tuple(
+                call for turn in (turns or ()) for call in (turn.tools_called or ())
+            )
         expected = {tool_call_to_hashable(c) for c in reference_tool_calls}
-        actual = {
-            tool_call_to_hashable(call) for turn in turns for call in (turn.tools_called or ())
-        }
+        actual = {tool_call_to_hashable(call) for call in tools_called}
         tp = len(actual & expected)
         fp = len(actual - expected)
         fn = len(expected - actual)

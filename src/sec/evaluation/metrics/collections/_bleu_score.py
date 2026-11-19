@@ -15,11 +15,11 @@ class BleuScore(Metric):
         self,
         name: str = "bleu_score",
         kwargs: dict[str, t.Any] | None = None,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.kwargs = kwargs or {}
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
         try:
@@ -30,6 +30,8 @@ class BleuScore(Metric):
                 "Install it with `uv pip install sacrebleu`（或 `sec[eval]` extra）"
             ) from exc
 
+        if not reference.strip() or not response.strip():
+            return self._result(0.0, reason="reference 或 response 为空", status="skipped")
         reference_formatted = [[ref] for ref in reference.split(". ")]
         response_formatted = response.split(". ")
         score = corpus_bleu(response_formatted, reference_formatted, **self.kwargs).score / 100

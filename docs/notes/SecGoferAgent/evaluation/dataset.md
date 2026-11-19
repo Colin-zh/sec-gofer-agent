@@ -149,7 +149,8 @@ CSV / JSON 行直接构造数据集。`column_map` 把自定义列名映射到�
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）
-- [[evaluation/指标清单]]（对齐决策与命名映射）
+- [[evaluation/指标速查]]（指标索引与列名对照）
+- [[evaluation/指标详解]]（对齐决策与命名映射）
 - [[evaluation/metric]]（消费样本列）
 - [[evaluation/runner]]（生产 `SampleRun`）
 - [[runtime/runner]]（`RunResult` 的结构）

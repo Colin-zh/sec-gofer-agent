@@ -17,7 +17,7 @@ class DataCompyScore(Metric):
         mode: t.Literal["rows", "columns"] = "rows",
         metric: t.Literal["precision", "recall", "f1"] = "f1",
         name: str = "data_compare_score",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         if mode not in ("rows", "columns"):
             raise ValueError("mode must be 'rows' or 'columns'")
@@ -46,7 +46,7 @@ class DataCompyScore(Metric):
         self.name = name
         self.mode = mode
         self.metric = metric
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
         try:

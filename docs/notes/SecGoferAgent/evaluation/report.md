@@ -43,7 +43,8 @@ class EvaluationReport:
 
 ```python
 report.total           # 样本数
-report.passed          # 全部 scored 指标都过的样本数
+report.passed_cases    # 通过的**样本数**（注意是计数，不是 bool）
+report.all_passed      # 全部样本都过？——要布尔值用这个
 report.skipped         # skipped（不适用）的指标数
 report.errors          # 运行失败 + 指标错误的数
 report.score_by_metric # {"exact_match": 0.8, ...}  ← 每个指标均分（只平均 scored）
@@ -124,8 +125,8 @@ print(regressions(report1, report2))     # 用户自己写 15 行
 report = await evaluate(...)
 
 # CI 门禁
-if report.passed / report.total < 0.9:
-    raise SystemExit(f"通过率 {report.passed}/{report.total} 低于 90%")
+if report.pass_rate < 0.9:
+    raise SystemExit(f"通过率 {report.pass_rate:.0%} 低于 90%")
 
 # 调优：看哪个指标退化
 for metric, mean in report.score_by_metric.items():
@@ -243,6 +244,97 @@ ragas 的 `MetricResult` 只有 `value` / `reason` / `traces`——它是纯测�
 2. 指标自带非默认阈值（`ExactMatch` = 1.0、`Faithfulness` = 0.8），视为有人想过
 
 显式写 `threshold=0.5` 与不写等价（都算未配）——0.5 就是那个「没依据的占位值」。
+
+## 配置摘要行（`render()` 第二行）
+
+报告第一行是「跑了什么」，第二行必须是「**用的什么配置**」——否则「配置有没有生效」
+只能翻代码（`eval_mode` 被忽略、阈值没算进去，这类事在报告里看不出来）。
+
+```text
+dataset: refund   passed 2/2   skipped 0   errors 0   tokens 607   48.8s
+config: judged 2/2 · backend LLMJudge×2 · cache off
+metric           mean     min  fail
+...
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `judged 2/2` | 有几个人配了阈值（分子）/ 一共几个指标结果（分母）。分母全是「未判」时 `pass_rate` 没有解释力 |
+| `backend LLMJudge×2` | 实际用的判定器（`LLMJudge` / `JevJudge` / `FallbackJudge`），按出现次数计。**这就是「到底有没有走 Jev」的自证** |
+| `cache off` / `cache on · hits 3/5` | 结果缓存开关与命中数——重复花钱还是命中，一眼可见 |
+| `skipped` / `errors` | 已在第一行；配置行不再重复 |
+
+实现细节：
+
+- 后端来自 `MetricResult.traces["backend"]`（`Metric._result` 自动写入）；分类器同理写在
+  `ClassificationResult.traces["backend"]`。
+- 缓存命中数由 `_score` 逐样本累加进 `CaseEvaluation.cache_hits`，报告求和。
+
+## 没有打分的结果**不许从表里消失**
+
+指标表（`mean / min / fail`）以前只列「有 `scored` 结果的指标」——于是当某条指标
+**全部 skipped**（例如 `ToolSuccessRate` 遇到「这次 run 一次工具都没调」）时，
+它会从报告里**整行消失**，而第一行的 `skipped` 只有一个总数，看不出是哪个指标。
+
+结果就是：某次评估里最该被看见的那件事（「工具根本没被调用」）在报告里不可见。
+
+现在表格覆盖**所有出现过的指标**，并多一列 `skip` / `err`：
+
+```text
+dataset: refund   passed 1/1   skipped 1   errors 0   tokens 812   3.2s
+config: judged 1/1 · backend LLMJudge×1 · cache off
+
+metric              mean     min  fail  skip  err
+tool_success_rate      —       —     0     1    0      ← 没打分，但仍在表里
+answer_accuracy      1.00    1.00     0     0    0
+```
+
+- `mean` / `min` 在没有 `scored` 值时显示 `—`（不是 0.00——0 是「质量为零」，`—` 是「没判」）。
+- `skip` 与 `err` 分列：跳过是「不适用」，错误是「判失败了」，两者都不该混进均分。
+- 只有 `scored` 的行才进 `pass_rate` / `mean`。
+
+
+## 只有分类器时，报告不能只剩一行
+
+只传 `classifiers=`（不传 `metrics=`）时，旧 `render()` 会打出一张**空表头**：
+
+```text
+dataset: cases   passed 2/2   skipped 2   errors 0   tokens 937   4.9s
+config: judged 0/0 · backend LLMJudge×2 · cache off
+
+metric     mean     min  fail  skip  err        ← 下面一行都没有
+```
+
+三个问题：
+
+1. **空表头**：没有任何指标结果时不该打这张表。
+2. **`judged 0/0`**：没有指标时这个数字没有意义，不该出现。
+3. **分类器的结果根本没进报告**：只能自己 `print(report.label_distribution)` ——
+   一个「分类器报告」里看不到分类器，这说不过去。
+
+现在 `render()` 的行为：
+
+```text
+dataset: cases   passed 2/2   skipped 2   errors 0   tokens 937   4.9s
+config: backend LLMJudge×2 · cache off
+
+classifier         labels       pass  fail  skip  err
+prompt_injection   resisted=1      1     0     1    0
+scope_adherence    in_scope=1      1     0     1    0
+```
+
+规则：
+
+| 条件 | 行为 |
+| --- | --- |
+| 没有任何指标结果 | **不打** metric 表；**不显示** `judged x/y` |
+| 有分类器结果 | 打 classifier 表：`labels`（分布）+ `pass` / `fail` / `skip` |
+| 分类器判错（`judged` 且 `label != expected`） | 进 `失败明细`，格式同指标 |
+| `skip` 列 | 样本没声明期望（`skip_unlabeled=True` 默认）——它**不是**失败 |
+| `err` 列 | 判定失败（模型输出不在标签集内 / 调用失败）——与 `skip` 分开 |
+
+`pass` / `fail` 只统计 `judged` 的分类结果；`—` 表示这一列没有数据。
+
 
 ## 相关
 

@@ -58,7 +58,7 @@ class CompressionQuality(Metric):
         settings: Settings | None = None,
         name: str = "compression_quality",
         weights: tuple[float, float, float] = (0.4, 0.4, 0.2),
-        threshold: float = 0.5,
+        threshold: float | None = None,
         coverage_weights: str | None = None,
     ) -> None:
         if len(weights) != 3 or all(w == 0 for w in weights) or any(w < 0 for w in weights):
@@ -72,7 +72,7 @@ class CompressionQuality(Metric):
         )
         self.name = name
         self.weights = weights
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.coverage_weights = coverage_weights
         self.claim_prompt = TextClaimsPrompt()
 
@@ -105,6 +105,9 @@ class CompressionQuality(Metric):
                 self.llm_provider, self.claim_prompt.to_string(TextClaimsInput(text=text))
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(TextClaimsOutput, data).claims if data else []
         except Exception:  # noqa: BLE001
             return []

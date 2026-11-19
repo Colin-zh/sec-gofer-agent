@@ -25,7 +25,7 @@ class ResponseGroundedness(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "response_groundedness",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -35,14 +35,14 @@ class ResponseGroundedness(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, response: str, retrieved_contexts: tuple[str, ...]) -> MetricResult:
         if not response or not retrieved_contexts:
             return self._result(0.0, reason="缺 response/retrieved_contexts", status="error")
         context = "\n".join(retrieved_contexts)
         if not response.strip() or not context.strip():
-            return self._result(0.0)
+            return self._result(0.0, reason="响应或上下文为空，不适用", status="skipped")
         score = await self.judge.score(
             {"response": response, "context": context},
             "回答有多少内容能被上下文支撑？",

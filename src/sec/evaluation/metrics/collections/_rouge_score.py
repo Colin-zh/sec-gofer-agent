@@ -16,12 +16,12 @@ class RougeScore(Metric):
         rouge_type: t.Literal["rouge1", "rougeL"] = "rougeL",
         mode: t.Literal["fmeasure", "precision", "recall"] = "fmeasure",
         name: str = "rouge_score",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.rouge_type = rouge_type
         self.mode = mode
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
         try:
@@ -32,6 +32,8 @@ class RougeScore(Metric):
                 "Install it with `uv pip install rouge-score`（或 `sec[eval]` extra）"
             ) from exc
 
+        if not reference.strip() or not response.strip():
+            return self._result(0.0, reason="reference 或 response 为空", status="skipped")
         scorer = rouge_scorer.RougeScorer([self.rouge_type], use_stemmer=True)
         scores = scorer.score(reference, response)
         score = getattr(scores[self.rouge_type], self.mode)

@@ -47,9 +47,48 @@ class MetricResult:
 **三态**：`scored` 计入均分/通过率；`skipped`（不适用）与 `error`（judge/解析失败）不计入，
 报告分开统计。指标失败**不抛异常**——返回 `status="error"` + reason，不中断整批。
 
+### 契约：「无法判定」不准有分
+
+这是硬规则，写在这里是因为它是**静默失效**的主要来源（见 [[工程质量门禁]]）：
+
+| 情形 | 必须返回 | 反例（不许） |
+| --- | --- | --- |
+| 模型输出**解析失败**（垃圾 JSON / 空响应） | `status="error"` + reason | `value=1.0`「无 claim」← 解析失败被当成「没事可核」 |
+| 必需输入**空**（`response` 为空、检索为空） | `status="skipped"` + reason | `value=0.0`（看起来像「质量很差」） |
+| 合法但**不适用**（无引用片段、参考工具调用与实调都为空） | `status="skipped"` + reason | `value=1.0`（空对空算满分） |
+| 真的算出来是 0 | `status="scored"` `value=0.0` | — |
+
+判断口诀：**「没数据」和「零分」不能共用一个 0；「解析失败」和「没事可核」不能共用一个 1。**
+
+实现上，`_statements()` / `_claims()` 这类解析 helper **不要 `except Exception: return []`**——
+那会把「后端返回垃圾」和「合法空列表」合并成同一条路。让异常冒泡，由 `runner._score`
+统一兜成 `status="error"`。解析出来的结构若是空（合法但没内容），在 `ascore` 里返回
+`status="skipped"`。
+
+### 阈值的唯一入口：`_init_threshold()`
+
+「阈值是否人配」**不能**用「值 != 0.5」判断（显式传 `0.5` 与没传无法区分）。
+所有指标的构造器统一走一个入口：
+
+```python
+self._init_threshold(threshold, 0.8)     # 参数签名：threshold: float | None = None
+```
+
+规则：
+
+| 情况 | `threshold` | `threshold_explicit` |
+| --- | --- | --- |
+| 没传（`None`） | 指标自带默认（`0.8` / `1.0` / `3.0`…） | 默认值 ≠ 0.5 时为 `True`（作者刻意的配） |
+| 显式传，值与默认相同 | 传的值 | `True` |
+| 内联指标在**类体**写 `threshold = 0.5` | 0.5 | `True`（`__init_subclass__` 认这个声明） |
+| 内联指标什么都没写 | 0.5（继承基类） | `False` → 报告列入「未判指标」 |
+
+**新增需要「显式性」的参数时照这个模式做**：`None` 哨兵 + `*_explicit` 标记 + 单一入口函数，
+不要每处各写一套判断。
+
 ## 内置指标
 
-全部指标的归类、计算逻辑与 ragas 对照见 [[evaluation/指标清单]]。要点：
+指标的三向对照（sec · ragas · deepeval）见 [[evaluation/指标速查]]，计算逻辑见 [[evaluation/指标详解]]。要点：
 
 - 指标统一放在 `metrics/collections/`（ragas 对齐指标 + sec 新增指标，不再分 `extras`）。
 - 判定型指标收 `judge: Judge`（`LLMJudge` / `JevJudge`）；混合型指标收 `provider`（生成）+ `judge`（判定，默认 `LLMJudge(provider)`）。
@@ -97,7 +136,8 @@ GEval().prompts()          → {}（拼字符串调 ask，没有 prompt 对象�
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）
-- [[evaluation/指标清单]]（对齐决策与命名映射）
+- [[evaluation/指标速查]]（分类逻辑与三向对照）
+- [[evaluation/指标详解]]（对齐决策与命名映射）
 - [[evaluation/dataset]]（样本列）
 - [[evaluation/diagnosis]]（`Diagnosis` 三段）
 - [[prompt/提示词总览]]（指标 prompt 组件）

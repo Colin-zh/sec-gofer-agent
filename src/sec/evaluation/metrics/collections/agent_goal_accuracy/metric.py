@@ -52,7 +52,7 @@ class AgentGoalAccuracyWithReference(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "agent_goal_accuracy",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -62,7 +62,7 @@ class AgentGoalAccuracyWithReference(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, turns: tuple[Turn, ...], reference: str) -> MetricResult:
         conversation = _format_conversation(turns)
@@ -84,7 +84,7 @@ class AgentGoalAccuracyWithoutReference(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "agent_goal_accuracy",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -94,7 +94,7 @@ class AgentGoalAccuracyWithoutReference(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.workflow_prompt = InferGoalOutcomePrompt()
 
     async def ascore(self, turns: tuple[Turn, ...]) -> MetricResult:
@@ -116,6 +116,9 @@ class AgentGoalAccuracyWithoutReference(Metric):
             self.llm_provider, self.workflow_prompt.to_string(WorkflowInput(workflow=conversation))
         )
         data = parse_json(raw)
+        if data is None:
+            # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+            raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
         if data is None:
             raise ValueError("infer 输出无法解析")
         return from_dict(WorkflowOutput, data)

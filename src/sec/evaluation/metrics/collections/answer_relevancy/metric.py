@@ -25,12 +25,12 @@ class AnswerRelevancy(Metric):
         embedder: Embedder | None = None,
         settings: Settings | None = None,
         name: str = "answer_relevancy",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider = llm_provider or resolve_provider(settings)
         self.embedder = embedder
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.prompt = QuestionReversePrompt()
 
     async def ascore(self, user_input: str, response: str) -> MetricResult:
@@ -43,9 +43,17 @@ class AnswerRelevancy(Metric):
             return self._result(
                 0.0, reason=f"judge 调用失败: {type(exc).__name__}: {exc}", status="error"
             )
-        questions = [line.strip(" -•\t") for line in text.splitlines() if line.strip()]
+        # 只收「像问题」的行：prompt 要求每行一个问题，垃圾文本/回显原文要判成解析失败，
+        # 否则它会算出一个 0 分相似度 —— 看起来像「答得不切题」，其实是没判出来。
+        questions = [
+            line.strip(" -•\t")
+            for line in text.splitlines()
+            if line.strip() and ("?" in line or "？" in line)
+        ]
         if not questions:
-            return self._result(0.0, reason="无法反推问题", status="error")
+            return self._result(
+                0.0, reason="无法从输出反推出问题（模型没按格式返回）", status="error"
+            )
         score = await self._similarity(user_input, questions)
         return self._result(
             score,

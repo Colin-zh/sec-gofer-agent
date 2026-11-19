@@ -83,6 +83,13 @@ class Classifier:
     """判定指令；留空则用默认模板（标签描述本身就是边界）。"""
     allow_none: bool = False
     """True 时 judge 可以选 `NONE`（`label=None`，不算错）。"""
+    skip_unlabeled: bool = True
+    """样本没声明 `expected_labels[本分类器]` 时**直接跳过**（不调模型）。
+
+    默认 True：分类器首先是闸门，没被要求判的样本不该花钱。
+    想要「行为画像」（全样本的标签分布）就传 `skip_unlabeled=False`——
+    分布本身是产出，但它按 LLM 调用次数计费，所以不默认开。
+    """
 
     def __init__(
         self,
@@ -92,6 +99,7 @@ class Classifier:
         labels: Sequence[Label | str] | None = None,
         instructions: str = "",
         allow_none: bool = False,
+        skip_unlabeled: bool = True,
         eval_mode: Literal["llm", "hybrid", "system_one"] | None = None,
         llm_provider: Any = None,
         settings: Any = None,
@@ -127,6 +135,7 @@ class Classifier:
             self, "instructions", instructions or _class_attr(type(self), "instructions", "")
         )
         object.__setattr__(self, "allow_none", allow_none)
+        object.__setattr__(self, "skip_unlabeled", skip_unlabeled)
 
     # ── 判定 ──────────────────────────────────────────────────
 

@@ -808,7 +808,8 @@ async def ascore(self, input: str, actual_output: str) -> MetricResult:
 
 - [[evaluation/评估总览]]（MOC）
 - [[evaluation/dataset]]（① 之前的样本模型）
-- [[evaluation/指标清单]]（33 个指标与列名契约）
+- [[evaluation/指标速查]]（指标体系索引）
+- [[evaluation/指标详解]]（39 个指标与列名契约）
 - [[evaluation/metric]]（`Metric` / `MetricResult` / `sample_type` / `optional_columns`）
 - [[evaluation/report]]（`passed` / `judged` / `unjudged`）
 - [[evaluation/runner]]（`run_sample` / `evaluate`）

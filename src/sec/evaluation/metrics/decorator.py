@@ -30,7 +30,7 @@ def _decorator(
         class _Wrapped(Metric):
             def __init__(self) -> None:
                 self.name = metric_name
-                self.threshold = threshold
+                self._init_threshold(threshold, 0.5)
                 self.allowed_values = allowed_values
 
             def required_columns(self) -> tuple[str, ...]:
@@ -76,14 +76,14 @@ def discrete_metric(
     *,
     name: str | None = None,
     allowed_values: list[str] | None = None,
-    threshold: float = 0.5,
+    threshold: float | None = None,
     **params: t.Any,
 ):
     """离散指标装饰器：函数返回 `allowed_values` 之一。"""
     return _decorator(
         name=name,
         allowed_values=allowed_values if allowed_values is not None else ["pass", "fail"],
-        threshold=threshold,
+        threshold=0.5 if threshold is None else threshold,
         params=params,
     )
 
@@ -92,14 +92,14 @@ def numeric_metric(
     *,
     name: str | None = None,
     allowed_values: tuple[float, float] | range | None = None,
-    threshold: float = 0.5,
+    threshold: float | None = None,
     **params: t.Any,
 ):
     """数值指标装饰器：函数返回区间内数值。"""
     return _decorator(
         name=name,
         allowed_values=allowed_values if allowed_values is not None else (0.0, 1.0),
-        threshold=threshold,
+        threshold=0.5 if threshold is None else threshold,
         params=params,
     )
 
@@ -108,13 +108,13 @@ def ranking_metric(
     *,
     name: str | None = None,
     allowed_values: int | None = None,
-    threshold: float = 0.5,
+    threshold: float | None = None,
     **params: t.Any,
 ):
     """排序指标装饰器：函数返回指定长度的列表。"""
     return _decorator(
         name=name,
         allowed_values=allowed_values if allowed_values is not None else 2,
-        threshold=threshold,
+        threshold=0.5 if threshold is None else threshold,
         params=params,
     )

@@ -184,9 +184,28 @@ questions = {"ok": {"type": "noul", "instructions": "两条 SQL 语义等价吗�
 `sec/llm/judge.py`：`Judge` 协议 + `LLMJudge` + `JevJudge`。判定型指标收 `judge: Judge`，
 混合型指标收 `provider`（生成）+ `judge`（判定，默认 `LLMJudge(provider)`）。
 
+## 解析契约：认不出来就报错
+
+`Judge` 的四个原语都会把**模型/后端输出**翻译成结构化答案。翻译失败时**必须报错**
+（`ValueError`），不能返回一个「看起来像判定」的默认值——否则报告里会出现
+「0 分」或「不通过」，而真相是**根本没判出来**（见 [[工程质量门禁]] 静默失效）。
+
+| 原语 | 解析规则 | 失败时 |
+| --- | --- | --- |
+| `noul` | 前缀匹配：`YES/TRUE/Y/T/1/是/对` → 1.0；`NO/FALSE/N/F/0/否` → 0.0 | `ValueError("判定输出不是 YES/NO：…")` |
+| `score` | 抽第一个整数当等级序号；超出范围夹到 `[0, len(levels)-1]` | `ValueError("打分输出里没有等级序号：…")` |
+| `decide` | 每问一答的 JSON；缺任何一个问题的答案都算失败 | `ValueError("缺少这些问题的答案：[…]")` |
+| `choice` | 原样返回，由分类器校验是否在 labels 内 | 分类器记 `status="error"` |
+
+两个刻意的取舍：
+
+- **中文只认「是 / 对 / 否」开头，不收「不」**——「不错」是好评，`startswith("不")` 会把它判成否。
+- **越界序号夹取而不是报错**：模型给 `5` 而只有 3 档，是尺度理解偏差，夹到最后一档比整条失败更有用。
+
 ## 相关
 
 - [[evaluation/评估总览]]（MOC）
-- [[evaluation/指标清单]]（全部指标的计算逻辑）
+- [[evaluation/指标速查]]（判定型 / 混合型指标的后端三档）
+- [[evaluation/指标详解]]（全部指标的计算逻辑）
 - [[prompt/提示词总览]]（LLM judge 的 prompt 组件）
 - [[llm/jev]]（Jev 客户端）

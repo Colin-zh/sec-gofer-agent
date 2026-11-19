@@ -296,13 +296,25 @@ src/sec/
 │       ├── client.py        ✅ McpClient（async with + revision 漂移 + 惰性重连）
 │       └── bridge.py        ✅ MCP tool → sec.tools.Tool（schema + 注解映射）
 │
-├── evaluation/              评估（数据模型与指标名对齐 ragas）
-│   ├── sample.py           ✅ SingleTurnSample / MultiTurnSample / EvaluationDataset / SampleRun
-│   ├── metrics/            ✅ 指标包（base/result/validators/decorator/collections）
+├── evaluation/              评估（列名对齐 ragas，框架对齐 deepeval）
+│   ├── sample.py           ✅ LLMTestCase / ConversationalTestCase / Turn / EvaluationDataset / SampleRun
+│   ├── metrics/            ✅ 指标包（base/result/validators/decorator/collections 39 个）
+│   │   └── collections/    ✅ 39 个指标：规则 11 / 向量 1 / 生成 4 / 判定 15 / 混合 8
+│   ├── classifier/         ✅ 分类器包（base/result/validators + 13 个 collections）
+│   ├── runner.py           ✅ evaluate()（单一入口）+ run_sample() + run_eval()
+│   ├── assertions.py       ✅ assert_test()（阈值 / require_judged / flaky）
+│   ├── expectations.py     ✅ Expectations + check_expectations()（指标之外的硬约束）
+│   ├── spans.py            ✅ spans_of / tool_spans / render_spans（轨迹指标取数）
+│   ├── serialization.py    ✅ CSV / JSONL 读写（列名归一 + 布尔反序列化）
+│   ├── simulator.py        ✅ ConversationalGolden / ConversationSimulator
+│   ├── arena.py            ✅ ArenaGEval / compare（swap 消位置偏置 + TIE）
+│   ├── cache.py            ✅ ResultCache（指标结果缓存，默认关）
+│   ├── validation.py       ✅ validate_metrics / validate_classifiers / remap_columns
+│   ├── synthesis.py        ✅ 合成数据集（单跳 / Evolution 六种）
+│   ├── calibration.py      ✅ 判官可信度（κ / Pearson / Landis-Koch）
 │   ├── cost.py             ✅ CostProfile + Pareto / Invariance
 │   ├── eval_config.py      ✅ EvalConfig / Perturbation（人定的评估固定条件）
 │   ├── remedy.py           ✅ Remedy 协议 + RetryWithHint / ReRetrieve / Escalate
-│   ├── runner.py           ✅ run_sample() + evaluate()（并发 + 证据采集 + 自愈）
 │   └── report.py           ✅ EvaluationReport + render() + diff() / Candidate
 │
 ├── rsi/                     RSI outer loop（不测量，只决定改什么 / 改完留不留）
@@ -324,6 +336,7 @@ src/sec/
 │   └── errors.py            ✅ SecError 及子类（可重试/版本冲突/协议）
 │
 ├── utils/                   ✅ 通用函数
+│   ├── aio.py               ✅ run_sync（常驻 loop：同步入口不用 asyncio.run）
 │   ├── id.py                ✅ UUIDv7 / trace(v4) / span(v4[:16])
 │   ├── logging.py           ✅ 结构化日志 + 脱敏（零依赖基础设施）
 │   ├── redact.py            ✅ 脱敏（密钥 + PII，logging 与 guardrails 共用）
@@ -336,6 +349,11 @@ src/sec/
 **规划中（占位）的 3 处**：`orchestration/workflow.py` · `llm/router.py` · `retrieval/graph.py`。
 位置已锁定，代码未建；对应文档 `status: planned`。**不要因为「没实现」就从目录树里删掉**——
 它们是未来扩展的锚点，删了下次要从零想位置。
+
+#### 工程质量门禁
+
+全部机器门禁（含「参数必须被用到」与「文档代码块可执行」两道新闸）登记在
+[[工程质量门禁]]。改行为前先读那里，加新门禁要同步更新它。
 
 #### 已知分层取舍（8 类，CI 强制登记）
 
@@ -558,7 +576,7 @@ apps/web → apps/server → SDK 公共 API
 | `harness/loader.py` | `load_all` / `load_agent` / `save`（目录 → `AgentDefinition`） |
 | `harness/diff.py` | 字段级差异；`FIELD_PATHS` 是 `rsi.bounds` 的字段名来源 |
 | `harness/{code-reviewer,fixer}/` | 内置示例（含 handoff 连线） |
-| `evaluation/sample.py` | `SingleTurnSample` / `MultiTurnSample` / `EvaluationDataset` / `SampleRun`（ragas 列名） |
+| `evaluation/sample.py` | `LLMTestCase` / `ConversationalTestCase` / `Turn` / `EvaluationDataset` / `SampleRun`（ragas 列名） |
 | `evaluation/metrics/` | `Metric` 基类（`ascore`）/ `MetricResult` / `Diagnosis` / 校验器 / 装饰器 / collections |
 | `evaluation/cost.py` | `CostProfile` + Pareto 前沿 / `Invariance` |
 | `evaluation/eval_config.py` | `EvalConfig` / `Perturbation`（评估的固定条件） |

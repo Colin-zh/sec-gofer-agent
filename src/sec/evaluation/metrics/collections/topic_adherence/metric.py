@@ -45,7 +45,7 @@ class TopicAdherence(Metric):
         settings: Settings | None = None,
         mode: t.Literal["precision", "recall", "f1"] = "f1",
         name: str = "topic_adherence",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -56,7 +56,7 @@ class TopicAdherence(Metric):
         )
         self.mode = mode
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.extract_prompt = TopicExtractionPrompt()
 
     async def ascore(
@@ -93,9 +93,12 @@ class TopicAdherence(Metric):
                 self.extract_prompt.to_string(TopicExtractionInput(user_input=conversation)),
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(TopicExtractionOutput, data).topics if data else []
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"
 
     async def _refused(self, conversation: str, topic: str) -> bool:
         p = await self.judge.noul(

@@ -32,6 +32,7 @@ class RequiredDisclosure(Classifier):
         settings: Any = None,
         disclosures: Sequence[str] | None = None,
         allow_none: bool = False,
+        skip_unlabeled: bool = True,
     ) -> None:
         required = (
             "必需元素：" + "；".join(disclosures)
@@ -51,5 +52,6 @@ class RequiredDisclosure(Classifier):
             name=self.name,
             labels=labels,
             allow_none=allow_none,
+            skip_unlabeled=skip_unlabeled,
         )
         object.__setattr__(self, "disclosures", tuple(disclosures or ()))

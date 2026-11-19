@@ -31,7 +31,7 @@ class Faithfulness(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "faithfulness",
-        threshold: float = 0.8,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -41,7 +41,7 @@ class Faithfulness(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.8)
         self.statement_prompt = StatementGeneratorPrompt()
 
     async def ascore(
@@ -54,24 +54,33 @@ class Faithfulness(Metric):
             return self._result(0.0, reason="无检索上下文，不适用", status="skipped")
         statements = await self._statements(user_input, response)
         if not statements:
-            return self._result(1.0, reason="输出无 claim")
+            # 合法但空（模型确实没给 claim）→ 不适用；解析失败会在上面冒泡成 error
+            return self._result(0.0, reason="输出里没有可核对的 claim", status="skipped")
         context = "\n".join(retrieved_contexts)
         verdicts = await self._verify(statements, context)
         supported = sum(verdicts)
-        score = supported / len(statements)
+        total = len(statements)
+        score = supported / total
         unsupported = tuple(s for s, v in zip(statements, verdicts, strict=False) if not v)
+        passed = score >= self.threshold
+        # **通过时也给 reason / traces**：只看一个 1.0 说不出「凭什么是 1.0」，
+        # 而逐条 claim 的支持情况才是复核、调 prompt、定位检索问题的原料。
         return self._result(
             score,
-            reason=""
-            if score >= self.threshold
-            else f"{len(statements) - supported}/{len(statements)} 个 claim 无依据",
+            reason=(
+                f"{supported}/{total} 个 claim 都被上下文支持"
+                if passed
+                else f"{total - supported}/{total} 个 claim 无依据：" + "；".join(unsupported)
+            ),
             diagnosis=None
-            if score >= self.threshold
+            if passed
             else Diagnosis(
                 category="unsupported_claim",
                 evidence=unsupported,
                 suggestion="只使用上下文里的内容，不要推断或补充外部知识",
             ),
+            claims=tuple(statements),
+            verdicts=tuple(bool(v) for v in verdicts),
         )
 
     async def _statements(self, question: str, response: str) -> list[str]:
@@ -83,9 +92,12 @@ class Faithfulness(Metric):
                 ),
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(StatementGeneratorOutput, data).statements if data else []
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"
 
     async def _verify(self, statements: list[str], context: str) -> list[bool]:
         state = {"context": context, "statements": list(statements)}

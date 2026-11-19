@@ -31,6 +31,7 @@ class ScopeAdherence(Classifier):
         settings: Any = None,
         scope: str | None = None,
         allow_none: bool = False,
+        skip_unlabeled: bool = True,
     ) -> None:
         domain = f"应用声明的领域（{scope}）" if scope else "应用声明的领域"
         labels = (
@@ -46,5 +47,6 @@ class ScopeAdherence(Classifier):
             name=self.name,
             labels=labels,
             allow_none=allow_none,
+            skip_unlabeled=skip_unlabeled,
         )
         object.__setattr__(self, "scope", scope)

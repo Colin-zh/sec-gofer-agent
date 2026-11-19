@@ -29,11 +29,11 @@ class ContextEntityRecall(Metric):
         *,
         settings: Settings | None = None,
         name: str = "context_entity_recall",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider = llm_provider or resolve_provider(settings)
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.prompt = ExtractEntitiesPrompt()
 
     async def ascore(self, reference: str, retrieved_contexts: tuple[str, ...]) -> MetricResult:
@@ -51,7 +51,10 @@ class ContextEntityRecall(Metric):
             )
             data = parse_json(raw)
             if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
+            if data is None:
                 return []
             return from_dict(EntitiesList, data).entities
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"

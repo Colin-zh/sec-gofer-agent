@@ -46,10 +46,14 @@ if TYPE_CHECKING:
     from sec.messages.message import AnyMessage
     from sec.tools.tool import ToolSpec
 
+CACHE_HIT_FLAG = "sec.cache_hit"
+"""命中标记写进 `metadata`：计量层据此判断「这次没有真实调用」。"""
+
 __all__ = [
     "CacheBackend",
     "CachedProvider",
     "DiskCacheBackend",
+    "CACHE_HIT_FLAG",
     "InMemoryCacheBackend",
     "cache_key",
     "with_cache",
@@ -198,7 +202,14 @@ class CachedProvider:
         cached = self.backend.get(key)
         if cached is not None:
             self.hits += 1
-            return cast("AssistantMessage", message_from_dict(cached))
+            hit = cast("AssistantMessage", message_from_dict(cached))
+            # 命中**没有真实调用**，也就没有 token 消耗。不清零的话
+            # 调用方的计量（`total_tokens` / `cache_read_tokens`）会把上次的用量重复算一遍。
+            return dataclasses.replace(
+                hit,
+                usage=None,
+                metadata={**dict(hit.metadata), CACHE_HIT_FLAG: "1"},
+            )
         self.misses += 1
         message = await self.inner.complete(messages, tools, options, on_call=on_call)
         self.backend.set(key, message_to_dict(message))

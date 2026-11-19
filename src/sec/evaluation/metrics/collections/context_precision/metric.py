@@ -30,7 +30,7 @@ class _ContextPrecisionBase(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -40,7 +40,7 @@ class _ContextPrecisionBase(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def _verdicts(self, question: str, chunks: tuple[str, ...], answer: str) -> list[int]:
         state = {"question": question, "answer": answer, "chunks": list(chunks)}
@@ -77,7 +77,7 @@ class ContextPrecisionWithReference(_ContextPrecisionBase):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "context_precision_with_reference",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,
@@ -108,7 +108,7 @@ class ContextPrecisionWithoutReference(_ContextPrecisionBase):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "context_precision_without_reference",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,
@@ -138,7 +138,7 @@ class ContextPrecision(ContextPrecisionWithReference):
         system_one_provider: SystemOneProvider | None = None,
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,
@@ -158,7 +158,7 @@ class ContextUtilization(ContextPrecisionWithoutReference):
         system_one_provider: SystemOneProvider | None = None,
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,

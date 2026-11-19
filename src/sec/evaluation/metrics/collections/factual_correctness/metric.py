@@ -43,7 +43,7 @@ class FactualCorrectness(Metric):
         atomicity: t.Literal["low", "high"] = "low",
         coverage: t.Literal["low", "high"] = "low",
         name: str = "factual_correctness",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -57,13 +57,16 @@ class FactualCorrectness(Metric):
         self.atomicity = atomicity
         self.coverage = coverage
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.decompose_prompt = ClaimDecompositionPrompt()
 
     async def ascore(self, response: str, reference: str) -> MetricResult:
         if not response or not reference:
             return self._result(0.0, reason="缺 response/reference", status="error")
         ref_support = await self._decompose_and_verify(response, reference)
+        if not ref_support and self.mode != "precision":
+            # 拆不出可核对的陈述：既非「全错」也非「全对」，是不适用
+            return self._result(0.0, reason="response 里没有可核对的陈述", status="skipped")
         resp_support = (
             await self._decompose_and_verify(reference, response)
             if self.mode != "precision"
@@ -97,9 +100,12 @@ class FactualCorrectness(Metric):
                 ),
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(ClaimDecompositionOutput, data).claims if data else []
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"
 
     async def _verify(self, claims: list[str], reference: str) -> list[bool]:
         state = {"reference": reference, "claims": list(claims)}

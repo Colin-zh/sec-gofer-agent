@@ -343,7 +343,7 @@ class EvaluationDataset:
             unknown = sorted(set(columns) - ALL_COLUMNS)
             if unknown:
                 raise ValueError(f"第 {index} 行: 未知列 {unknown}（合法列 {sorted(known)}）")
-            out.append(sample_cls(**{k: _coerce_list(v) for k, v in columns.items()}))
+            out.append(sample_cls(**{k: _coerce_column(k, v) for k, v in columns.items()}))
         return cls(name, tuple(out))
 
     @classmethod
@@ -449,6 +449,14 @@ class EvaluationDataset:
                     return index, replace(
                         sample, response=None, error=f"{type(exc).__name__}: {exc}"
                     )
+            # 回调只能返回 `str`（回填 response）或一个样本（替换它）。
+            # 以前不校验：`map(lambda case: case)` 这种写法会把 LLMTestCase 塞进
+            # `response`，直到指标里 `json.dumps` 才炸（实测：Object of type
+            # LLMTestCase is not JSON serializable）。
+            if isinstance(value, LLMTestCase | ConversationalTestCase):
+                return index, replace(value, error=None)
+            if value is not None and not isinstance(value, str):
+                raise TypeError(_map_type_error(value, sample))
             return index, replace(sample, response=value, error=None)
 
         pairs = await _asyncio.gather(*(_one(i, s) for i, s in enumerate(self.samples)))
@@ -560,6 +568,37 @@ def classify_mcp_tools(
         for call in case.tools_called
     )
     return _replace(case, tools_called=calls)
+
+
+#: 列表里装 `ToolCall` 的列——JSON / 行字典给出来的是 `{"name": …, "args": {…}}`。
+_TOOL_CALL_COLUMNS = frozenset({"tools_called", "reference_tool_calls"})
+
+
+def _map_type_error(value: Any, sample: object) -> str:
+    """`map()` 回调返回了不该返回的东西——按**最可能的写法错误**给具体建议。"""
+    head = (
+        "map() 的回调必须返回 str（回填 response）或 LLMTestCase/"
+        f"ConversationalTestCase，收到 {type(value).__name__}"
+    )
+    if hasattr(value, "final") and hasattr(value, "messages"):
+        return (
+            head + "。你返回的是 `Agent.run()` 的 RunResult——两种改法：\n"
+            '  ① 自己取文本：return run.final.text if run.final else ""\n'
+            "  ② 更省事：用 `run_eval(dataset, agent=agent, settings=...)`，"
+            "它还会回填 tools_called / trace / 多轮 turns"
+        )
+    if hasattr(value, "text") and hasattr(value, "role"):
+        return head + "。看起来是 Message——请返回 `message.text`。"
+    return head
+
+
+def _coerce_column(key: str, value: Any) -> Any:
+    """按列类型归一（列表 → tuple；工具调用列 → `ToolCall` 元组）。"""
+    if key in _TOOL_CALL_COLUMNS:
+        from sec.evaluation.serialization import coerce_tool_calls
+
+        return coerce_tool_calls(value)
+    return _coerce_list(value)
 
 
 def _coerce_list(value: Any) -> Any:

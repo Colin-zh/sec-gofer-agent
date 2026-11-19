@@ -36,7 +36,7 @@ class AnswerCorrectness(Metric):
         name: str = "answer_correctness",
         weights: tuple[float, float] = (0.75, 0.25),
         beta: float = 1.0,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         if len(weights) != 2 or all(w == 0 for w in weights) or any(w < 0 for w in weights):
             raise ValueError("weights 必须是两个非负权重，且至少一个非零")
@@ -53,17 +53,19 @@ class AnswerCorrectness(Metric):
         self.name = name
         self.weights = weights
         self.beta = beta
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.statement_prompt = StatementGeneratorPrompt()
 
     async def ascore(self, user_input: str, response: str, reference: str) -> MetricResult:
         resp_stmts = await self._statements(user_input, response)
         ref_stmts = await self._statements(user_input, reference)
-        if resp_stmts and ref_stmts:
-            cls = await self._classify(user_input, resp_stmts, ref_stmts)
-            factuality = self._f1(cls)
-        else:
-            factuality = 1.0
+        if not resp_stmts or not ref_stmts:
+            # 拆不出陈述就没法比对事实（以前直接给 factuality=1.0，等于白送满分）
+            return self._result(
+                0.0, reason="response/reference 里没有可比对的陈述", status="skipped"
+            )
+        cls = await self._classify(user_input, resp_stmts, ref_stmts)
+        factuality = self._f1(cls)
         similarity = await self._similarity(response, reference) if self.weights[1] > 0 else 0.0
         score = (factuality * self.weights[0] + similarity * self.weights[1]) / sum(self.weights)
         return self._result(min(1.0, max(0.0, score)))
@@ -78,10 +80,13 @@ class AnswerCorrectness(Metric):
             )
             data = parse_json(raw)
             if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
+            if data is None:
                 return []
             return from_dict(StatementGeneratorOutput, data).statements
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"
 
     async def _classify(
         self, question: str, answer: list[str], ground_truth: list[str]

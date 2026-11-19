@@ -10,12 +10,8 @@ dataset = EvaluationDataset(
     (LLMTestCase(user_input="...", reference="..."),),
 )
 
-report = await evaluate(
-    dataset,
-    [ExactMatch()],
-    settings=settings,
-    agent=agent,
-)
+filled = await run_eval(dataset, agent=agent, settings=settings)   # 跑应用
+report = await aevaluate(filled, [ExactMatch()])                   # 只评产出
 print(report.render())
 ```
 """
@@ -103,7 +99,7 @@ from sec.evaluation.report import (
     ReportDiff,
     diff,
 )
-from sec.evaluation.runner import evaluate, run_eval, run_sample
+from sec.evaluation.runner import aevaluate, evaluate, run_eval, run_sample
 from sec.evaluation.sample import (
     ConversationalTestCase,
     EvaluationDataset,
@@ -191,6 +187,7 @@ __all__ = [
     "EvalConfig",
     "EvaluationDataset",
     "EvaluationReport",
+    "aevaluate",
     "evaluate",
     "ExactMatch",
     "Faithfulness",
@@ -209,7 +206,6 @@ __all__ = [
     "ConversationSimulator",
     "DEFAULT_DELIMITER",
     "DEFAULT_MAX_USER_TURNS",
-    "Turn",
     "Turn",
     "NumericValidator",
     "pareto_front",
@@ -239,7 +235,6 @@ __all__ = [
     "RetryWithHint",
     "ReRetrieve",
     "llm_spans",
-    "remap_columns",
     "render_spans",
     "run_eval",
     "run_sample",
@@ -248,14 +243,10 @@ __all__ = [
     "LLMTestCase",
     "MCPServer",
     "classify_mcp_tools",
-    "MCPServer",
-    "classify_mcp_tools",
     "StringPresence",
     "SynthesisConfig",
     "SynthesisResult",
     "ToolCall",
-    "ToneAdherence",
-    "ToolType",
     "ToneAdherence",
     "ToolType",
     "cohen_kappa",

@@ -12,15 +12,18 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator
 
     from sec.evaluation.sample import ConversationalTestCase, EvaluationDataset, LLMTestCase
 
 __all__ = [
+    "TOOL_CALL_COLUMNS",
+    "coerce_tool_calls",
     "DEFAULT_DELIMITER",
     "dataset_to_rows",
     "read_csv",
@@ -189,6 +192,39 @@ def coerce_bool(value: Any) -> Any:
     return value
 
 
+TOOL_CALL_COLUMNS = frozenset({"tools_called", "reference_tool_calls"})
+"""列表里装的是 `ToolCall` 的列——JSONL 里通常是 `{"name": ..., "args": {...}}` 字典。"""
+
+
+def coerce_tool_calls(value: Any) -> Any:
+    """`[{"name": …, "args": {…}}]` → `(ToolCall, …)`（已经是 ToolCall 就原样）。
+
+    没有这层，数据集里的字典会一路传到指标里，炸成
+    `'dict' object has no attribute 'name'`（实测）。
+    """
+    from sec.evaluation.sample import ToolCall, ToolType
+
+    if not isinstance(value, list | tuple):
+        return value
+    out = []
+    for item in value:
+        if isinstance(item, ToolCall):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            raw_type = str(item.get("type") or "function")
+            out.append(
+                ToolCall(
+                    name=str(item.get("name") or ""),
+                    args=dict(item.get("args") or {}),
+                    type=ToolType.MCP if raw_type == "mcp" else ToolType.FUNCTION,
+                    output=item.get("output"),
+                )
+            )
+        else:
+            out.append(item)
+    return tuple(out)
+
+
 def rows_from_mapping(rows: Iterable[Mapping[str, Any]], *, delimiter: str) -> list[dict[str, Any]]:
     """CSV / JSONL 行 → 可喂 `EvaluationDataset.from_rows` 的列字典。
 
@@ -202,6 +238,8 @@ def rows_from_mapping(rows: Iterable[Mapping[str, Any]], *, delimiter: str) -> l
         for key, value in row.items():
             if key in BOOL_COLUMNS:
                 columns[key] = coerce_bool(value)
+            elif key in TOOL_CALL_COLUMNS:
+                columns[key] = coerce_tool_calls(value)
             elif key in LIST_COLUMNS:
                 columns[key] = split_list(value, delimiter) if isinstance(value, str) else value
             elif value != "":

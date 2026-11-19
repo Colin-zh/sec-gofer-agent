@@ -19,12 +19,12 @@ class Regex(Metric):
         pattern: str,
         name: str = "regex",
         flags: int = 0,
-        threshold: float = 1.0,
+        threshold: float | None = None,
     ) -> None:
         self.pattern = pattern
         self.name = name
         self.flags = flags
-        self.threshold = threshold
+        self._init_threshold(threshold, 1.0)
 
     async def ascore(self, response: str) -> MetricResult:
         match = re.search(self.pattern, response, self.flags)

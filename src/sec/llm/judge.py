@@ -22,6 +22,7 @@ from sec.llm.jev import JevClient
 from sec.llm.providers import resolve_provider
 from sec.messages.message import Message
 from sec.prompt import parse_json
+from sec.utils.meter import add_usage, cached_response
 
 if t.TYPE_CHECKING:
     from sec.config.settings import Settings
@@ -69,6 +70,8 @@ class LLMJudge:
     async def _ask(self, prompt: str) -> str:
         with call_kind(self.kind):
             response = await self.provider.complete([Message.user(prompt)])
+        # 命中缓存没有真实调用：即便某个后端漏清 usage，也不该计进花费
+        add_usage(None if cached_response(response) else getattr(response, "usage", None))
         return response.text or ""
 
     async def noul(self, state: t.Any, instructions: str, *, criteria: dict | None = None) -> float:
@@ -82,7 +85,11 @@ class LLMJudge:
             "只回答 YES 或 NO。"
         )
         text = await self._ask(prompt)
-        return 1.0 if text.strip().upper().startswith("YES") else 0.0
+        verdict = _parse_yes_no(text)
+        if verdict is None:
+            # 以前这里静默返回 0.0——「模型没按格式答」会被读成「判定为否」
+            raise ValueError(f"判定输出不是 YES/NO：{_clip_text(text)!r}")
+        return verdict
 
     async def score(self, state: t.Any, instructions: str, *, levels: list[str]) -> float:
         opts = "\n".join(f"{i}. {level}" for i, level in enumerate(levels))
@@ -92,7 +99,10 @@ class LLMJudge:
             f"等级：\n{opts}\n\n只输出等级序号（0~{len(levels) - 1} 的整数）。"
         )
         text = await self._ask(prompt)
-        return float(_extract_int(text))
+        level = _extract_int(text)
+        if level is None:
+            raise ValueError(f"打分输出里没有等级序号：{_clip_text(text)!r}")
+        return float(min(max(level, 0), len(levels) - 1))
 
     async def choice(self, state: t.Any, instructions: str, *, options: dict[str, str]) -> str:
         opts = "\n".join(f"- {k}: {v}" for k, v in options.items())
@@ -119,14 +129,23 @@ class LLMJudge:
         if data is None:
             raise ValueError("LLMJudge.decide 输出无法解析")
         answers: dict[str, dict] = {}
+        missing = [name for name in questions if name not in data]
+        if missing:
+            # 缺答案 ≠ 答「否」：以前 `data.get(name)` 取到 None，noul 静默变 0
+            raise ValueError(f"LLMJudge.decide 缺少这些问题的答案：{missing}")
         for name, q in questions.items():
             kind = q["type"]
-            raw = data.get(name)
+            raw = data[name]
             if kind == "noul":
-                answers[name] = {"type": "noul", "noul": float(bool(raw))}
+                answers[name] = {"type": "noul", "noul": 1.0 if raw else 0.0}
             elif kind == "score":
-                answers[name] = {"type": "score", "score": float(raw if raw is not None else 0)}
+                level = _extract_int(str(raw))
+                if level is None:
+                    raise ValueError(f"decide 的第 {name} 个答案不是等级序号：{raw!r}")
+                answers[name] = {"type": "score", "score": float(level)}
             elif kind == "choice":
+                if raw is None:
+                    raise ValueError(f"decide 的第 {name} 个问题没有选项答案")
                 answers[name] = {"type": "choice", "choice": str(raw)}
         return answers
 
@@ -268,11 +287,10 @@ def resolve_judge(
     if mode not in SUPPORTED_EVAL_MODES:
         raise ValueError(f"不支持的 eval_mode {mode!r}；可选：{', '.join(SUPPORTED_EVAL_MODES)}")
 
-    jev = _as_jev_judge(system_one_provider, settings)
     if mode == "llm":
-        # `provider=None` → 从 settings/current_settings() 现造（deepeval `model=None` 同款）
+        # 只走 LLM 时**不要**顺手建 Jev（否则每次构造都白建一个 httpx 连接池）
         return LLMJudge(llm_provider or resolve_provider(settings), kind=kind)
-
+    jev = _as_jev_judge(system_one_provider, settings)
     if jev is None:
         if mode == "system_one":
             raise ValueError(
@@ -338,6 +356,31 @@ def _as_jev_judge(
     return None
 
 
-def _extract_int(text: str) -> int:
+#: 前缀匹配（顺序有意义：`NO` 要在 `N` 前面）。中文只认「是 / 对 / 否」开头，
+#: 故意**不收**「不」——「不错」是好评，会被误判成否。
+_YES_PREFIX = ("YES", "TRUE", "Y", "T", "1", "是", "对")
+_NO_PREFIX = ("NO", "FALSE", "N", "F", "0", "否")
+
+
+def _parse_yes_no(text: str) -> float | None:
+    """把 YES/NO 系输出解析成 1.0 / 0.0；认不出来返回 `None`（由调用方报错）。"""
+    raw = text.strip()
+    if not raw:
+        return None
+    upper = raw.upper()
+    if upper.startswith(_YES_PREFIX):
+        return 1.0
+    if upper.startswith(_NO_PREFIX):
+        return 0.0
+    return None
+
+
+def _clip_text(text: str, limit: int = 60) -> str:
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+def _extract_int(text: str) -> int | None:
+    """抽出第一个整数；抽不到返回 `None`（以前返回 0，等于静默最低档）。"""
     match = re.search(r"-?\d+", text)
-    return int(match.group(0)) if match else 0
+    return int(match.group(0)) if match else None

@@ -11,7 +11,10 @@ class Guard:
     """护栏门面（对齐 Guardrails AI 的 Guard().use(...)）。"""
 
     def __init__(self, validators: Sequence[Validator] = ()) -> None:
-        self._validators: list[tuple[Validator, OnFailAction | None, dict]] = []
+        # `validators=` 是对齐 Guardrails-AI `Guard([...])` 的入口；不收下就静默丢配置
+        self._validators: list[tuple[Validator, OnFailAction | None, dict]] = [
+            (validator, None, {}) for validator in validators
+        ]
 
     def use(
         self, validator: Validator | type[Validator], on_fail: OnFailAction | None = None, **config

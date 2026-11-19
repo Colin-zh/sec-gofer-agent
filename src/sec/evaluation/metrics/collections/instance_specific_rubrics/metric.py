@@ -25,7 +25,7 @@ class InstanceSpecificRubrics(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "instance_specific_rubrics",
-        threshold: float = 3.0,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -35,7 +35,7 @@ class InstanceSpecificRubrics(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 3.0)
         self.allowed_values = (1.0, 5.0)
 
     async def ascore(

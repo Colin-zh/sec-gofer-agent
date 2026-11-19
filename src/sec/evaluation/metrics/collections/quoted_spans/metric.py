@@ -18,17 +18,17 @@ class QuotedSpansAlignment(Metric):
         casefold: bool = True,
         min_span_words: int = 3,
         name: str = "quoted_spans_alignment",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.casefold = casefold
         self.min_span_words = min_span_words
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, response: str, retrieved_contexts: tuple[str, ...]) -> MetricResult:
         spans = extract_quoted_spans(response, min_len=self.min_span_words)
         if not spans:
-            return self._result(1.0, reason="response 无引用片段")
+            return self._result(0.0, reason="response 里没有引用片段，无从核对", status="skipped")
         matched, total = count_matched_spans(
             spans, list(retrieved_contexts), casefold=self.casefold
         )

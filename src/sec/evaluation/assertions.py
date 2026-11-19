@@ -14,7 +14,7 @@ def test_refund_answer():
 3. `Expectations`（硬约束）也算：任一条 `must` 不满足 → 整案失败。
 
 **同步入口**：pytest 里没有 running loop，直接调。async 上下文请 `await evaluate(...)`
-再自己判 `report.passed`（这里不提供 async 版本——避免与 D1 的单一入口打架）。
+再自己判 `report.all_passed`（这里不提供 async 版本——避免与 D1 的单一入口打架）。
 
 设计文档：docs/notes/SecGoferAgent/evaluation/开发排期.md（§一 J）
 """
@@ -80,7 +80,7 @@ def assert_test(
     else:
         raise RuntimeError(
             "assert_test 是同步入口；async 上下文里请 `report = await evaluate(...)` "
-            "再自行断言 `report.passed`"
+            "再自行断言 `report.all_passed`"
         )
 
     if isinstance(test_cases, (LLMTestCase, ConversationalTestCase)):

@@ -106,7 +106,7 @@ class JevEval(Metric):
         system_one_provider: SystemOneProvider | None = None,
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
-        threshold: float = 0.5,
+        threshold: float | None = None,
         strict_mode: bool = False,
     ) -> None:
         if not questions:
@@ -121,7 +121,9 @@ class JevEval(Metric):
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "judge", judge)
         object.__setattr__(self, "questions", tuple(questions))
-        object.__setattr__(self, "threshold", threshold)
+        object.__setattr__(self, "threshold", 0.5 if threshold is None else threshold)
+        # 显式传了算配；0.5 是通用默认，没传就不算「已判定」
+        object.__setattr__(self, "threshold_explicit", threshold is not None)
         object.__setattr__(self, "strict_mode", strict_mode)
 
     async def ascore(self, **columns: Any) -> MetricResult:

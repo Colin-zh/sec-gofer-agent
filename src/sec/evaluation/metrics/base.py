@@ -39,6 +39,13 @@ class Metric:
     name: str
     threshold: float = DEFAULT_THRESHOLD
     lower_is_better: bool = False
+    threshold_explicit: bool = False
+    """阈值是不是**人配的**（`TopicAdherence(threshold=0.5)` 也算配了）。
+
+    不能用「值 != 默认值」判断：显式传 `0.5` 和没传，值完全相同。
+    所以构造器统一用 `None` 作哨兵：`threshold: float | None = None`，
+    传了才把 `threshold_explicit` 置 True。
+    """
     strict_mode: bool = False
     """**部分正确不算通过**：`value` 二值化（`>= threshold` → 1.0，否则 0.0）。
 
@@ -156,6 +163,43 @@ class Metric:
                 out.append(name)
         return tuple(out)
 
+    def _init_threshold(self, threshold: float | None, default: float) -> None:
+        """阈值统一入口（**唯一**实现，别再在各构造器里抄两行）。
+
+        - `threshold is None` → 用指标自己的默认值（`0.8` / `1.0` / `3.0` …）
+        - 「是否人配」：显式传了算配；指标自带默认值不是通用 `0.5` 也算作者刻意的配
+
+        ```python
+        self._init_threshold(threshold, 0.8)      # 而不是 self.threshold = ...
+        ```
+        """
+        self.threshold = default if threshold is None else threshold
+        self.threshold_explicit = threshold is not None or default != DEFAULT_THRESHOLD
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        """作者在**类体里**写了 `threshold`（哪怕是 0.5）→ 这就是刻意的配置。
+
+        内联指标通常这么写：
+
+        ```python
+        class ToolCoverage(Metric):
+            threshold = 0.5          # ← 这里写了，就该算「人配阈值」
+        ```
+
+        没有这层，`threshold_explicit` 会沿用基类的 `False`，
+        报告把这种内联指标一律列进「未判指标」。子类不写 `threshold` 时
+        继承父类的结论（如 `RubricsScoreWithReference` 继承 3.0 / True）。
+        """
+        super().__init_subclass__(**kwargs)
+        if "threshold" in cls.__dict__:
+            cls.threshold_explicit = True
+
+    def passed(self, value: float) -> bool:
+        """这个值算不算过（`lower_is_better` 时反向比较）。"""
+        if self.lower_is_better:
+            return value <= self.threshold
+        return value >= self.threshold
+
     def _result(
         self,
         value: float,
@@ -165,10 +209,26 @@ class Metric:
         diagnosis: Diagnosis | None = None,
         **traces: t.Any,
     ) -> MetricResult:
-        """构造 `MetricResult`，`metric` / `threshold` 自动取自本指标。"""
+        """构造 `MetricResult`，`metric` / `threshold` 自动取自本指标。
+
+        `reason` 留空时**自动补一句**（值 + 阈值 + 通过与否）：
+        通过的结果也必须有话说——报告里一行 `1.00` 加一句空 reason，
+        读的人没法判断「是没判」还是「判了且全过」。
+        """
         if self.strict_mode:
             passed = value <= self.threshold if self.lower_is_better else value >= self.threshold
             value = 1.0 if passed else 0.0
+        judge = getattr(self, "judge", None)
+        if judge is not None:
+            # 报告要能自证「这次到底走的 LLM 还是 Jev」（同一个指标可换后端）
+            traces.setdefault("backend", type(judge).__name__)
+        if not reason and status == "scored":
+            score_line = (
+                f"value={value:.2f} ≤ {self.threshold:.2f}（越低越好）"
+                if self.lower_is_better
+                else f"value={value:.2f}（阈值 {self.threshold:.2f}）"
+            )
+            reason = f"{score_line}，通过" if self.passed(value) else f"{score_line}，未通过"
         return MetricResult(
             metric=self.name,
             value=value,
@@ -178,6 +238,6 @@ class Metric:
             threshold=self.threshold,
             lower_is_better=self.lower_is_better,
             # 阈值是人配的还是默认 0.5？报告靠它区分「判过」与「未判」。
-            threshold_explicit=self.threshold != DEFAULT_THRESHOLD,
+            threshold_explicit=self.threshold_explicit,
             traces=traces,
         )

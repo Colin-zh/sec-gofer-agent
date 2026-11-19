@@ -25,7 +25,7 @@ class AnswerAccuracy(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "answer_accuracy",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -35,7 +35,7 @@ class AnswerAccuracy(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, user_input: str, response: str, reference: str) -> MetricResult:
         if not user_input or not response or not reference:

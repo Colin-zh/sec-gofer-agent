@@ -19,13 +19,15 @@ class SemanticSimilarity(Metric):
         self,
         embedder: Embedder,
         name: str = "semantic_similarity",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.embedder = embedder
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
-        vectors = await self.embedder.embed([reference or " ", response or " "])
+        if not (reference or "").strip() or not (response or "").strip():
+            return self._result(0.0, reason="reference 或 response 为空", status="skipped")
+        vectors = await self.embedder.embed([reference, response])
         score = cosine(vectors[0], vectors[1])
         return self._result(max(0.0, min(1.0, score)))

@@ -31,7 +31,7 @@ class DomainSpecificRubrics(Metric):
         rubrics: dict[str, str] | None = None,
         with_reference: bool = False,
         name: str = "domain_specific_rubrics",
-        threshold: float = 3.0,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -45,7 +45,7 @@ class DomainSpecificRubrics(Metric):
             DEFAULT_WITH_REFERENCE_RUBRICS if with_reference else DEFAULT_REFERENCE_FREE_RUBRICS
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 3.0)
         self.allowed_values = (1.0, 5.0)
 
     async def ascore(
@@ -81,7 +81,7 @@ class RubricsScoreWithoutReference(DomainSpecificRubrics):
         settings: Settings | None = None,
         rubrics: dict[str, str] | None = None,
         name: str = "rubrics_score_without_reference",
-        threshold: float = 3.0,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,
@@ -105,7 +105,7 @@ class RubricsScoreWithReference(DomainSpecificRubrics):
         settings: Settings | None = None,
         rubrics: dict[str, str] | None = None,
         name: str = "rubrics_score_with_reference",
-        threshold: float = 3.0,
+        threshold: float | None = None,
     ) -> None:
         super().__init__(
             llm_provider,

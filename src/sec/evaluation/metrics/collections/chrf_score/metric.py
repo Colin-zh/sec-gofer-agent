@@ -15,11 +15,11 @@ class CHRFScore(Metric):
         self,
         name: str = "chrf_score",
         kwargs: dict[str, t.Any] | None = None,
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.kwargs = kwargs or {}
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
         try:
@@ -31,7 +31,7 @@ class CHRFScore(Metric):
             ) from exc
 
         if not reference.strip() or not response.strip():
-            return self._result(0.0, reason="reference 或 response 为空")
+            return self._result(0.0, reason="reference 或 response 为空", status="skipped")
 
         score = corpus_chrf([response], [[reference]], **self.kwargs).score / 100
         return self._result(float(score))

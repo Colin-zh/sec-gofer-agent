@@ -62,13 +62,13 @@ class GEval(Metric):
         steps: tuple[str, ...] = (),
         settings: Settings | None = None,
         name: str = "geval",
-        threshold: float = 0.7,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider = llm_provider or resolve_provider(settings)
         self.criteria = criteria
         self.steps = steps
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.7)
 
     async def ascore(self, user_input: str, response: str) -> MetricResult:
         rubric = self.criteria or "\n".join(f"{i}. {s}" for i, s in enumerate(self.steps, 1))

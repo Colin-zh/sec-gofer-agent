@@ -31,7 +31,7 @@ class ContextRecall(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         name: str = "context_recall",
-        threshold: float = 0.7,
+        threshold: float | None = None,
     ) -> None:
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
@@ -41,7 +41,7 @@ class ContextRecall(Metric):
             kind=CallKind.EVALUATION_JUDGE,
         )
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.7)
         self.claim_prompt = ReferenceClaimPrompt()
 
     async def ascore(
@@ -95,6 +95,9 @@ class ContextRecall(Metric):
                 self.llm_provider, self.claim_prompt.to_string(ReferenceClaimInput(text=reference))
             )
             data = parse_json(raw)
+            if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
             return from_dict(ReferenceClaimOutput, data).claims if data else []
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"

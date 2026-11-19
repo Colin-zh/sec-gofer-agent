@@ -26,11 +26,11 @@ class ExactMatch(Metric):
         self,
         name: str = "exact_match",
         normalize: bool = True,
-        threshold: float = 1.0,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.normalize = normalize
-        self.threshold = threshold
+        self._init_threshold(threshold, 1.0)
 
     async def ascore(self, reference: str | None, response: str) -> MetricResult:
         if reference is None:
@@ -55,11 +55,11 @@ class StringPresence(Metric):
         self,
         name: str = "string_presence",
         ignore_case: bool = False,
-        threshold: float = 1.0,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.ignore_case = ignore_case
-        self.threshold = threshold
+        self._init_threshold(threshold, 1.0)
 
     async def ascore(self, reference: str | None, response: str) -> MetricResult:
         if reference is None:
@@ -88,11 +88,11 @@ class NonLLMStringSimilarity(Metric):
         self,
         distance_measure: DistanceMeasure = DistanceMeasure.LEVENSHTEIN,
         name: str = "non_llm_string_similarity",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.name = name
         self.distance_measure = distance_measure
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(self, reference: str, response: str) -> MetricResult:
         try:

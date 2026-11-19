@@ -19,31 +19,43 @@ def _tool_calls_of(turns: tuple[Turn, ...]) -> list[ToolCall]:
 
 
 class ToolCallAccuracy(Metric):
-    sample_type = "multi"
+    #: 单轮 / 多轮都支持：单轮读 `tools_called`，多轮从 `turns[*].tools_called` 聚合。
+    sample_type = None
 
     def __init__(
         self,
         strict_order: bool = True,
         name: str = "tool_call_accuracy",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         self.strict_order = strict_order
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
 
     async def ascore(
         self,
-        turns: tuple[Turn, ...],
         reference_tool_calls: tuple[ToolCall, ...],
+        tools_called: tuple[ToolCall, ...] | None = None,
+        turns: tuple[Turn, ...] | None = None,
     ) -> MetricResult:
-        pred = _tool_calls_of(turns)
+        if tools_called is None and turns is None:
+            # 两个都没有 → 不是 0 分，是**没数据**（`run_eval` 出来的单轮样本现在会带
+            # `tools_called`，没有说明这批样本压根没记录工具调用）
+            return self._result(
+                0.0, reason="样本没有 tools_called / turns，无法判定工具调用", status="skipped"
+            )
+        pred = list(tools_called or ()) or _tool_calls_of(turns or ())
 
         if not pred and not reference_tool_calls:
-            return self._result(1.0)
+            return self._result(0.0, reason="没有实调也没有参考调用，不适用", status="skipped")
         if not pred:
-            return self._result(0.0, reason="无工具调用")
+            # 有期望、但一次都没调 → 真的漏了，算 0 分（这是有意义的判定）
+            return self._result(0.0, reason="期望调用工具，但一次都没调")
         if not reference_tool_calls:
-            return self._result(0.0, reason="无参考工具调用")
+            # 没有参考轨迹 → 无从比对（不是「调错了」）
+            return self._result(
+                0.0, reason="样本没给 reference_tool_calls，无从比对", status="skipped"
+            )
 
         if not self.strict_order:
             pred = sorted(pred, key=sorted_key_for_tool_call)

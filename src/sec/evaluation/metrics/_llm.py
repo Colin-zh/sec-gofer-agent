@@ -12,17 +12,28 @@ from typing import TYPE_CHECKING
 from sec.llm.calls import CallKind, call_kind
 from sec.messages.message import Message
 from sec.prompt._util import clip, parse_json
+from sec.utils.meter import add_usage, cached_response, metered_tokens, reset_token_meter
 
 if TYPE_CHECKING:
     from sec.llm.base import ModelProvider
 
-__all__ = ["ask", "bigram_coverage", "clip", "cosine", "parse_json"]
+__all__ = [
+    "ask",
+    "bigram_coverage",
+    "clip",
+    "cosine",
+    "metered_tokens",
+    "parse_json",
+    "reset_token_meter",
+]
 
 
 async def ask(provider: ModelProvider, prompt: str) -> str:
     """一次 judge 调用（带 `CallKind` 标记，评估开销与 Agent 开销分开统计）。"""
     with call_kind(CallKind.EVALUATION_JUDGE):
         response = await provider.complete([Message.user(prompt)])
+    # 命中缓存没有真实调用：即便某个后端漏清 usage，也不该计进花费
+    add_usage(None if cached_response(response) else getattr(response, "usage", None))
     return response.text or ""
 
 

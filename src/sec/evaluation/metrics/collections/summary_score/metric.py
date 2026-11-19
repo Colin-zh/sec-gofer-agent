@@ -36,7 +36,7 @@ class SummaryScore(Metric):
         coeff: float = 0.5,
         settings: Settings | None = None,
         name: str = "summary_score",
-        threshold: float = 0.5,
+        threshold: float | None = None,
     ) -> None:
         if not (0.0 <= coeff <= 1.0):
             raise ValueError("coeff 必须在 0~1")
@@ -44,7 +44,7 @@ class SummaryScore(Metric):
         self.length_penalty = length_penalty
         self.coeff = coeff
         self.name = name
-        self.threshold = threshold
+        self._init_threshold(threshold, 0.5)
         self.extract_prompt = ExtractKeyphrasesPrompt()
         self.questions_prompt = GenerateQuestionsPrompt()
         self.answers_prompt = GenerateAnswersPrompt()
@@ -93,7 +93,10 @@ class SummaryScore(Metric):
             raw = await ask(self.llm_provider, prompt.to_string(inp))
             data = parse_json(raw)
             if data is None:
+                # 解析失败 ≠ 空：冒泡给 `_score` 记 status="error"
+                raise ValueError(f"模型输出不是合法 JSON：{str(raw)[:60]!r}")
+            if data is None:
                 return []
             return getattr(from_dict(output_cls, data), field)
         except Exception:  # noqa: BLE001
-            return []
+            raise  # 解析失败 ≠ 空：冒泡给 `_score` 记 status=\"error\"

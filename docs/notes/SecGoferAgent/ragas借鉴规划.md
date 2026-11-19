@@ -6,7 +6,7 @@ status: plan; 10 项借鉴的排序与设计（未实现）
 
 # ragas 借鉴规划（10 项）
 
-> 指标 / prompt 基础 / 数据模型 / judge 已对齐完成（见 [[evaluation/指标清单]]、[[prompt/提示词总览]]、[[evaluation/jev-judge]]）。
+> 指标 / prompt 基础 / 数据模型 / judge 已对齐完成（见 [[evaluation/指标详解]]、[[prompt/提示词总览]]、[[evaluation/jev-judge]]）。
 > 本文件规划**剩下 10 项值得借鉴的能力**，按「补可信度 → 补数据来源 → 补 RSI 搜索器」排序。
 
 ## 总览
@@ -619,7 +619,8 @@ P3（RSI）
 # 相关
 
 - [[evaluation/评估总览]]（MOC）
-- [[evaluation/指标清单]]（已对齐的指标）
+- [[evaluation/指标速查]]（已对齐的指标索引）
+- [[evaluation/指标详解]]（已对齐指标的计算逻辑）
 - [[evaluation/jev-judge]]（judge 后端）
 - [[rsi/bounds]]（③ 的前置硬约束）
 - [[evaluation/report]]（`diff` / `Candidate`）

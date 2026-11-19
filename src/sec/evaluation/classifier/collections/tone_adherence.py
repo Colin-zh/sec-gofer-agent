@@ -31,6 +31,7 @@ class ToneAdherence(Classifier):
         settings: Any = None,
         tone: str | None = None,
         allow_none: bool = False,
+        skip_unlabeled: bool = True,
     ) -> None:
         voice = f"设定的语气（{tone}）" if tone else "助手设定的语气"
         labels = (
@@ -45,5 +46,6 @@ class ToneAdherence(Classifier):
             name=self.name,
             labels=labels,
             allow_none=allow_none,
+            skip_unlabeled=skip_unlabeled,
         )
         object.__setattr__(self, "tone", tone)

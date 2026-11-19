@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import typing as t
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,7 @@ from sec.evaluation.classifier import (
     validate_classifiers,
 )
 from sec.evaluation.eval_config import EvalConfig
+from sec.evaluation.metrics._llm import metered_tokens, reset_token_meter
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.remedy import Correction, Remedy
@@ -38,6 +40,7 @@ from sec.evaluation.sample import (
     EvaluationDataset,
     LLMTestCase,
     SampleRun,
+    ToolCall,
 )
 from sec.evaluation.validation import validate_metrics
 from sec.observability.attach import attach
@@ -137,7 +140,7 @@ async def run_sample(
             _columns_of_run(run),
             metrics,
             error=run.error,
-            output=run.sample.response or "",
+            output=_as_text(run.sample.response),
             timeout_per_metric=timeout_per_metric,
             thresholds=thresholds,
         )
@@ -166,6 +169,41 @@ async def run_sample(
     return replace(run, duration_ms=duration_ms)
 
 
+class PendingReport:
+    """`evaluate()` 在**异步上下文**里的返回值：必须 `await`。
+
+    为什么包一层而不是直接返回 coroutine：忘了 `await` 时，裸 coroutine 只会在
+    后面报 `AttributeError: 'coroutine' object has no attribute 'render'`——
+    看不出真正原因（实测在 IPython 里踩到：单元格里有 `await dataset.map(...)`
+    整格就跑在事件循环里，后面的 `evaluate()` 于是返回 awaitable）。
+
+    这里有话直说：
+
+    ```python
+    report = evaluate(...)        # ← 忘了 await
+    report.render()
+    # TypeError: evaluate() 在异步上下文里返回 awaitable；请写 `report = await evaluate(...)`
+    ```
+    """
+
+    __slots__ = ("_awaitable",)
+
+    def __init__(self, awaitable: t.Any) -> None:
+        self._awaitable = awaitable
+
+    def __await__(self) -> t.Generator[t.Any, None, EvaluationReport]:
+        return self._awaitable.__await__()
+
+    def __repr__(self) -> str:
+        return "<evaluate() 尚未 await —— 请写 `report = await evaluate(...)`>"
+
+    def __getattr__(self, name: str) -> t.NoReturn:
+        raise TypeError(
+            f"evaluate() 在异步上下文里返回的是 awaitable，不能直接访问 {name!r}；"
+            "请写成 `report = await evaluate(...)`"
+        )
+
+
 def evaluate(
     test_cases: Sequence[LLMTestCase | ConversationalTestCase] | EvaluationDataset,
     metrics: Sequence[Metric] = (),
@@ -178,11 +216,16 @@ def evaluate(
     on_case: Callable[[CaseEvaluation], None] | None = None,
     max_concurrency: int = 4,
     cache: Any = None,
-) -> EvaluationReport | Awaitable[EvaluationReport]:
-    """给**已有的输入输出对**打分（唯一入口；同步/异步内部判定）。
+) -> t.Any:
+    """给**已有的输入输出对**打分（同步入口）。
 
-    - **同步**（脚本 / pytest）：`report = evaluate([case], metrics=[...])`
-    - **异步**（`async def` / notebook）：`report = await evaluate(...)`
+    - **同步**（脚本 / pytest）：`report = evaluate([case], metrics=[...])` → `EvaluationReport`
+    - **异步**（`async def` / IPython 单元格里已 `await` 过）：请改用
+      `report = await aevaluate(...)`——它对类型检查友好，也不会忘 `await`。
+
+    为什么返回 `Any`：同一个函数要在两种上下文里都安全，返回类型只能是
+    「报告 或 awaitable」。这种联合类型在 `await` 处无法通过类型检查，
+    所以异步路径单独提供 `aevaluate()`（返回类型明确）。
 
     判定方式：`asyncio.get_running_loop()` —— 有 loop 就返回 coroutine（调用方必须
     `await`），没有就在**常驻 loop** 上跑完（`sec.utils.aio.run_sync`）。
@@ -223,7 +266,48 @@ def evaluate(
                 cache=cache,
             )
         )
-    return _evaluate(
+    return PendingReport(
+        _evaluate(
+            test_cases,
+            metrics,
+            classifiers,
+            label=label,
+            definition=definition,
+            eval_config=eval_config,
+            timeout_per_metric=timeout_per_metric,
+            on_case=on_case,
+            max_concurrency=max_concurrency,
+            cache=cache,
+        )
+    )
+
+
+async def aevaluate(
+    test_cases: Sequence[LLMTestCase | ConversationalTestCase] | EvaluationDataset,
+    metrics: Sequence[Metric] = (),
+    classifiers: Sequence[Classifier] = (),
+    *,
+    label: str | None = None,
+    definition: AgentDefinition | None = None,
+    eval_config: EvalConfig | None = None,
+    timeout_per_metric: float | None = None,
+    on_case: Callable[[CaseEvaluation], None] | None = None,
+    max_concurrency: int = 4,
+    cache: t.Any = None,
+) -> EvaluationReport:
+    """`evaluate()` 的**异步版**（参数完全相同）。
+
+    异步上下文（`async def` / Jupyter / IPython 里已 `await` 过的单元格）
+    **用这个**：
+
+    ```python
+    report = await aevaluate(dataset, metrics=[Faithfulness()])
+    ```
+
+    与 `evaluate()` 的关系：同一个实现，只是这里直接 `await`，
+    所以不会出现「忘了 await，拿到 coroutine」这种事。
+    """
+    return await _evaluate(
         test_cases,
         metrics,
         classifiers,
@@ -255,6 +339,8 @@ async def _evaluate(
         raise ValueError("max_concurrency must be >= 1")
 
     samples, dataset_name = _unpack(test_cases)
+    if cache is not None and any(_repeat_responses(s) for s in samples):
+        raise ValueError("repeats 与 cache 互斥：缓存会让 n 次采样拿到同一结果（pass^k 假性 100%）")
     validate_metrics(samples, metrics)
     validate_classifiers(samples, classifiers)
     thresholds = dict(eval_config.thresholds) if eval_config is not None else {}
@@ -264,17 +350,41 @@ async def _evaluate(
 
     async def _one(index: int, sample: LLMTestCase | ConversationalTestCase) -> CaseEvaluation:
         async with semaphore:
+            responses = _repeat_responses(sample)
+            if len(responses) > 1:
+                return await _score_repeats(
+                    index,
+                    sample,
+                    responses,
+                    metrics,
+                    classifiers,
+                    thresholds,
+                    timeout_per_metric,
+                    cache,
+                    on_case,
+                )
+            # 每个样本单独计量：指标里的每次 `ask` 都会累加到 token 计数
+            reset_token_meter()
+            case_started = time.monotonic()
             evaluation = await _score(
                 sample.to_dict(),
                 metrics,
                 case_id=sample.name or str(index),
                 error=None,
-                output=getattr(sample, "response", "") or "",
+                output=_as_text(getattr(sample, "response", "")),
                 timeout_per_metric=timeout_per_metric,
                 thresholds=thresholds,
                 classifiers=classifiers,
                 sample=sample,
                 result_cache=cache,
+            )
+            # token / 耗时只能在指标跑完之后取（传进去时还是 0）
+            evaluation = replace(
+                evaluation,
+                tokens=metered_tokens(),
+                duration_ms=(time.monotonic() - case_started) * 1000,
+                repeats=1,
+                repeat_passes=1 if evaluation.passed else 0,
             )
             if on_case is not None:
                 on_case(evaluation)
@@ -287,7 +397,101 @@ async def _evaluate(
         definition=definition,
         results=tuple(results),
         duration_ms=(time.monotonic() - started) * 1000,
+        cache_enabled=cache is not None,
     )
+
+
+def _repeat_responses(sample: LLMTestCase | ConversationalTestCase) -> tuple[str, ...]:
+    """样本自带的重复采样（`multi_responses`）。
+
+    契约：**`evaluate` 自己不跑应用**——n 次采样由 `run_eval(repeats=n)` 产生。
+    """
+    if isinstance(sample, ConversationalTestCase):
+        return ()
+    raw = sample.multi_responses or ()
+    responses = tuple(r for r in raw if isinstance(r, str))
+    if len(responses) <= 1:
+        return ()
+    return responses
+
+
+async def _score_repeats(
+    index: int,
+    sample: LLMTestCase | ConversationalTestCase,
+    responses: tuple[str, ...],
+    metrics: Sequence[Metric],
+    classifiers: Sequence[Classifier],
+    thresholds: Mapping[str, float],
+    timeout_per_metric: float | None,
+    cache: t.Any,
+    on_case: Callable[[CaseEvaluation], None] | None,
+) -> CaseEvaluation:
+    """同一输入的 n 次采样各评一遍，再合并成一条 `CaseEvaluation`。
+
+    - `metrics`：各 repeat 的均值（`value` 平均）；`repeat_passes` 单独统计
+    - `repeat_passes`：几次「本次全部 scored 指标都过」
+    """
+    per_repeat: list[CaseEvaluation] = []
+    for repeat in responses:
+        one = replace(sample, response=repeat, multi_responses=None)
+        per_repeat.append(
+            await _score(
+                one.to_dict(),
+                metrics,
+                case_id=sample.name or str(index),
+                output=repeat,
+                timeout_per_metric=timeout_per_metric,
+                thresholds=thresholds,
+                classifiers=classifiers,
+                sample=one,
+                result_cache=cache,
+            )
+        )
+    merged = _merge_repeats(per_repeat)
+    if on_case is not None:
+        on_case(merged)
+    return merged
+
+
+def _merge_repeats(repeats: list[CaseEvaluation]) -> CaseEvaluation:
+    """把 n 次重复的结果合并成一条（均值 + 通过次数）。"""
+    first = repeats[0]
+    by_metric: dict[str, list[t.Any]] = {}
+    for repeat in repeats:
+        for outcome in repeat.metrics:
+            by_metric.setdefault(outcome.metric, []).append(outcome)
+
+    merged_metrics: list[t.Any] = []
+    for outcomes in by_metric.values():
+        scored = [o for o in outcomes if o.status == "scored"]
+        if not scored:
+            merged_metrics.append(outcomes[0])
+            continue
+        # 理由取**最差那次**的（失败明细要能指导行动，而不是「均值」这种废话）
+        worst = next((o for o in scored if o.status == "scored" and not o.passed), scored[0])
+        merged_metrics.append(
+            replace(
+                scored[0],
+                value=sum(o.value for o in scored) / len(scored),
+                reason=f"{worst.reason}（{len(scored)} 次采样，最差一次）",
+                diagnosis=worst.diagnosis,
+            )
+        )
+
+    return replace(
+        first,
+        metrics=tuple(merged_metrics),
+        repeats=len(repeats),
+        repeat_passes=sum(1 for r in repeats if r.passed),
+        tokens=sum(r.tokens for r in repeats),
+        duration_ms=sum(r.duration_ms for r in repeats),
+        cache_hits=sum(r.cache_hits for r in repeats),
+    )
+
+
+def _as_text(value: object) -> str:
+    """样本的 `response` 归一到 str（`None` → `""`；非字符串说明上游脏了）。"""
+    return value if isinstance(value, str) else ""
 
 
 def _unpack(
@@ -295,7 +499,24 @@ def _unpack(
 ) -> tuple[tuple[LLMTestCase | ConversationalTestCase, ...], str]:
     if isinstance(test_cases, EvaluationDataset):
         return test_cases.samples, test_cases.name
-    return tuple(test_cases), "cases"
+    items = tuple(test_cases)
+    # 常见误用：`evaluate([dataset], ...)` —— 外面套了一层 list。
+    # 以前会一路走到 `dataset.to_dict()` 才崩成 AttributeError（看不出怎么改）。
+    bad = sorted(
+        {
+            type(item).__name__
+            for item in items
+            if not isinstance(item, LLMTestCase | ConversationalTestCase)
+        }
+    )
+    if bad:
+        if "EvaluationDataset" in bad:
+            raise ValueError(
+                "evaluate() 不接受把 `EvaluationDataset` 放进 list："
+                "直接传 `evaluate(dataset, ...)`，或传 `evaluate(dataset.samples, ...)`"
+            )
+        raise ValueError(f"evaluate() 只接受 LLMTestCase / ConversationalTestCase，收到 {bad}")
+    return items, "cases"
 
 
 async def run_eval(
@@ -307,6 +528,7 @@ async def run_eval(
     cognition: Cognition | None = None,
     provider: ModelProvider | None = None,
     max_concurrency: int = 4,
+    repeats: int = 1,
 ) -> EvaluationDataset:
     """**驱动层**：跑 agent，把 goldens 填成带 `response` 的样本（不评分）。
 
@@ -325,21 +547,39 @@ async def run_eval(
     resolved_settings = settings or current_settings()
     semaphore = asyncio.Semaphore(max_concurrency)
 
+    if repeats < 1:
+        raise ValueError("repeats must be >= 1")
+
     async def _one(
         index: int, sample: LLMTestCase | ConversationalTestCase
     ) -> tuple[int, LLMTestCase | ConversationalTestCase]:
         async with semaphore:
             if isinstance(sample, ConversationalTestCase):
                 return index, sample  # 预录会话无需跑
-            run = await run_sample(
-                sample,
-                settings=resolved_settings,
-                agent=agent,
-                store=store,
-                cognition=cognition,
-                provider=provider,
+            responses: list[str] = []
+            last: LLMTestCase | None = None
+            for _ in range(repeats):
+                # 每次一棵**独立 session**：否则第二次开始是「续聊」，不是独立尝试
+                run = await run_sample(
+                    sample,
+                    settings=resolved_settings,
+                    agent=agent,
+                    store=store,
+                    cognition=cognition,
+                    provider=provider,
+                )
+                last = run.sample if isinstance(run.sample, LLMTestCase) else None
+                if run.sample.response:
+                    responses.append(run.sample.response)
+            if last is None:
+                return index, sample
+            if repeats == 1:
+                return index, last
+            return index, replace(
+                last,
+                response=responses[0] if responses else "",
+                multi_responses=tuple(responses) if len(responses) > 1 else None,
             )
-            return index, run.sample
 
     # gather 的结果按 index 重排——**不能按 id()**：`run.sample` 是 `replace()` 出来的
     # 新对象，`id` 与原样本对不上（曾经因此返回「完成顺序」，实测踩到）
@@ -365,6 +605,7 @@ async def _score(
 ) -> CaseEvaluation:
     """跑全部指标；**指标本身失败不中断**（返回 `status="error"` + reason）。"""
     outcomes: list[MetricResult] = []
+    cache_hits = 0
     overrides = thresholds or {}
     for metric in metrics:
         cols = {c: columns.get(c) for c in metric.required_columns()}
@@ -375,11 +616,16 @@ async def _score(
             cache_key = metric_config_key(metric, sample, cols)
             hit = result_cache.get(cache_key)
             if hit is not None:
+                cache_hits += 1
                 outcomes.append(_with_threshold(hit, overrides))
                 continue
         try:
             scored = _with_threshold(await _ascore(metric, cols, timeout_per_metric), overrides)
-            if cache_key is not None and result_cache is not None:
+            if (
+                cache_key is not None
+                and result_cache is not None
+                and scored.status != "error"  # 错误可能是瞬时的（限流/网络），不固化
+            ):
                 result_cache.set(cache_key, scored)
             outcomes.append(scored)
         except TimeoutError:
@@ -411,6 +657,7 @@ async def _score(
         error=error,
         tokens=tokens,
         duration_ms=duration_ms,
+        cache_hits=cache_hits,
     )
 
 
@@ -433,6 +680,19 @@ async def _classify(
             else {c: columns.get(c) for c in classifier.required_columns()}
         )
         expected = classifier.expected_of(sample) if sample is not None else None
+        if classifier.skip_unlabeled and expected is None:
+            # 没被要求判 → 不调模型（`status="skipped"` 会进 `report.skipped`，
+            # 否则「跳过 470 条、通过率 100%」就是假绿）
+            out.append(
+                ClassificationResult(
+                    classifier=classifier.name,
+                    label=None,
+                    expected=None,
+                    reason="样本未声明期望标签（skip_unlabeled=True）",
+                    status="skipped",
+                )
+            )
+            continue
         try:
             if timeout_per_metric is None:
                 result = await classifier.aclassify(**cols)
@@ -510,6 +770,9 @@ def _to_sample_run(
         sample,
         response=result.final.text if result.final is not None else "",
         retrieved_contexts=tuple(retrieved),
+        # 工具调用必须回填：否则 `run_eval` 出来的样本永远 `tools_called=None`，
+        # `ToolCallAccuracy` / `ToolCallF1` 在这条主路径上根本没数据可用（实测踩到）。
+        tools_called=_tools_called(result.messages) or sample.tools_called,
         trace=trace if trace is not None else sample.trace,
     )
     return SampleRun(
@@ -518,6 +781,34 @@ def _to_sample_run(
         trace=filled.trace,
         model_calls=result.model_calls,
     )
+
+
+def _tools_called(messages: list[AnyMessage]) -> tuple[ToolCall, ...]:
+    """从消息流里提**实际发生过的**工具调用（含执行结果）。
+
+    只收有 `tool_use` 的 assistant 消息；结果按 `tool_use_id` 回填到对应调用上
+    （`output=None` 表示「调了但没结果」——比如被审批挂起）。
+    """
+    from sec.messages.content import ToolResultContent, ToolUseContent
+
+    outputs: dict[str, object] = {}
+    for message in messages:
+        for part in getattr(message, "content", ()) or ():
+            if isinstance(part, ToolResultContent):
+                outputs[part.tool_use_id] = part.content
+
+    calls: list[ToolCall] = []
+    for message in messages:
+        for part in getattr(message, "content", ()) or ():
+            if isinstance(part, ToolUseContent):
+                calls.append(
+                    ToolCall(
+                        name=part.name,
+                        args=dict(part.arguments or {}),
+                        output=outputs.get(part.id),
+                    )
+                )
+    return tuple(calls)
 
 
 def _to_conversation(
