@@ -484,7 +484,7 @@ function ProcessGroup({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className={`caret-glyph ${open ? "open" : ""}`}>▸</span>
+        <span className={`caret-glyph ${open ? "open" : ""}`} />
         {headline}
         {!live && toolCount > 0 ? `（${toolCount} 次工具调用）` : ""}
         {live && <span className="live-hint">{running > 0 ? "执行中" : "进行中"}</span>}

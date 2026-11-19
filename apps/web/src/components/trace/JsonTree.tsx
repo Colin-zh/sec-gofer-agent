@@ -92,7 +92,7 @@ function Branch({
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={onToggle}
       >
-        <span className={`caret-glyph ${open ? "open" : ""}`}>▸</span>
+        <span className={`caret-glyph ${open ? "open" : ""}`} />
         {label !== undefined && <span className="jt-key">{label}:</span>}
         <span className="jt-bracket">{bracket[0]}</span>
         <span className="jt-count">
