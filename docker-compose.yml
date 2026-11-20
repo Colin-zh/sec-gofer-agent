@@ -70,6 +70,11 @@ services:
     volumes:
       # harness 目录（agent 定义）+ 技能；容器重建不丢
       - workspace:/data
+      # **能力手册的内容**（`/api/manual/*` 读它）—— **挂载，不烤进镜像**：
+      # 改了 docs/notes 点一下手册页的「刷新同步」就生效，不用重建镜像。
+      # 只读挂载：容器里写不了（文档是仓库资产，不该被 runtime 改）。
+      # 没有仓库、只有镜像的部署仍然用 Dockerfile 里 COPY 的那份。
+      - ./docs/notes:/app/docs/notes:ro
     depends_on:
       db:
         condition: service_healthy
