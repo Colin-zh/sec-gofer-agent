@@ -378,7 +378,7 @@ button:disabled {
 /* 能力手册图标是 1024 画布（内容只占约 79%），光学上比别的图标小一圈 ——
    放大一点让它在 18px 的框里和 security/help 视觉一致。 */
 .icon-manual svg {
-  transform: scale(1.22);
+  transform: scale(0.8);
 }
 
 .sidebar-foot .foot-link:hover {
@@ -2861,3 +2861,7 @@ button:disabled {
   flex: 1; width: 100%; min-height: 0;
   border: 1px solid var(--border); border-radius: 8px; background: #fff;
 }
+
+/* 同步中：图标转一圈（给「能力手册」右上角的刷新同步按钮用） */
+.icon-btn.syncing .icon svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

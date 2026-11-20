@@ -15,6 +15,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { BackToChatButton } from "../components/BackToChatButton";
 import { Icon } from "../components/Icon";
+import { IconButton } from "../components/IconButton";
 
 type DocMeta = {
   path: string;
@@ -47,12 +48,36 @@ export function ManualPage() {
   const [results, setResults] = useState<SearchItem[]>([]);
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    void api
-      .manualTree()
-      .then((body) => setGroups(body.groups))
-      .catch((exc) => setError(String(exc)));
+  const loadTree = useCallback(async () => {
+    try {
+      const body = await api.manualTree();
+      setGroups(body.groups);
+      setError(null);
+    } catch (exc) {
+      setError(String(exc));
+    }
   }, []);
+
+  /** **刷新同步**：重扫目录 + 重读当前篇。
+   *
+   * 目录树只在进页面时拉一次 —— 在别处新增/删除了 md 文件，或者容器里挂了
+   * `docs/notes`、文档刚改过，点这个按钮就立刻对上（server 端按目录签名失效缓存）。 */
+  const [syncing, setSyncing] = useState(false);
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      await loadTree();
+      if (path) setPage(await api.manualPage(path));
+    } catch (exc) {
+      setError(String(exc));
+    } finally {
+      setSyncing(false);
+    }
+  }, [loadTree, path]);
+
+  useEffect(() => {
+    void loadTree();
+  }, [loadTree]);
 
   useEffect(() => {
     if (!path) {
@@ -119,6 +144,14 @@ export function ManualPage() {
           placeholder="搜索文档（标题 / 正文）"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+        />
+        <IconButton
+          icon="reload"
+          title={syncing ? "正在同步…" : "刷新同步（重扫 docs/notes）"}
+          size={16}
+          disabled={syncing}
+          className={syncing ? "syncing" : ""}
+          onClick={() => void sync()}
         />
         <BackToChatButton />
       </header>
