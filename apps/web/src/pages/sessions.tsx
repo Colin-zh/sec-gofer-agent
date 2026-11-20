@@ -104,7 +104,7 @@ export function SessionSidebar() {
 
       {/* ── 能力手册 / API 文档 ── */}
       <Link className="side-action" to="/manual">
-        <Icon name="knowledge" size={17} />
+        <Icon name="manual" size={17} />
         能力手册
       </Link>
       <Link className="side-action" to="/api-docs">

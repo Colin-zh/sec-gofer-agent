@@ -27,6 +27,8 @@ const ICONS: Record<string, string> = Object.fromEntries(
 const NORMALIZE: [RegExp, string][] = [
   // sec-main 的主图标色 + 近黑
   [/#5b6472/gi, "currentColor"],
+  // 侧栏「能力手册」图标：深褐描边跟着文字色，黄色保留当高亮
+  [/#6B400D/gi, "currentColor"],
   [/#2c2c2c/gi, "currentColor"],
   [/#231815/gi, "currentColor"],
   [/#3b424d/gi, "currentColor"],

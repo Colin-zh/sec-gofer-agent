@@ -104,7 +104,7 @@ export function ManualPage() {
     <div className="manual-page">
       <header className="manual-head">
         <span className="manual-icon">
-          <Icon name="knowledge" size={20} />
+          <Icon name="manual" size={20} />
         </span>
         <div>
           <h1>能力手册</h1>
