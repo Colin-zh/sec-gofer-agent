@@ -170,6 +170,36 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
+  // ── 能力手册（docs/notes 只读）──
+  manualTree: () =>
+    request<{
+      groups: {
+        key: string;
+        label: string;
+        sections: {
+          key: string;
+          label: string;
+          docs: { path: string; title: string; tags: string[]; status: string; module: string }[];
+        }[];
+      }[];
+    }>("/manual/tree"),
+
+  manualPage: (path: string) =>
+    request<{
+      path: string;
+      title: string;
+      tags: string[];
+      status: string;
+      module: string;
+      markdown: string;
+      outline: { level: number; text: string }[];
+    }>(`/manual/page?path=${encodeURIComponent(path)}`),
+
+  manualSearch: (q: string) =>
+    request<{ items: { path: string; title: string; status: string; snippet: string }[] }>(
+      `/manual/search?q=${encodeURIComponent(q)}`,
+    ),
+
   // ── 反馈 ──
   putFeedback: (
     sessionId: string,

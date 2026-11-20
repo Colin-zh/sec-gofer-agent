@@ -42,12 +42,17 @@ RUN useradd --create-home --uid 10001 sec \
 WORKDIR /app
 COPY --from=builder --chown=sec:sec /app /app
 
+# 能力手册的内容（`GET /api/manual/*` 只读它）。**只拷 docs/notes**：
+# 其余设计文档不进镜像（`.dockerignore` 里 `docs/*` + `!docs/notes/`）。
+COPY --chown=sec:sec docs/notes ./docs/notes
+
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/apps/server/src" \
     PYTHONUNBUFFERED=1 \
     SEC_HOST=0.0.0.0 \
     SEC_PORT=8000 \
-    SEC_WORKSPACE=/data
+    SEC_WORKSPACE=/data \
+    SEC_DOCS_ROOT=/app/docs/notes
 
 USER sec
 # **运行时工作目录 = workspace**（`/data`，sec 可写、且是持久卷）。

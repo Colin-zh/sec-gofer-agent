@@ -2,7 +2,9 @@
 .git/
 .github/
 .venv/
-docs/
+# 只放行能力手册要用的 `docs/notes`（server 的 `/api/manual` 读它）
+docs/*
+!docs/notes/
 tutorial/
 tests/
 apps/web/node_modules/

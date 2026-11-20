@@ -36,6 +36,7 @@ from sec_server.api import (
 )
 from sec_server.api import commands as commands_api
 from sec_server.api import guardrails as guardrails_api
+from sec_server.api import manual as manual_api
 from sec_server.api import tools as tools_api
 from sec_server.api import traces as traces_api
 from sec_server.approvals import ApprovalRuleStore, RememberedApprovalPolicy
@@ -304,6 +305,7 @@ def create_app(
     app.include_router(agents_api.router, prefix="/api")
     app.include_router(commands_api.router, prefix="/api")
     app.include_router(tools_api.router, prefix="/api")
+    app.include_router(manual_api.router, prefix="/api")
     app.include_router(memory.router, prefix="/api")
     app.include_router(knowledge.router, prefix="/api")
     app.include_router(knowledge_preview.router, prefix="/api")

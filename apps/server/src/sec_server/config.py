@@ -51,6 +51,12 @@ class ServerSettings:
     cors_origins: tuple[str, ...] = ("http://localhost:5173",)
     """Vite dev server 的默认端口。生产时改成真实域名。"""
 
+    docs_root: Path = field(default_factory=lambda: Path.cwd() / "docs" / "notes")
+    """能力手册的文档根（**只读**）。默认仓库里的 `docs/notes`，`SEC_DOCS_ROOT` 覆盖。
+
+    容器里是 `/app/docs/notes`（Dockerfile 会 COPY 进来）。不存在时手册页空列表，
+    不报错 —— 「文档没打进镜像」不该让整个页面 500。"""
+
     default_agent_id: str = "assistant"
     """没有指定 agent 时用哪个。"""
 
@@ -99,6 +105,7 @@ class ServerSettings:
             port=int(os.getenv("SEC_PORT", "8000")),
             cors_origins=tuple(o.strip() for o in origins.split(",") if o.strip()),
             default_agent_id=os.getenv("SEC_DEFAULT_AGENT", "assistant"),
+            docs_root=Path(os.getenv("SEC_DOCS_ROOT", str(Path.cwd() / "docs" / "notes"))),
             memory_maintenance_every=int(os.getenv("SEC_MEMORY_MAINTENANCE_EVERY", "4")),
             memory_maintenance_batch=int(os.getenv("SEC_MEMORY_BATCH", "4")),
             procedural_maintenance_every=int(os.getenv("SEC_PROCEDURAL_MAINTENANCE_EVERY", "0")),

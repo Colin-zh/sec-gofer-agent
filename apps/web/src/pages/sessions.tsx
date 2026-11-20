@@ -102,6 +102,16 @@ export function SessionSidebar() {
         智能体组件
       </Link>
 
+      {/* ── 能力手册 / API 文档 ── */}
+      <Link className="side-action" to="/manual">
+        <Icon name="knowledge" size={17} />
+        能力手册
+      </Link>
+      <Link className="side-action" to="/api-docs">
+        <Icon name="help" size={17} />
+        API 文档
+      </Link>
+
       {/* ── 知识·记忆（可展开）── */}
       <button
         type="button"
