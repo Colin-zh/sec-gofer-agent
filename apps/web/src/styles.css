@@ -375,6 +375,12 @@ button:disabled {
   text-decoration: none;
   font-size: 12.5px;
 }
+/* 能力手册图标是 1024 画布（内容只占约 79%），光学上比别的图标小一圈 ——
+   放大一点让它在 18px 的框里和 security/help 视觉一致。 */
+.icon-manual svg {
+  transform: scale(1.22);
+}
+
 .sidebar-foot .foot-link:hover {
   background: var(--hover);
   color: var(--text);
