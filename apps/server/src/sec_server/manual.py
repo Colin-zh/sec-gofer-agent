@@ -36,8 +36,13 @@ logger = get_logger(__name__)
 
 __all__ = ["ManualDocs"]
 
-#: vault 子库 → 展示名
+#: 左侧目录的**固定顺序**。显式写死而不是靠字母序：根目录那篇 `应用总览` 的 key 是
+#: 中文，字母序会把它排到最后。想换顺序改这里就行。
+_GROUP_ORDER = ("应用总览", "SecGoferAgent", "SecGoferServer", "SecGoferWeb")
+
+#: 分组 → 展示名（根目录的 `应用总览` 对外叫「Sec-Gofer-Agent总览」）
 _GROUP_LABELS = {
+    "应用总览": "Sec-Gofer-Agent总览",
     "SecGoferAgent": "SDK 能力",
     "SecGoferServer": "服务端",
     "SecGoferWeb": "前端",
@@ -67,6 +72,9 @@ _SECTION_LABELS = {
 
 _FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 _WIKI = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
+#: 代码块 / 行内代码：这些区域里的 `[[...]]` 是语法本身（Python 嵌套下标、JS 数组），
+#: 不能当双链改写。先试围栏再试行内，整段跳过。
+_CODE = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]*`)", re.S)
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.M)
 
 
@@ -102,6 +110,19 @@ def _title_of(body: str, fallback: str) -> str:
         if level == "#":
             return text.strip()
     return fallback
+
+
+def _rewrite_wiki(body: str, replace: Any) -> str:
+    """把正文里（**代码之外**的）`[[双链]]` 交给 `replace` 改写。
+
+    代码块和行内代码原样保留：文档里很多片段是 Python 的 `list[list[X]]`、
+    JS 的 `[[a, b], ...]`，它们看起来也是 `[[`，但不是双链。
+    """
+    parts = _CODE.split(body)
+    # split 带捕获组 → 偶数下标是普通文本，奇数下标是代码片段
+    return "".join(
+        part if index % 2 else _WIKI.sub(replace, part) for index, part in enumerate(parts)
+    )
 
 
 class ManualDocs:
@@ -180,6 +201,13 @@ class ManualDocs:
                     "module": doc.module,
                 }
             )
+
+        def _rank(key: str) -> tuple[int, str]:
+            # 登记过的分组按 `_GROUP_ORDER` 排；没登记的排最后，内部按字母序
+            if key in _GROUP_ORDER:
+                return (_GROUP_ORDER.index(key), key)
+            return (len(_GROUP_ORDER), key)
+
         return {
             "groups": [
                 {
@@ -187,7 +215,7 @@ class ManualDocs:
                     "label": _GROUP_LABELS.get(key, key),
                     "sections": sorted(sections.values(), key=lambda s: (s["key"] != "", s["key"])),
                 }
-                for key, sections in sorted(groups.items())
+                for key, sections in sorted(groups.items(), key=lambda kv: _rank(kv[0]))
             ]
         }
 
@@ -203,13 +231,20 @@ class ManualDocs:
         return target if target.is_file() else None
 
     def _link_map(self) -> dict[str, str]:
-        """`[[双链]]` 的目标 → 真实 path（同时登记省略子库前缀的写法）。"""
+        """`[[双链]]` 的目标 → 真实 path。
+
+        规则照抄 `check_docs.py`：带 `/` 的按 vault 相对路径匹配（也允许省略子库前缀
+        `[[runtime/runner]]`）；**不带 `/` 的按文件名匹配**（`[[消息总览]]` →
+        `SecGoferAgent/messages/消息总览`）。重名时先到先得，和 check_docs 一致 ——
+        宁可指到其中一篇，也别让整篇的链接全是死文字。
+        """
         mapping: dict[str, str] = {}
         for doc in self._docs():
             mapping[doc.path] = doc.path
             parts = doc.path.split("/", 1)
             if len(parts) == 2:
                 mapping.setdefault(parts[1], doc.path)
+            mapping.setdefault(doc.path.rsplit("/", 1)[-1], doc.path)
         return mapping
 
     def page(self, path: str) -> dict[str, Any] | None:
@@ -218,22 +253,33 @@ class ManualDocs:
             return None
         text = target.read_text(encoding="utf-8")
         meta, body = _parse_front_matter(text)
+        title = _title_of(body, path.split("/")[-1])
         links = self._link_map()
 
         def _replace(match: re.Match[str]) -> str:
-            raw, label = match.group(1).strip(), match.group(2)
+            # 表格里的双链要写成 `[[doc\|label]]`（Obsidian 的管道转义）→ 去掉尾部反斜杠
+            raw = match.group(1).strip().rstrip("\\").strip()
+            label = match.group(2)
+            anchor = ""
+            if "#" in raw:  # [[文档#小节]]：锚点拼回 URL，查表时只看文档名
+                raw, _, fragment = raw.partition("#")
+                raw = raw.strip()
+                if fragment.strip():
+                    anchor = f"#{fragment.strip()}"
             resolved = links.get(raw)
             if resolved is None:
                 return match.group(0)  # 解析不到就原样保留（前端会灰掉）
-            return f"[{label or raw}](/manual/{resolved})"
+            return f"[{label or raw}](/manual/{resolved}{anchor})"
 
         return {
             "path": path,
-            "title": _title_of(body, path.split("/")[-1]),
+            # 页面顶部显示「这是哪个文件」，正文的 H1 显示「这篇文档讲什么」
+            "filename": path.rsplit("/", 1)[-1] + ".md",
+            "title": title,
             "tags": [str(t) for t in (meta.get("tags") or ())],
             "status": str(meta.get("status") or ""),
             "module": str(meta.get("所属模块") or ""),
-            "markdown": _WIKI.sub(_replace, body),
+            "markdown": _rewrite_wiki(body, _replace),
             "outline": [
                 {"level": len(level), "text": text_.strip()}
                 for level, text_ in _HEADING.findall(body)
