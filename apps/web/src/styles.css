@@ -2807,7 +2807,8 @@ button:disabled {
 }
 .manual-group { margin-bottom: 14px; }
 .manual-group-label {
-  font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em;
+  /* 不做 uppercase：分组名里有 `Sec-Gofer-Agent总览`，转大写就和文档名对不上了 */
+  font-size: 11px; letter-spacing: 0.04em;
   color: var(--text-muted); margin: 6px 0 4px;
 }
 .manual-section {
@@ -2838,7 +2839,15 @@ button:disabled {
 .manual-results strong { display: block; font-size: 12.5px; }
 .manual-results span { display: block; font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
 .manual-body { flex: 1; min-width: 0; overflow-y: auto; }
-.manual-title { margin: 0 0 8px; font-size: 20px; }
+/* 顶部那行是「文件名」（哪个文件），正文的 `# 标题` 才是「文档讲什么」。
+   所以这里用小号灰字 + 等宽，和正文字号拉开层级，不会被当成标题。 */
+.manual-title {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
 .manual-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .manual-module { font-size: 11.5px; color: var(--text-muted); }
 .manual-outline {
@@ -2846,9 +2855,25 @@ button:disabled {
   border-left: 1px solid var(--border); padding-left: 10px; font-size: 12px;
 }
 .manual-outline ul { list-style: none; margin: 0; padding: 0; }
-.manual-outline li { padding: 2px 0; color: var(--text-muted); }
+.manual-outline li { padding: 0; color: var(--text-muted); }
 .manual-outline li.lv2 { color: var(--text-secondary); font-weight: 600; }
 .manual-outline li.lv3 { padding-left: 10px; }
+/* 大纲项是按钮：点了跳到正文对应标题 */
+.manual-outline button {
+  display: block; width: 100%; text-align: left;
+  padding: 3px 5px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; font: inherit; color: inherit; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.manual-outline button:hover { background: var(--hover); color: var(--text); }
+.manual-outline li.active button { background: var(--accent-soft); color: var(--accent); }
+
+/* 跳转目标别贴边（scrollIntoView 之后靠这个留出呼吸） */
+.markdown h2, .markdown h3, .markdown h4 { scroll-margin-top: 14px; }
+
+/* 正文末尾留白：文末那几节本来滚不到顶部，大纲点了也只跳到「最大滚动位置」，
+   高亮会跑到别处去。留一屏空白让**每一节**都能精确落到顶部。 */
+.manual-body::after { content: ""; display: block; height: 55vh; }
 
 /* ── API 文档（Swagger iframe）────────────────────────── */
 .apidocs-page { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 10px; padding: 16px; }
@@ -2865,3 +2890,36 @@ button:disabled {
 /* 同步中：图标转一圈（给「能力手册」右上角的刷新同步按钮用） */
 .icon-btn.syncing .icon svg { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── mermaid 图（能力手册里的 ```mermaid）───────────────────────── */
+.mermaid-figure {
+  margin: 0 0 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  overflow-x: auto; /* 宽图横向滚动，不撑破正文栏 */
+  text-align: center;
+}
+.mermaid-figure svg { max-width: 100%; height: auto; }
+.mermaid-loading {
+  margin: 0 0 14px;
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.mermaid-error { margin: 0 0 14px; }
+.mermaid-error-head {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12.5px;
+}
+.mermaid-error pre {
+  margin: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}

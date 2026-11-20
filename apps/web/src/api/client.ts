@@ -187,6 +187,8 @@ export const api = {
   manualPage: (path: string) =>
     request<{
       path: string;
+      /** 文件名（带 `.md`）；`title` 是文档自带的 H1 */
+      filename: string;
       title: string;
       tags: string[];
       status: string;
