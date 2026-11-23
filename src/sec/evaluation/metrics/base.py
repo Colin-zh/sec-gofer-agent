@@ -57,6 +57,12 @@ class Metric:
     `validation.validate_metrics` 用它做**入口报错**：配了轨迹指标但样本没 trace，
     直接抛 `ValueError`，而不是等指标内部拿到 `None` 再 `skipped`。
     """
+    requires_reference: bool = False
+    """True 时样本**必须**有 `reference`；空 reference → `status="skipped"`。
+
+    为什么不是 0 分：没有金标时「达成度」无从判断，给 0 分等于把「没数据」
+    说成「做得很差」（见 metric.md 的契约）。
+    """
     sample_type: Literal["single", "multi"] | None = None
     """样本类型约束（`None` = 不限）。
 
@@ -193,6 +199,14 @@ class Metric:
         super().__init_subclass__(**kwargs)
         if "threshold" in cls.__dict__:
             cls.threshold_explicit = True
+
+    def _skip_without_reference(self, reference: str | None) -> MetricResult | None:
+        """`requires_reference=True` 且 reference 为空时，返回一条 skipped 结果。"""
+        if self.requires_reference and not (reference or "").strip():
+            return self._result(
+                0.0, reason="样本没有 reference，无法判断是否达成", status="skipped"
+            )
+        return None
 
     def passed(self, value: float) -> bool:
         """这个值算不算过（`lower_is_better` 时反向比较）。"""

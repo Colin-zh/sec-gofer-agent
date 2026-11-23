@@ -81,6 +81,11 @@ def _fake_provider() -> t.Any:
         return out
 
     def _list_value(key: str) -> t.Any:
+        # 有的 schema 字段是 **str**（`user_goal` / `end_state` / `reason`），
+        # 其余是 list；按 key 给对类型，否则 jsonschema 会报 "is not of type 'string'"
+        scalar = {"user_goal": "订座", "end_state": "已订座", "reason": "示例理由"}
+        if key in scalar:
+            return scalar[key]
         mapping = {
             "noul": 1.0,
             "statements": ["可以，7 天内无理由。"],
@@ -103,6 +108,10 @@ def _fake_provider() -> t.Any:
         if required:
             keys = _re.findall(r'"([^"]+)"', required.group(1))
             return json.dumps({k: _list_value(k) for k in keys}, ensure_ascii=False)
+        # ①b 模板式打分（`templates/*.txt` 的 OUTPUT 里是 {"score","reason"}，
+        # 没有 `"required": [...]`，上面那条正则抓不到）
+        if '"score"' in prompt and '"reason"' in prompt:
+            return json.dumps({"score": 0.75, "reason": "示例理由"}, ensure_ascii=False)
         # ② 批量决策：`LLMJudge.decide` 的问题清单
         if "对每个问题给出答案" in prompt:
             names = _re.findall(r"^- (\w+)（type=", prompt, _re.M)

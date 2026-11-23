@@ -140,6 +140,7 @@ from sec.evaluation.synthesis import (
     SynthesisConfig,
     SynthesisResult,
 )
+from sec.evaluation.units import Unit, unit_interactions
 from sec.evaluation.validation import remap_columns, validate_metrics
 
 __all__ = [
@@ -232,6 +233,8 @@ __all__ = [
     "tool_spans",
     "validate_metrics",
     "turns_of",
+    "Unit",
+    "unit_interactions",
     "RetryWithHint",
     "ReRetrieve",
     "llm_spans",

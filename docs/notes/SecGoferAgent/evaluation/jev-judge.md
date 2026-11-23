@@ -56,7 +56,7 @@ status: implemented; 方案 B（Judge 协议 + LLMJudge/JevJudge）已落地
 | `ResponseGroundedness` 0/1/2 | `score`（3 级） | 无支撑 / 部分 / 完全 |
 | `AnswerAccuracy` 0/2/4 | `score`（3 级） | 不符 / 部分 / 完全 |
 | `SQLSemanticEquivalence` | `noul` | 语义等价吗 |
-| `AgentGoalAccuracyWithReference` | `noul` | 达成目标吗 |
+| `GoalAccuracyWithRef` | `noul` | 达成目标吗 |
 | `DomainSpecificRubrics` / `InstanceSpecificRubrics` 1~5 | `score`（5 级） | rubric 就是 5 级有序评分 |
 
 ### 🟡 混合型（判定段换 Jev，生成段保留 LLM）
@@ -69,7 +69,7 @@ status: implemented; 方案 B（Judge 协议 + LLMJudge/JevJudge）已落地
 | `AnswerCorrectness` | 拆陈述 | 每陈述 TP/FP/FN → `choice`(3 项) |
 | `TopicAdherence` | 抽主题 | 拒答判定 → `noul`；主题在不在允许表 → `noul` |
 | `ContextRecall` | （隐式）拆 reference 要点 | 每要点「检索到了吗」→ `noul` |
-| `AgentGoalAccuracyWithoutReference` | 推断 user_goal | 目标 vs 终态 → `noul` |
+| `GoalAccuracyWithoutRef` | 推断 user_goal | 目标 vs 终态 → `noul` |
 | `CompressionQuality` | 拆 source/summary 成 claim | 忠实（source 支持吗）+ 覆盖（summary 里保留吗）→ `noul` |
 
 ### ❌ 生成型（Jev 替代不了）
@@ -148,7 +148,7 @@ questions = {"rubric": {"type": "score", "instructions": "按 rubric 打分",
 # feedback 文本 → 改用 answers["rubric"]["probabilities"]（每级置信度，更可审计）
 ```
 
-### SQLSemanticEquivalence / AgentGoalAccuracyWithReference（`noul`）
+### SQLSemanticEquivalence / GoalAccuracyWithRef（`noul`）
 
 ```python
 questions = {"ok": {"type": "noul", "instructions": "两条 SQL 语义等价吗？"}}
@@ -173,12 +173,12 @@ questions = {"ok": {"type": "noul", "instructions": "两条 SQL 语义等价吗�
 
 ### 第二步 —— 7 个判定型指标接入（参数 A）✅
 `ContextPrecision*` / `ContextRelevance` / `ResponseGroundedness` / `AnswerAccuracy` /
-`SQLSemanticEquivalence` / `AgentGoalAccuracyWithReference` / `DomainSpecificRubrics` / `InstanceSpecificRubrics`
+`SQLSemanticEquivalence` / `GoalAccuracyWithRef` / `DomainSpecificRubrics` / `InstanceSpecificRubrics`
 各加 `jev: JevJudge | None = None`，`jev` 非空走 Jev 路径。
 
 ### 第三步 —— 混合型指标 ✅
 保留 LLM 生成段，判定段切 `JevJudge`：`Faithfulness` / `FactualCorrectness` / `NoiseSensitivity` /
-`AnswerCorrectness` / `TopicAdherence` / `ContextRecall` / `AgentGoalAccuracyWithoutReference`。
+`AnswerCorrectness` / `TopicAdherence` / `ContextRecall` / `GoalAccuracyWithoutRef`。
 
 ### 第四步 —— Judge 协议（方案 B）✅
 `sec/llm/judge.py`：`Judge` 协议 + `LLMJudge` + `JevJudge`。判定型指标收 `judge: Judge`，

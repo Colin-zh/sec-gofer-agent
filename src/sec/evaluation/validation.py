@@ -82,6 +82,7 @@ def validate_metrics(
     """
     if not metrics:
         return
+    _check_duplicate_names(metrics)
     _check_column_names(metrics)
 
     for index, sample in enumerate(samples):
@@ -153,6 +154,19 @@ def remap_columns(
             continue
         out[dst] = out.pop(src)
     return out
+
+
+def _check_duplicate_names(metrics: Sequence[Metric]) -> None:
+    """指标名必须唯一（报告按 name 聚合，重名会合并成一行、看不出谁失败）。"""
+    from collections import Counter
+
+    counts = Counter(getattr(m, "name", type(m).__name__) for m in metrics)
+    duplicated = sorted(name for name, count in counts.items() if count > 1)
+    if duplicated:
+        raise ValueError(
+            f"指标名字必须唯一，重复：{', '.join(duplicated)}"
+            "（同类指标用 name= 区分，例如 name='agent_goal_accuracy_without_reference'）"
+        )
 
 
 def _check_column_names(metrics: Sequence[Metric]) -> None:

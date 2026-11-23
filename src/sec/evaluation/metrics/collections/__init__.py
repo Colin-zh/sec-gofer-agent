@@ -9,11 +9,6 @@ from sec.evaluation.metrics.collections._string import (
     NonLLMStringSimilarity,
     StringPresence,
 )
-from sec.evaluation.metrics.collections.agent_goal_accuracy import (
-    AgentGoalAccuracy,
-    AgentGoalAccuracyWithoutReference,
-    AgentGoalAccuracyWithReference,
-)
 from sec.evaluation.metrics.collections.answer_accuracy import AnswerAccuracy
 from sec.evaluation.metrics.collections.answer_correctness import AnswerCorrectness
 from sec.evaluation.metrics.collections.answer_relevancy import AnswerRelevancy
@@ -37,6 +32,11 @@ from sec.evaluation.metrics.collections.domain_specific_rubrics import (
 from sec.evaluation.metrics.collections.factual_correctness import FactualCorrectness
 from sec.evaluation.metrics.collections.faithfulness import Faithfulness
 from sec.evaluation.metrics.collections.geval import GEval
+from sec.evaluation.metrics.collections.goal_accuracy import (
+    GoalAccuracyByUnit,
+    GoalAccuracyWithoutRef,
+    GoalAccuracyWithRef,
+)
 from sec.evaluation.metrics.collections.instance_specific_rubrics import InstanceSpecificRubrics
 from sec.evaluation.metrics.collections.jev_eval import (
     Choice as JevChoice,
@@ -51,6 +51,7 @@ from sec.evaluation.metrics.collections.jev_eval import (
     Score as JevScore,
 )
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
+from sec.evaluation.metrics.collections.plan_quality import PlanQuality
 from sec.evaluation.metrics.collections.quoted_spans import QuotedSpansAlignment
 from sec.evaluation.metrics.collections.regex import Regex
 from sec.evaluation.metrics.collections.response_groundedness import ResponseGroundedness
@@ -61,9 +62,10 @@ from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
 
 __all__ = [
-    "AgentGoalAccuracy",
-    "AgentGoalAccuracyWithReference",
-    "AgentGoalAccuracyWithoutReference",
+    "GoalAccuracyByUnit",
+    "GoalAccuracyWithRef",
+    "GoalAccuracyWithoutRef",
+    "PlanQuality",
     "AnswerAccuracy",
     "AnswerCorrectness",
     "AnswerRelevancy",

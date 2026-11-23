@@ -5,9 +5,6 @@
 
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.collections import (
-    AgentGoalAccuracy,
-    AgentGoalAccuracyWithoutReference,
-    AgentGoalAccuracyWithReference,
     AnswerAccuracy,
     AnswerCorrectness,
     AnswerRelevancy,
@@ -28,6 +25,9 @@ from sec.evaluation.metrics.collections import (
     FactualCorrectness,
     Faithfulness,
     GEval,
+    GoalAccuracyByUnit,
+    GoalAccuracyWithoutRef,
+    GoalAccuracyWithRef,
     InstanceSpecificRubrics,
     JevChoice,
     JevEval,
@@ -35,6 +35,7 @@ from sec.evaluation.metrics.collections import (
     JevScore,
     NoiseSensitivity,
     NonLLMStringSimilarity,
+    PlanQuality,
     QuotedSpansAlignment,
     Regex,
     ResponseGroundedness,
@@ -51,6 +52,7 @@ from sec.evaluation.metrics.collections import (
 )
 from sec.evaluation.metrics.decorator import discrete_metric, numeric_metric, ranking_metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
+from sec.evaluation.metrics.templates import TextTemplate
 from sec.evaluation.metrics.validators import (
     DiscreteValidator,
     NumericValidator,
@@ -59,9 +61,10 @@ from sec.evaluation.metrics.validators import (
 from sec.llm.judge import JevJudge, Judge, LLMJudge
 
 __all__ = [
-    "AgentGoalAccuracy",
-    "AgentGoalAccuracyWithReference",
-    "AgentGoalAccuracyWithoutReference",
+    "GoalAccuracyByUnit",
+    "GoalAccuracyWithRef",
+    "GoalAccuracyWithoutRef",
+    "PlanQuality",
     "AnswerAccuracy",
     "AnswerCorrectness",
     "AnswerRelevancy",
@@ -97,6 +100,7 @@ __all__ = [
     "Judge",
     "LLMJudge",
     "Metric",
+    "TextTemplate",
     "MetricResult",
     "NoiseSensitivity",
     "NonLLMStringSimilarity",

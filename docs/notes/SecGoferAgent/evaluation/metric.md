@@ -118,7 +118,7 @@ judge 调用失败 / JSON 解析失败 → `value=0.0 + status="error"`，报告
 - `def optional_columns` —— 其中声明为 `X | None` 的列。这些列缺失时指标自己返回
   `skipped`（`ExactMatch.ascore(reference: str | None, ...)`），所以跑前校验不该拦。
 - `sample_type` —— `"single"` / `"multi"` / `None`。多轮指标（`ToolCallF1` / `ToolCallAccuracy`
-  / `AgentGoalAccuracy*` / `TopicAdherence`）显式声明；错配的后果是指标拿 `str` 当 `tuple` 用。
+  / `GoalAccuracyWithRef` 等 / `TopicAdherence`）显式声明；错配的后果是指标拿 `str` 当 `tuple` 用。
 
 ## prompt 访问器（`GeneticOptimizer` / `calibration.align` 的接线点）
 

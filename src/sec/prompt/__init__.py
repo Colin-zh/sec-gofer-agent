@@ -8,6 +8,7 @@ guardrails / evaluation）的提示词定义跟随所属模块，但都消费这
 
 from sec.prompt._util import clip, parse_json
 from sec.prompt.base import Prompt, SchemaPrompt
+from sec.prompt.doc import PromptDoc
 from sec.prompt.fewshot import (
     EmbeddingExampleStore,
     ExampleStore,
@@ -22,6 +23,7 @@ __all__ = [
     "EmbeddingExampleStore",
     "ExampleStore",
     "Prompt",
+    "PromptDoc",
     "PromptMixin",
     "SchemaPrompt",
     "StaticExampleStore",
