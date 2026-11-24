@@ -24,7 +24,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sec.config import current_settings
-from sec.evaluation.classifier import (
+from sec.evaluation.classifiers import (
     ClassificationResult,
     Classifier,
     validate_classifiers,

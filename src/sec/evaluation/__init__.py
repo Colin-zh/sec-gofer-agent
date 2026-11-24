@@ -35,7 +35,7 @@ from sec.evaluation.calibration import (
     landis_koch,
     pearson,
 )
-from sec.evaluation.classifier import (
+from sec.evaluation.classifiers import (
     NONE_LABEL,
     Abstention,
     Clarification,

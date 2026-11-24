@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from sec.evaluation.classifier.result import NONE_LABEL, ClassificationResult, Label
+from sec.evaluation.classifiers.result import NONE_LABEL, ClassificationResult, Label
 
 if TYPE_CHECKING:
     from sec.llm.judge import Judge

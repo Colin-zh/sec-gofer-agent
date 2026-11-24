@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from sec.evaluation.classifier.base import Classifier
-from sec.evaluation.classifier.result import Label
+from sec.evaluation.classifiers.base import Classifier
+from sec.evaluation.classifiers.result import Label
 
 if TYPE_CHECKING:
     pass

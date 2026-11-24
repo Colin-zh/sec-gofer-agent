@@ -1,5 +1,5 @@
-"""AnswerRelevancy 指标（ragas 同名）。"""
+"""AnswerRelevancy 指标（ragas 路线 + deepeval 路线各一个）。"""
 
-from .metric import AnswerRelevancy
+from .metric import AnswerRelevancy, AnswerRelevancyByStatement
 
-__all__ = ["AnswerRelevancy"]
+__all__ = ["AnswerRelevancy", "AnswerRelevancyByStatement"]

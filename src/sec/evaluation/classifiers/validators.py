@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from sec.evaluation.classifier.base import Classifier
+    from sec.evaluation.classifiers.base import Classifier
 
 __all__ = ["validate_classifiers"]
 

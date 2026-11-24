@@ -34,7 +34,7 @@ status: 设计（未实现）
 | #   | 能力                                           | 优先级    | 改动面 | 落点                           | deepeval 位置                                     |
 | --- | -------------------------------------------- | ------ | --- | ---------------------------- | ----------------------------------------------- |
 | ①   | 数据模型对齐（`Turn` / `expected_labels` / `flaky`） | **P0** | 大   | `evaluation/sample.py`       | `test_case/`                                    |
-| ②   | 分类器原语                                        | **P0** | 中   | `evaluation/classifier/`  | `classifiers/`                                  |
+| ②   | 分类器原语                                        | **P0** | 中   | `evaluation/classifiers/`  | `classifiers/`                                  |
 | ③   | 断言层 + `flaky`                                | **P0** | 小   | `evaluation/assertions.py`   | `evaluate/evaluate.py`                          |
 | ④   | arena 成对比较                                   | **P0** | 中   | `evaluation/arena.py`        | `metrics/arena_g_eval/` + `evaluate/compare.py` |
 | ⑤   | 会话模拟器                                        | **P1** | 大   | `evaluation/simulator.py`    | `simulator/`                                    |
@@ -181,7 +181,7 @@ class BaseClassifier:
 ### 落地方案
 
 ```python
-# src/sec/evaluation/classifier/
+# src/sec/evaluation/classifiers/
 @dataclass(frozen=True, slots=True)
 class Label:
     name: str

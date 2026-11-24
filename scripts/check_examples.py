@@ -83,7 +83,14 @@ def _fake_provider() -> t.Any:
     def _list_value(key: str) -> t.Any:
         # 有的 schema 字段是 **str**（`user_goal` / `end_state` / `reason`），
         # 其余是 list；按 key 给对类型，否则 jsonschema 会报 "is not of type 'string'"
-        scalar = {"user_goal": "订座", "end_state": "已订座", "reason": "示例理由"}
+        scalar = {
+            "user_goal": "订座",
+            "end_state": "已订座",
+            "reason": "示例理由",
+            "question": "能退吗？",
+            "rating": 4,  # AnswerAccuracy：0/2/4
+            "noncommittal": 0,  # AnswerRelevancy：0=有实质内容
+        }
         if key in scalar:
             return scalar[key]
         mapping = {
@@ -108,10 +115,48 @@ def _fake_provider() -> t.Any:
         if required:
             keys = _re.findall(r'"([^"]+)"', required.group(1))
             return json.dumps({k: _list_value(k) for k in keys}, ensure_ascii=False)
+        # ①d AnswerAccuracy：提示词原文里就写着 {"rating": X}
+        if '"rating"' in prompt:
+            return json.dumps({"rating": 4}, ensure_ascii=False)
         # ①b 模板式打分（`templates/*.txt` 的 OUTPUT 里是 {"score","reason"}，
         # 没有 `"required": [...]`，上面那条正则抓不到）
         if '"score"' in prompt and '"reason"' in prompt:
             return json.dumps({"score": 0.75, "reason": "示例理由"}, ensure_ascii=False)
+        # ①c deepeval 模板式（没有 `"required"`，靠示例约定形状）
+        #     statements：正文末尾是 `文本：\n…\n\nJSON：`
+        if '"statements"' in prompt and "示例文本" in prompt:
+            return json.dumps({"statements": ["可以，7 天内无理由。"]}, ensure_ascii=False)
+        #     verdicts：需要「每陈述一个 verdict」，数量从提示词里的陈述列表数出来
+        if '"verdicts"' in prompt:
+            import ast as _ast
+
+            listed = _re.search(r"陈述：\s*\n(\[.*?\])", prompt, _re.S)
+            try:
+                count = len(_ast.literal_eval(listed.group(1))) if listed else 1
+            except (ValueError, SyntaxError):
+                count = 1
+            return json.dumps(
+                {"verdicts": [{"verdict": "yes"} for _ in range(count)]}, ensure_ascii=False
+            )
+        # ①g TurnRelevancy 的逐轮判定：`{"verdict": "yes"|"no"}`（无 schema 块，靠示例约定）
+        if "**最后一条**" in prompt and '"verdict"' in prompt:
+            return json.dumps({"verdict": "yes"}, ensure_ascii=False)
+        # ①e deepeval 的 generate_reason/verdict 后处理：`{"reason": ...}`
+        if "相关性得分" in prompt and "不相关之处" in prompt:
+            return json.dumps({"reason": "示例理由。"}, ensure_ascii=False)
+        if "答案相关性得分" in prompt:
+            return json.dumps({"reason": "示例理由。"}, ensure_ascii=False)
+        # ①f ragas 的 TP/FP/FN 分类：陈述必须来自输入（AnswerCorrectness 会校验）
+        if '"TP"' in prompt and '"ground_truth"' in prompt:
+            import json as _json_mod
+
+            tail = prompt[prompt.rindex("现在处理以下输入：") :]
+            payload = _json_mod.loads(tail[tail.index("{") :].strip())
+            answer = payload.get("answer") or []
+            ground_truth = payload.get("ground_truth") or []
+            tp = [{"statement": text, "reason": "示例理由"} for text in answer[:1]]
+            fn = [{"statement": text, "reason": "示例理由"} for text in ground_truth[len(answer) :]]
+            return _json_mod.dumps({"TP": tp, "FP": [], "FN": fn}, ensure_ascii=False)
         # ② 批量决策：`LLMJudge.decide` 的问题清单
         if "对每个问题给出答案" in prompt:
             names = _re.findall(r"^- (\w+)（type=", prompt, _re.M)
@@ -260,7 +305,7 @@ def build_prelude() -> dict[str, t.Any]:
     }
     # 文档按「你先 import 好」来写（每节都重复 import 反而更难读）。
     # 只注入**真实存在**的符号——写错名的类照样 NameError，门禁照样能抓。
-    for module in ("sec.evaluation", "sec.evaluation.metrics", "sec.evaluation.classifier"):
+    for module in ("sec.evaluation", "sec.evaluation.metrics", "sec.evaluation.classifiers"):
         exec(f"from {module} import *", ns)  # noqa: S102
     return ns
 

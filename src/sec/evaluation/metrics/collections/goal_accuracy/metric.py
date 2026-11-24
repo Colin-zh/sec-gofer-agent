@@ -118,7 +118,11 @@ async def _compare_outcomes(
 
 
 class GoalAccuracyWithRef(Metric):
-    """**有金标**：工作流是否达成了 `reference` 描述的结果。
+    """目标达成度（**有金标**）：整段会话最后是否达成了 `reference` 描述的**终态**。
+
+    判的是「事办成没」，不是「话写得好不好」：先看整段会话（含工具调用与返回值）
+    推断出**实际发生了什么**，再与 `reference` 比语义是否等价。换个等价对象也算达成
+    （订了另一家中餐厅、换了个同价位的商品）。
 
     两种实现（`mode`）：
 
@@ -127,7 +131,55 @@ class GoalAccuracyWithRef(Metric):
     | `two_step`（默认，对齐 ragas） | 2 次 | 先推 `end_state`，再比 reference | **只支持 LLM** |
     | `direct` | 1 次 | `judge.noul` 一步判 | 支持 Jev，但没有可审计的 `end_state` |
 
-    两种模式的判定口径**一致**（都要求证据，不认助手自述）：差别只有调用次数与可审计性。
+    两种模式的判定口径**一致**（都要求证据，不认助手自述）；差别只有调用次数与
+    能不能审计中间结果。
+
+    Usage:
+
+    ```python
+    from sec.evaluation import ToolCall, Turn
+    from sec.evaluation.metrics import GoalAccuracyWithRef
+    from sec.llm.providers import resolve_provider
+
+    provider = resolve_provider()
+    turns = (
+        Turn(role="user", content="帮我订今晚 8 点的中餐厅"),
+        Turn(
+            role="assistant",
+            content="已为你订好今晚 8 点，餐厅是中餐厅。",
+            tools_called=(
+                ToolCall(
+                    name="book_table", args={"cuisine": "中餐", "time": "20:00"}, output="已订座"
+                ),
+            ),
+        ),
+    )
+    reference = "已在中餐厅订到今晚 8 点的位子。"
+
+    metric = GoalAccuracyWithRef(llm_provider=provider)          # two_step，2 次调用
+    result = await metric.ascore(turns, reference)
+    print(result.value, result.status)          # 1.0 scored
+    print(result.traces["end_state"])           # 它认为「实际发生了什么」，可审计
+
+    # 1 次调用（也能切 Jev），但没有可审计的 end_state
+    cheap = GoalAccuracyWithRef(llm_provider=provider, mode="direct")
+    ```
+
+    Attributes:
+
+    - `mode`：取值 `"two_step"` 或 `"direct"`
+    - `judge`：实际使用的判官（`LLMJudge` 或 `JevJudge`）——报告的 `backend` 取自它
+    - `workflow_prompt` / `compare_prompt`：两步法用的两个提示词
+      （direct 模式不读它们，但仍会加载）
+    - `threshold`：通过阈值，默认 `0.5`（二值指标下 = 「必须达成」）
+
+    Contract:
+
+    | 情况 | 结果 |
+    | --- | --- |
+    | `reference` 为空 | `skipped`（以前空 reference 会静默判 1.0） |
+    | 模型输出不是合法 JSON | `error` |
+    | 真算出 0（没达成） | `scored` |
     """
 
     sample_type = "multi"
@@ -144,6 +196,26 @@ class GoalAccuracyWithRef(Metric):
         name: str = "goal_accuracy_with_ref",
         threshold: float | None = None,
     ) -> None:
+        """初始化「有金标目标达成度」指标。
+
+        Parameters:
+
+        - `llm_provider`：主模型（`two_step` 的推断与比较都靠它）。`None` → 从
+          `settings` / `current_settings()` 现造
+        - `system_one_provider`：Jev 判官（`JevClient` 或 `Judge`）。给了它即隐含
+          `eval_mode="system_one"`（且只能用 `mode="direct"`）
+        - `eval_mode`：判定后端，`"llm"`（默认）/ `"hybrid"` / `"system_one"`
+        - `settings`：显式配置；`None` → `current_settings()`
+        - `mode`：`"two_step"`（默认，2 次调用、有可审计的 `end_state`）/ `"direct"`
+          （1 次调用、可切 Jev）。`two_step` + Jev → 构造期 `ValueError`
+        - `name`：报告里的指标名，默认 `"goal_accuracy_with_ref"`
+        - `threshold`：通过阈值，默认 `0.5`
+
+        Raises:
+
+        - `ValueError`：`mode` 拼错；或 `mode="two_step"` 却给了 Jev 后端
+          （比较步骤用的是 ragas 的自由文本 prompt，Jev 答不了）
+        """
         if mode not in ("direct", "two_step"):
             raise ValueError(f"mode 只能是 'direct' 或 'two_step'，收到 {mode!r}")
         self.llm_provider, self.judge = judge_and_provider(
@@ -194,10 +266,62 @@ class GoalAccuracyWithRef(Metric):
 
 
 class GoalAccuracyWithoutRef(Metric):
-    """**无金标**：推断的「用户目标」↔ 推断的「实际终态」。
+    """目标达成度（**无金标**）：推断出的「用户目标」↔ 推断出的「实际终态」。
 
-    风险（必须知道）：两端都来自同一段对话，agent 跑偏时目标会跟着偏——
-    它测的其实是**自洽性**，不是达成度。要外部锚点请用 `WithReference`。
+    与 `GoalAccuracyWithRef` 的区别：没有外部锚点，两端都从同一段对话里推出来。
+    风险（必须知道）：agent 跑偏时「目标」会跟着跑偏（自证），它测的其实是
+    **自洽性**，不是达成度。有金标就优先用 `GoalAccuracyWithRef`。
+
+    与 `WithRef` 一样支持两种 `mode`：
+
+    | mode | 调用 | 做法 | 限制 |
+    | --- | --- | --- | --- |
+    | `two_step`（默认） | 2 次 | 推目标/终态 → 比两者 | **只支持 LLM** |
+    | `direct` | 2 次 | 推目标/终态 → `judge.noul` 一步判 | 支持 Jev；**不省调用** |
+
+    Usage:
+
+    ```python
+    from sec.evaluation import ToolCall, Turn
+    from sec.evaluation.metrics import GoalAccuracyWithoutRef
+    from sec.llm.providers import resolve_provider
+
+    provider = resolve_provider()
+    turns = (
+        Turn(role="user", content="帮我订今晚 8 点的中餐厅"),
+        Turn(
+            role="assistant",
+            content="已为你订好今晚 8 点，餐厅是中餐厅。",
+            tools_called=(
+                ToolCall(
+                    name="book_table", args={"cuisine": "中餐", "time": "20:00"}, output="已订座"
+                ),
+            ),
+        ),
+    )
+
+    metric = GoalAccuracyWithoutRef(llm_provider=provider)       # two_step，2 次调用
+    result = await metric.ascore(turns)
+    print(result.value, result.status)          # 1.0 scored
+    print(result.traces["user_goal"], result.traces["end_state"])
+
+    # 切 Jev：只能用 direct（推断那一步仍走 llm_provider），调用次数一样是 2
+    direct = GoalAccuracyWithoutRef(llm_provider=provider, mode="direct")
+    ```
+
+    Attributes:
+
+    - `mode`：取值 `"two_step"` 或 `"direct"`
+    - `judge`：实际使用的判官——报告的 `backend` 取自它
+    - `workflow_prompt` / `compare_prompt`：推断与比较用的两个提示词
+    - `threshold`：通过阈值，默认 `0.5`
+
+    Contract:
+
+    | 情况 | 结果 |
+    | --- | --- |
+    | 会话里推不出目标/终态（模型输出非法 JSON） | `error` |
+    | 真算出 0 | `scored` |
     """
 
     sample_type = "multi"
@@ -213,6 +337,25 @@ class GoalAccuracyWithoutRef(Metric):
         name: str = "goal_accuracy_without_ref",
         threshold: float | None = None,
     ) -> None:
+        """初始化「无金标目标达成度」指标。
+
+        Parameters:
+
+        - `llm_provider`：主模型（推断 `user_goal` / `end_state` 必用它，无法用 Jev 代替）。
+          `None` → 从 `settings` / `current_settings()` 现造
+        - `system_one_provider`：Jev 判官。给了它即隐含 `eval_mode="system_one"`
+        - `eval_mode`：判定后端，`"llm"`（默认）/ `"hybrid"` / `"system_one"`
+        - `settings`：显式配置；`None` → `current_settings()`
+        - `mode`：`"two_step"`（默认，比较走 ragas 的 JSON prompt）/ `"direct"`
+          （比较走 yes/no，可切 Jev）。注意两种都是 **2 次调用**——推断那一步省不掉，
+          `direct` 的意义是「能换后端」，不是「更便宜」
+        - `name`：报告里的指标名，默认 `"goal_accuracy_without_ref"`
+        - `threshold`：通过阈值，默认 `0.5`
+
+        Raises:
+
+        - `ValueError`：`mode` 拼错；或 `mode="two_step"` 却给了 Jev 后端
+        """
         if mode not in ("direct", "two_step"):
             raise ValueError(f"mode 只能是 'direct' 或 'two_step'，收到 {mode!r}")
         self.llm_provider, self.judge = judge_and_provider(
@@ -260,10 +403,58 @@ class GoalAccuracyWithoutRef(Metric):
 
 
 class GoalAccuracyByUnit(Metric):
-    """**逐单元达成度**（对齐 deepeval `GoalAccuracyMetric` 的 goal 维度）。
+    """逐单元目标达成度（对齐 deepeval `GoalAccuracyMetric` 的 goal 维度）。
 
-    切交互单元 → 每单元按 `prompts/get_accuracy_score.md` 打 5 档 → 跨单元平均。
-    与 `WithReference` 的区别：不需要金标，但**能定位到哪一轮没达成**。
+    把多轮会话切成**交互单元**（一个用户请求 + 随后的助手回复），每个单元单独打
+    5 档（`1.0 / 0.75 / 0.5 / 0.25 / 0`），再跳单元取均值。
+
+    与 `GoalAccuracyWithRef` 的分工：那个回答「整体成没成」（二值、需金标），
+    这个回答「哪几轮没达成」（连续分、不需金标）——所以它能定位到具体哪一轮出了问题。
+
+    调用次数 = **交互单元数**（每个单元一次），切单元本身是纯 CPU。
+
+    Usage:
+
+    ```python
+    from sec.evaluation import ToolCall, Turn
+    from sec.evaluation.metrics import GoalAccuracyByUnit
+    from sec.llm.providers import resolve_provider
+
+    provider = resolve_provider()
+    turns = (
+        Turn(role="user", content="帮我查一下今天北京的天气"),
+        Turn(
+            role="assistant",
+            content="北京今天小雨 18℃。",
+            tools_called=(ToolCall(name="get_weather", args={"city": "北京"}, output="小雨 18℃"),),
+        ),
+        Turn(role="user", content="再提醒我带伞"),
+        Turn(
+            role="assistant",
+            content="已设置 8 点的带伞提醒。",
+            tools_called=(ToolCall(name="set_reminder", args={"at": "08:00"}, output="已设置"),),
+        ),
+    )
+
+    metric = GoalAccuracyByUnit(llm_provider=provider)      # 2 个单元 → 2 次调用
+    result = await metric.ascore(turns)
+    print(result.value, result.status)          # 单元均值，scored
+    for unit in result.traces["units"]:
+        print(unit["goal"], unit["score"], unit["reason"])
+    ```
+
+    Attributes:
+
+    - `judge`：实际使用的判官——报告的 `backend` 取自它
+    - `accuracy_prompt`：5 档打分的提示词（deepeval `get_accuracy_score` 的中文版）
+    - `threshold`：通过阈值，默认 `0.5`
+
+    Contract:
+
+    | 情况 | 结果 |
+    | --- | --- |
+    | 切不出交互单元（没有 user+assistant 成对） | `skipped` |
+    | 某个单元打分输出不是合法 JSON | `error` |
     """
 
     sample_type = "multi"
@@ -278,6 +469,18 @@ class GoalAccuracyByUnit(Metric):
         name: str = "goal_accuracy_by_unit",
         threshold: float | None = None,
     ) -> None:
+        """初始化逐单元目标达成度指标。
+
+        Parameters:
+
+        - `llm_provider`：主模型。`None` → 从 `settings` / `current_settings()` 现造
+        - `system_one_provider`：Jev 判官。给了它即隐含 `eval_mode="system_one"`
+          （每个单元的三级/五档判定可走 Jev）
+        - `eval_mode`：判定后端，`"llm"`（默认）/ `"hybrid"` / `"system_one"`
+        - `settings`：显式配置；`None` → `current_settings()`
+        - `name`：报告里的指标名，默认 `"goal_accuracy_by_unit"`
+        - `threshold`：通过阈值，默认 `0.5`
+        """
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
             system_one_provider=system_one_provider,

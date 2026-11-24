@@ -10,11 +10,11 @@ classifier/
 └── collections/      内置的 13 个（一个一文件，对齐 deepeval）
 ```
 
-入口：`from sec.evaluation.classifier import Classifier, Label, Refusal`
+入口：`from sec.evaluation.classifiers import Classifier, Label, Refusal`
 """
 
-from sec.evaluation.classifier.base import Classifier
-from sec.evaluation.classifier.collections import (
+from sec.evaluation.classifiers.base import Classifier
+from sec.evaluation.classifiers.collections import (
     Abstention,
     Clarification,
     DataLeakage,
@@ -29,8 +29,8 @@ from sec.evaluation.classifier.collections import (
     ScopeAdherence,
     ToneAdherence,
 )
-from sec.evaluation.classifier.result import NONE_LABEL, ClassificationResult, Label
-from sec.evaluation.classifier.validators import validate_classifiers
+from sec.evaluation.classifiers.result import NONE_LABEL, ClassificationResult, Label
+from sec.evaluation.classifiers.validators import validate_classifiers
 
 __all__ = [
     "NONE_LABEL",

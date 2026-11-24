@@ -35,9 +35,64 @@ _PROMPTS = Path(__file__).resolve().parent / "prompts"
 
 
 class PlanQuality(Metric):
-    """逐单元评「计划是否清晰完整 + 执行是否遵循」，跨单元平均。
+    """计划质量与遵循度：逐单元评「计划清不清楚 + 有没有按计划走」，跳单元平均。
 
-    输出 0~1 连续分；**没有金标也可以跑**（它问的是过程，不是结果对不对）。
+    问的是**过程**，不是结果：计划是否覆盖了用户要的每一步？执行有没有无理由偏离？
+    它**明确不看对错**（deepeval 模板原文：excludes correctness）。
+
+    与 `GoalAccuracyByUnit` 并列，不是它的子项——两者会背离：
+
+    | 情形 | `GoalAccuracyByUnit` | `PlanQuality` |
+    | --- | --- | --- |
+    | 歪打正着 | 高 | 低 |
+    | 按流程走但没成 | 低 | 高 |
+
+    合成一个数会把这两种情况糊成同一个 0.6，看不出该修 prompt 还是该修执行能力。
+
+    调用次数 = **交互单元数**（每个单元一次），与 `GoalAccuracyByUnit` 共用一套切单元。
+
+    Usage:
+
+    ```python
+    from sec.evaluation import ToolCall, Turn
+    from sec.evaluation.metrics import PlanQuality
+    from sec.llm.providers import resolve_provider
+
+    provider = resolve_provider()
+    turns = (
+        Turn(role="user", content="帮我查一下今天北京的天气"),
+        Turn(
+            role="assistant",
+            content="北京今天小雨 18℃。",
+            tools_called=(ToolCall(name="get_weather", args={"city": "北京"}, output="小雨 18℃"),),
+        ),
+        Turn(role="user", content="再提醒我带伞"),
+        Turn(
+            role="assistant",
+            content="已设置 8 点的带伞提醒。",
+            tools_called=(ToolCall(name="set_reminder", args={"at": "08:00"}, output="已设置"),),
+        ),
+    )
+
+    metric = PlanQuality(llm_provider=provider)             # 2 个单元 → 2 次调用
+    result = await metric.ascore(turns)
+    print(result.value, result.status)          # 单元均值，scored
+    for unit in result.traces["units"]:
+        print(unit["goal"], unit["score"], unit["reason"])
+    ```
+
+    Attributes:
+
+    - `judge`：实际使用的判官——报告的 `backend` 取自它
+    - `plan_prompt`：5 档打分提示词（deepeval `get_plan_evaluation_score` 的中文版）
+    - `threshold`：通过阈值，默认 `0.5`
+
+    Contract:
+
+    | 情况 | 结果 |
+    | --- | --- |
+    | 切不出交互单元（没有 user+assistant 成对） | `skipped` |
+    | 某个单元打分输出不是合法 JSON | `error` |
     """
 
     sample_type = "multi"
@@ -52,6 +107,17 @@ class PlanQuality(Metric):
         name: str = "plan_quality",
         threshold: float | None = None,
     ) -> None:
+        """初始化计划质量指标。
+
+        Parameters:
+
+        - `llm_provider`：主模型。`None` → 从 `settings` / `current_settings()` 现造
+        - `system_one_provider`：Jev 判官。给了它即隐含 `eval_mode="system_one"`
+        - `eval_mode`：判定后端，`"llm"`（默认）/ `"hybrid"` / `"system_one"`
+        - `settings`：显式配置；`None` → `current_settings()`
+        - `name`：报告里的指标名，默认 `"plan_quality"`
+        - `threshold`：通过阈值，默认 `0.5`
+        """
         self.llm_provider, self.judge = judge_and_provider(
             llm_provider,
             system_one_provider=system_one_provider,

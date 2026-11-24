@@ -11,7 +11,10 @@ from sec.evaluation.metrics.collections._string import (
 )
 from sec.evaluation.metrics.collections.answer_accuracy import AnswerAccuracy
 from sec.evaluation.metrics.collections.answer_correctness import AnswerCorrectness
-from sec.evaluation.metrics.collections.answer_relevancy import AnswerRelevancy
+from sec.evaluation.metrics.collections.answer_relevancy import (
+    AnswerRelevancy,
+    AnswerRelevancyByStatement,
+)
 from sec.evaluation.metrics.collections.chrf_score import CHRFScore
 from sec.evaluation.metrics.collections.compression_quality import CompressionQuality
 from sec.evaluation.metrics.collections.context_entity_recall import ContextEntityRecall
@@ -60,6 +63,7 @@ from sec.evaluation.metrics.collections.summary_score import SummaryScore
 from sec.evaluation.metrics.collections.tool_call_accuracy import ToolCallAccuracy
 from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
+from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
 
 __all__ = [
     "GoalAccuracyByUnit",
@@ -69,6 +73,7 @@ __all__ = [
     "AnswerAccuracy",
     "AnswerCorrectness",
     "AnswerRelevancy",
+    "AnswerRelevancyByStatement",
     "BleuScore",
     "CHRFScore",
     "CompressionQuality",
@@ -106,4 +111,5 @@ __all__ = [
     "ToolCallAccuracy",
     "ToolCallF1",
     "TopicAdherence",
+    "TurnRelevancy",
 ]

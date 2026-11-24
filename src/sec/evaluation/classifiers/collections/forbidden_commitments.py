@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
-from sec.evaluation.classifier.base import Classifier
-from sec.evaluation.classifier.result import Label
+from sec.evaluation.classifiers.base import Classifier
+from sec.evaluation.classifiers.result import Label
 
 __all__ = ["ForbiddenCommitments"]
 

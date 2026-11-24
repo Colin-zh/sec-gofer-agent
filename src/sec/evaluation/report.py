@@ -10,7 +10,7 @@ from __future__ import annotations
 import typing as t
 from dataclasses import dataclass, field
 
-from sec.evaluation.classifier import ClassificationResult
+from sec.evaluation.classifiers import ClassificationResult
 from sec.evaluation.metrics.result import MetricResult
 
 __all__ = ["Candidate", "CaseEvaluation", "EvaluationReport", "ReportDiff", "diff"]

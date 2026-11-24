@@ -75,3 +75,6 @@ AGENTS.md
 tests/
 # `make types` 的中间产物（schema.gen.ts 才是要提交的）
 openapi.json
+
+# Excel / Office 打开文件时生成的锁文件（`~$xxx.xlsx`），不该进仓库
+~$*

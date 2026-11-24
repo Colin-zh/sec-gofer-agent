@@ -17,7 +17,7 @@ import re
 
 import sec.evaluation as evaluation_pkg
 import sec.evaluation.metrics as metrics_pkg
-from sec.evaluation.classifier.base import Classifier
+from sec.evaluation.classifiers.base import Classifier
 from sec.evaluation.metrics.base import Metric
 
 # ── 人工标注的两条轴（跨行可多值，用 · 分隔）──
@@ -35,6 +35,8 @@ COMPONENT = {
     "ToolCallF1": "tool",
     "SemanticSimilarity": "—",
     "AnswerRelevancy": "—",
+    "AnswerRelevancyByStatement": "—",
+    "TurnRelevancy": "—",
     "ContextEntityRecall": "retrieve",
     "SummaryScore": "—",
     "GEval": "—",
@@ -73,6 +75,8 @@ SCENE = {
     "ToolCallF1": "agentic",
     "SemanticSimilarity": "语义",
     "AnswerRelevancy": "答案质量",
+    "AnswerRelevancyByStatement": "答案质量",
+    "TurnRelevancy": "答案质量·逐轮",
     "ContextEntityRecall": "检索质量",
     "SummaryScore": "摘要",
     "GEval": "自定义",
@@ -250,7 +254,9 @@ MAPPING: dict[str, tuple[str, str]] = {
     "SemanticSimilarity": ("✅ SemanticSimilarity", "—"),
     "ToolCallAccuracy": ("✅ ToolCallAccuracy", "✅ ToolCorrectnessMetric"),
     "ToolCallF1": ("✅ ToolCallF1", "—"),
-    "AnswerRelevancy": ("✅ AnswerRelevancy", "✅ AnswerRelevancyMetric"),
+    "AnswerRelevancy": ("✅ AnswerRelevancy", "—"),
+    "AnswerRelevancyByStatement": ("—", "✅ AnswerRelevancyMetric"),
+    "TurnRelevancy": ("—", "✅ TurnRelevancyMetric"),
     "ContextEntityRecall": ("✅ ContextEntityRecall", "—"),
     "SummaryScore": ("✅ SummarizationScore", "⚠️ SummarizationMetric"),
     "GEval": ("⚠️ 自定义 prompt", "✅ GEval"),
@@ -303,7 +309,6 @@ EXTRA: dict[str, tuple[str, str, str, str, str]] = {
     "KnowledgeRetention": ("deepeval", "LLM/Jev", "多轮", "—", "多轮·记忆"),
     "RoleAdherence": ("deepeval", "LLM/Jev", "多轮", "—", "多轮·角色"),
     "TurnFaithfulness": ("deepeval", "LLM+Jev", "多轮", "retrieve", "忠实性·逐轮"),
-    "TurnRelevancy": ("deepeval", "LLM", "多轮", "—", "答案质量·逐轮"),
     "TurnContextualPrecision": ("deepeval", "LLM/Jev", "多轮", "retrieve", "检索质量·逐轮"),
     "TurnContextualRecall": ("deepeval", "LLM+Jev", "多轮", "retrieve", "检索质量·逐轮"),
     "TurnContextualRelevancy": ("deepeval", "LLM", "多轮", "retrieve", "检索质量·逐轮"),

@@ -8,6 +8,7 @@ from sec.evaluation.metrics.collections import (
     AnswerAccuracy,
     AnswerCorrectness,
     AnswerRelevancy,
+    AnswerRelevancyByStatement,
     BleuScore,
     CHRFScore,
     CompressionQuality,
@@ -49,6 +50,7 @@ from sec.evaluation.metrics.collections import (
     ToolCallAccuracy,
     ToolCallF1,
     TopicAdherence,
+    TurnRelevancy,
 )
 from sec.evaluation.metrics.decorator import discrete_metric, numeric_metric, ranking_metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
@@ -68,6 +70,7 @@ __all__ = [
     "AnswerAccuracy",
     "AnswerCorrectness",
     "AnswerRelevancy",
+    "AnswerRelevancyByStatement",
     "BleuScore",
     "CHRFScore",
     "CompressionQuality",
@@ -119,6 +122,7 @@ __all__ = [
     "ToolCallAccuracy",
     "ToolCallF1",
     "TopicAdherence",
+    "TurnRelevancy",
     "discrete_metric",
     "numeric_metric",
     "ranking_metric",
