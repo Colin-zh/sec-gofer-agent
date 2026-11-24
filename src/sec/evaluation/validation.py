@@ -165,7 +165,7 @@ def _check_duplicate_names(metrics: Sequence[Metric]) -> None:
     if duplicated:
         raise ValueError(
             f"指标名字必须唯一，重复：{', '.join(duplicated)}"
-            "（同类指标用 name= 区分，例如 name='agent_goal_accuracy_without_reference'）"
+            "（同类指标用 name= 区分，例如 name='agent_goal_accuracy_without_referenceerence'）"
         )
 
 

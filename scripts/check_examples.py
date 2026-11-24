@@ -110,6 +110,23 @@ def _fake_provider() -> t.Any:
         import json
         import re as _re
 
+        # ①h ragas 的 NLI：`{"statements": [{statement, reason, verdict}]}`，
+        #     条数必须等于输入 statements（FactualCorrectness 会校验个数）
+        if '"verdict": 1' in prompt or "直接推断" in prompt:
+            import json as _json_mod
+
+            tail = prompt[prompt.rindex("现在处理以下输入：") :]
+            payload = _json_mod.loads(tail[tail.index("{") :].split("\n", 1)[0])
+            statements = payload.get("statements") or []
+            return _json_mod.dumps(
+                {
+                    "statements": [
+                        {"statement": text, "reason": "示例理由", "verdict": 1}
+                        for text in statements
+                    ]
+                },
+                ensure_ascii=False,
+            )
         # ① 结构化抽取：prompt 里带 `"required": ["keyphrases"]`
         required = _re.search(r'"required":\s*\[([^\]]*)\]', prompt)
         if required:
@@ -151,7 +168,7 @@ def _fake_provider() -> t.Any:
             import json as _json_mod
 
             tail = prompt[prompt.rindex("现在处理以下输入：") :]
-            payload = _json_mod.loads(tail[tail.index("{") :].strip())
+            payload = _json_mod.loads(tail[tail.index("{") :].split("\n", 1)[0])
             answer = payload.get("answer") or []
             ground_truth = payload.get("ground_truth") or []
             tp = [{"statement": text, "reason": "示例理由"} for text in answer[:1]]

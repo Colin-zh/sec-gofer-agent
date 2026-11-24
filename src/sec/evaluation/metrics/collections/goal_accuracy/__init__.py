@@ -2,12 +2,12 @@
 
 from sec.evaluation.metrics.collections.goal_accuracy.metric import (
     GoalAccuracyByUnit,
-    GoalAccuracyWithoutRef,
-    GoalAccuracyWithRef,
+    GoalAccuracyWithoutReference,
+    GoalAccuracyWithReference,
 )
 
 __all__ = [
     "GoalAccuracyByUnit",
-    "GoalAccuracyWithoutRef",
-    "GoalAccuracyWithRef",
+    "GoalAccuracyWithoutReference",
+    "GoalAccuracyWithReference",
 ]

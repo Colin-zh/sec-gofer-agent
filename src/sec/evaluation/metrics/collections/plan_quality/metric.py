@@ -51,6 +51,16 @@ class PlanQuality(Metric):
 
     调用次数 = **交互单元数**（每个单元一次），与 `GoalAccuracyByUnit` 共用一套切单元。
 
+    解决什么问题：**过程好不好**——计划是否清晰完整、执行有没有无理由偏离；**明确不看结果对错**。
+    与 `GoalAccuracyByUnit` 会背离：「歪打正着」是达成高、计划低；「按流程走但没成」反过来。
+    合成一个数就看不出该修 prompt 还是该修执行能力。
+
+    Steps:
+
+    1. 切交互单元（与 `GoalAccuracyByUnit` 同一套切法）
+    2. 每个单元按 5 档评「计划清晰完整 + 执行是否遵循」，1 次调用/单元
+    3. 跨单元取均值；`traces["units"]` 保留逐单元分数与理由
+
     Usage:
 
     ```python

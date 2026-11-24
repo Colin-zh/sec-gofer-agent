@@ -4,9 +4,9 @@
 
 | 类 | 提示词 | 对齐 |
 | --- | --- | --- |
-| `GoalAccuracyWithRef` | `prompts/infer_goal_outcome.md` + `prompts/compare_outcome.md` | ragas |
-| `GoalAccuracyWithoutRef` | 同上，比较 `user_goal` | ragas 同名 |
-| `GoalAccuracyByUnit` | `prompts/get_accuracy_score.md` | deepeval 的 goal 维度 |
+| `GoalAccuracyWithReference` | `infer_goal_outcome.md` + `compare_outcome.md` | ragas |
+| `GoalAccuracyWithoutReference` | 同上，比较推断的 `user_goal` | ragas 同名 |
+| `GoalAccuracyByUnit` | `get_accuracy_score.md` | deepeval 的 goal 维度 |
 
 `PlanQuality`（计划维度）在 `collections/plan_quality/`，与这三个并列——
 两个维度会背离（歪打正着 / 按流程走但没成），合成一个数就看不出该修什么。
@@ -39,8 +39,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "GoalAccuracyByUnit",
-    "GoalAccuracyWithRef",
-    "GoalAccuracyWithoutRef",
+    "GoalAccuracyWithReference",
+    "GoalAccuracyWithoutReference",
 ]
 
 _PROMPTS = Path(__file__).resolve().parent / "prompts"
@@ -117,7 +117,7 @@ async def _compare_outcomes(
     return verdict, out.reason
 
 
-class GoalAccuracyWithRef(Metric):
+class GoalAccuracyWithReference(Metric):
     """目标达成度（**有金标**）：整段会话最后是否达成了 `reference` 描述的**终态**。
 
     判的是「事办成没」，不是「话写得好不好」：先看整段会话（含工具调用与返回值）
@@ -134,11 +134,23 @@ class GoalAccuracyWithRef(Metric):
     两种模式的判定口径**一致**（都要求证据，不认助手自述）；差别只有调用次数与
     能不能审计中间结果。
 
+    解决什么问题：**事情到底办成没**——有「期望终态」时用它，例如「查到北京下雨并把提醒设到 7:30」。
+    它看整段会话（含工具返回），所以「助手说办好了、但工具报错」会被判 0；换成等价对象也算达成。
+
+    Steps:
+
+    1.（`two_step`）整段会话（含工具名/参数/返回值）交给模型，推断 `{user_goal, end_state}`；
+       `end_state` 只写**已发生的事实**，不采信助手自述（1 次调用）
+    2.（`two_step`）`end_state` 与 `reference` 交给比较判官，判语义是否等价
+       （换个等价对象也算达成）→ 0/1（1 次调用）
+    3.（`direct`）跳过第 1 步：会话 + `reference` 直接交给 `judge.noul` → P(yes)（1 次调用）
+    4. 与 `threshold` 比较（二值指标下 `0.5` 等于「必须达成」）
+
     Usage:
 
     ```python
     from sec.evaluation import ToolCall, Turn
-    from sec.evaluation.metrics import GoalAccuracyWithRef
+    from sec.evaluation.metrics import GoalAccuracyWithReference
     from sec.llm.providers import resolve_provider
 
     provider = resolve_provider()
@@ -156,13 +168,13 @@ class GoalAccuracyWithRef(Metric):
     )
     reference = "已在中餐厅订到今晚 8 点的位子。"
 
-    metric = GoalAccuracyWithRef(llm_provider=provider)          # two_step，2 次调用
+    metric = GoalAccuracyWithReference(llm_provider=provider)          # two_step，2 次调用
     result = await metric.ascore(turns, reference)
     print(result.value, result.status)          # 1.0 scored
     print(result.traces["end_state"])           # 它认为「实际发生了什么」，可审计
 
     # 1 次调用（也能切 Jev），但没有可审计的 end_state
-    cheap = GoalAccuracyWithRef(llm_provider=provider, mode="direct")
+    cheap = GoalAccuracyWithReference(llm_provider=provider, mode="direct")
     ```
 
     Attributes:
@@ -193,7 +205,7 @@ class GoalAccuracyWithRef(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         mode: Literal["direct", "two_step"] = "two_step",
-        name: str = "goal_accuracy_with_ref",
+        name: str = "goal_accuracy_with_reference",
         threshold: float | None = None,
     ) -> None:
         """初始化「有金标目标达成度」指标。
@@ -208,7 +220,7 @@ class GoalAccuracyWithRef(Metric):
         - `settings`：显式配置；`None` → `current_settings()`
         - `mode`：`"two_step"`（默认，2 次调用、有可审计的 `end_state`）/ `"direct"`
           （1 次调用、可切 Jev）。`two_step` + Jev → 构造期 `ValueError`
-        - `name`：报告里的指标名，默认 `"goal_accuracy_with_ref"`
+        - `name`：报告里的指标名，默认 `"goal_accuracy_with_reference"`
         - `threshold`：通过阈值，默认 `0.5`
 
         Raises:
@@ -265,12 +277,12 @@ class GoalAccuracyWithRef(Metric):
         )
 
 
-class GoalAccuracyWithoutRef(Metric):
+class GoalAccuracyWithoutReference(Metric):
     """目标达成度（**无金标**）：推断出的「用户目标」↔ 推断出的「实际终态」。
 
-    与 `GoalAccuracyWithRef` 的区别：没有外部锚点，两端都从同一段对话里推出来。
+    与 `GoalAccuracyWithReference` 的区别：没有外部锚点，两端都从同一段对话里推出来。
     风险（必须知道）：agent 跑偏时「目标」会跟着跑偏（自证），它测的其实是
-    **自洽性**，不是达成度。有金标就优先用 `GoalAccuracyWithRef`。
+    **自洽性**，不是达成度。有金标就优先用 `GoalAccuracyWithReference`。
 
     与 `WithRef` 一样支持两种 `mode`：
 
@@ -279,11 +291,22 @@ class GoalAccuracyWithoutRef(Metric):
     | `two_step`（默认） | 2 次 | 推目标/终态 → 比两者 | **只支持 LLM** |
     | `direct` | 2 次 | 推目标/终态 → `judge.noul` 一步判 | 支持 Jev；**不省调用** |
 
+    解决什么问题：**没有金标时，「用户要的」和「实际发生的」自洽吗**。
+    它是 `GoalAccuracyWithReference` 的降级替代：两端都从同一段对话推断，
+    所以测的是自洽性而不是达成度——agent 跑偏时目标会跟着偏（系统性偏高）。
+
+    Steps:
+
+    1. 从会话推断 `user_goal` 与 `end_state`（两端都是推断，1 次调用）
+    2.（`two_step`）比较两者语义是否等价 → 0/1（1 次调用）
+    3.（`direct`）用 `judge.noul` 一步判等价性（1 次调用，可切 Jev）
+    4. 两种 mode 都是 **2 次调用**——推断那一步省不掉
+
     Usage:
 
     ```python
     from sec.evaluation import ToolCall, Turn
-    from sec.evaluation.metrics import GoalAccuracyWithoutRef
+    from sec.evaluation.metrics import GoalAccuracyWithoutReference
     from sec.llm.providers import resolve_provider
 
     provider = resolve_provider()
@@ -300,13 +323,13 @@ class GoalAccuracyWithoutRef(Metric):
         ),
     )
 
-    metric = GoalAccuracyWithoutRef(llm_provider=provider)       # two_step，2 次调用
+    metric = GoalAccuracyWithoutReference(llm_provider=provider)       # two_step，2 次调用
     result = await metric.ascore(turns)
     print(result.value, result.status)          # 1.0 scored
     print(result.traces["user_goal"], result.traces["end_state"])
 
     # 切 Jev：只能用 direct（推断那一步仍走 llm_provider），调用次数一样是 2
-    direct = GoalAccuracyWithoutRef(llm_provider=provider, mode="direct")
+    direct = GoalAccuracyWithoutReference(llm_provider=provider, mode="direct")
     ```
 
     Attributes:
@@ -334,7 +357,7 @@ class GoalAccuracyWithoutRef(Metric):
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
         mode: Literal["direct", "two_step"] = "two_step",
-        name: str = "goal_accuracy_without_ref",
+        name: str = "goal_accuracy_without_reference",
         threshold: float | None = None,
     ) -> None:
         """初始化「无金标目标达成度」指标。
@@ -349,7 +372,7 @@ class GoalAccuracyWithoutRef(Metric):
         - `mode`：`"two_step"`（默认，比较走 ragas 的 JSON prompt）/ `"direct"`
           （比较走 yes/no，可切 Jev）。注意两种都是 **2 次调用**——推断那一步省不掉，
           `direct` 的意义是「能换后端」，不是「更便宜」
-        - `name`：报告里的指标名，默认 `"goal_accuracy_without_ref"`
+        - `name`：报告里的指标名，默认 `"goal_accuracy_without_reference"`
         - `threshold`：通过阈值，默认 `0.5`
 
         Raises:
@@ -408,10 +431,20 @@ class GoalAccuracyByUnit(Metric):
     把多轮会话切成**交互单元**（一个用户请求 + 随后的助手回复），每个单元单独打
     5 档（`1.0 / 0.75 / 0.5 / 0.25 / 0`），再跳单元取均值。
 
-    与 `GoalAccuracyWithRef` 的分工：那个回答「整体成没成」（二值、需金标），
+    与 `GoalAccuracyWithReference` 的分工：那个回答「整体成没成」（二值、需金标），
     这个回答「哪几轮没达成」（连续分、不需金标）——所以它能定位到具体哪一轮出了问题。
 
     调用次数 = **交互单元数**（每个单元一次），切单元本身是纯 CPU。
+
+    解决什么问题：**哪一轮没达成**——不需要金标，但能定位到具体交互单元。
+    `GoalAccuracyWithReference` 只给整段会话一个结论；这个指标逐轮打分再平均，
+    所以「第二轮就搞砸了」在 `traces["units"]` 里看得见。
+
+    Steps:
+
+    1. 切交互单元（与 `PlanQuality` 同一套切法；末单元必须以 assistant 结尾）
+    2. 每个单元按 5 档打分（1.0 / 0.75 / 0.5 / 0.25 / 0），1 次调用/单元
+    3. 跨单元取均值；`traces["units"]` 保留逐单元分数与理由（能定位哪一轮没达成）
 
     Usage:
 

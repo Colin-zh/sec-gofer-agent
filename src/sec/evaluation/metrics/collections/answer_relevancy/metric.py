@@ -78,19 +78,23 @@ class _Reason:
 
 
 class AnswerRelevancy(Metric):
-    """答案相关性（ragas 路线）：`response` 能不能**反推出**用户原本问的那件事。
+    """答案相关性：`response` 能不能**反推出**用户原本问的那件事。
 
     不需要金标，也**不看对错**：编造但切题的回答照样得高分。它只回答一个问题——
     「这段话是在聊这个吗」。
 
-    算法（与 ragas 逐行对应）：
-
-    1. 把 `response` 交给模型，让它输出 `{question, noncommittal}`；重复 `strictness` 次
-    2. 拿这 `strictness` 个反推问题，逐个与 `user_input` 算余弦相似度
-    3. `score = 余弦均值 × (0 if 全部 noncommittal else 1)`
-
     `noncommittal` 指的是「回避式回答」：不知道 / 不确定 / 看情况 / 只重复问题不给实质内容。
     全部采样都回避时直接归零——但这些回避句仍能反推出像样的问题，相似度拦不住。
+
+    解决什么问题：**这段回答是不是在答这个问题**——抓跑题、答非所问、以及「不知道 / 看情况」
+    这类回避式敷衍。它**不看对错**：编造但切题的回答照样得高分。
+
+    Steps:
+
+    1. 把 `response` 交给模型，让它输出 `{question, noncommittal}`；重复 `strictness` 次
+       → 拿到 `strictness` 个「这段话可能在回答的问题」+ 是否回避式
+    2. 每个反推问题与 `user_input` 算余弦相似度
+    3. `score = 相似度均值 × (0 if 全部 noncommittal else 1)`
 
     Usage:
 
@@ -230,7 +234,7 @@ class AnswerRelevancy(Metric):
 
 
 class AnswerRelevancyByStatement(Metric):
-    """答案相关性（deepeval 路线）：拆成陈述，逐条判「在不在回答用户问的事」。
+    """答案相关性：拆成陈述，逐条判「在不在回答用户问的事」。
 
     与 `AnswerRelevancy` 问同一个问题、走不同算法：那条看**整体意图**（反推一个问题比相似度），
     这条看**每一句**是否在答。两者会背离：一段回答只要整体切题，前者可能满分；
@@ -247,6 +251,17 @@ class AnswerRelevancyByStatement(Metric):
     `passing=(yes, borderline)`），所以它对「顺带多说一句」比对“严格二值”宽容。
 
     不需要金标、不需要 embedder，也**不看对错**（编造但切题算相关）。
+
+    解决什么问题：**答案里的每一句都在回答问题吗**——定位到句子级别。
+    一段回答整体切题、但夹带无关内容时，`AnswerRelevancy` 看不出来，这个指标能把
+    那句无关的话单独拎出来（`traces["irrelevant"]`）。同样**不看对错**。
+
+    Steps:
+
+    1. 拆 `response` 为原子陈述（1 次调用）
+    2. 一次生成**每陈述一个** verdict：`yes` / `no` / `borderline`（1 次调用）
+    3. `score = 非 no 的条数 / 总条数`（`borderline` 算通过）
+    4. 把所有 `no` 的理由汇总成一句 `reason`（1 次调用；`include_reason=False` 可省）
 
     Usage:
 

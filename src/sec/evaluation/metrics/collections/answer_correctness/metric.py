@@ -72,15 +72,21 @@ class AnswerCorrectness(Metric):
     """答案正确性：`response` 与参考答案 `reference` **差多少**（**需要金标**）。
 
     与 `AnswerAccuracy` 的分工：`Accuracy` 问「对得上吗」（三档），`Correctness` 问
-    「差在哪、差多少」（连续分，可回归比较）。它算两个分量再加权：
+    「差在哪、差多少」（连续分，可回归比较）。两个分量加权：**事实 F-beta** + **语义余弦**。
+    调用次数固定 **3 次**，与陈述条数无关。
 
-    1. **事实**：response / reference 各拆成原子陈述 → 一次分成 `TP`（答案里有且被参考支持）、
-       `FP`（答案里有但参考没支持）、`FN`（参考里有但答案没覆盖）→ F-beta。
-    2. **语义**：`cosine(embed(response), embed(reference))`。
-    3. **加权**：`(事实 × w0 + 语义 × w1) / (w0 + w1)`，默认 `(0.75, 0.25)`。
+    解决什么问题：**和标准答案差多少**——需要「可回归比较的连续分」时用它。
+    比 `AnswerAccuracy` 细（能指出差在哪），比 `FactualCorrectness` 全（多了语义分量）：
+    事实对了但措辞差很多、或措辞像但事实错，都能拉开差距。
 
-    调用次数固定为 **3 次**（与陈述条数无关）：拆 response 陈述 / 拆 reference 陈述 /
-    TP-FP-FN 分类，每次各 1 次。
+    Steps:
+
+    1. 拆 `response` 的原子陈述（1 次调用）
+    2. 拆 `reference` 的原子陈述（1 次调用）
+    3. 两组陈述交给分类器，一次分到 `TP` / `FP` / `FN`（1 次调用）
+    4. 用 TP/FP/FN 算事实 F-beta（`beta` 默认 1 → F1）
+    5. 算 `cosine(embed(response), embed(reference))` 作语义分量
+    6. `score = (事实 × w0 + 语义 × w1) / (w0 + w1)`，默认 `(0.75, 0.25)`
 
     Usage:
 

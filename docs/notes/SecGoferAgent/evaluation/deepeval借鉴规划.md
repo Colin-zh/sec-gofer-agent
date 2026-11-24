@@ -446,7 +446,7 @@ ContextualPrecision = ContextPrecision          # deepeval 名 → 我们的类
 ContextualRecall = ContextRecall
 ContextualRelevancy = ContextRelevance
 ToolCorrectness = ToolCallAccuracy
-GoalAccuracy = GoalAccuracyWithRef   # 现状：无别名，见 指标详解
+GoalAccuracy = GoalAccuracyWithReference   # 现状：无别名，见 指标详解
 Summarization = SummaryScore
 ```
 
@@ -456,7 +456,7 @@ Summarization = SummaryScore
 | `ContextRecall` | `ContextualRecall` | |
 | `ContextRelevance` | `ContextualRelevancy` | deepeval 用 relevancy |
 | `ToolCallAccuracy` | `ToolCorrectness` | `ToolCallF1` 无对应，保留为变体 |
-| `GoalAccuracyWithRef` | `GoalAccuracy` | 我们的是多轮，语义差异见 D |
+| `GoalAccuracyWithReference` | `GoalAccuracy` | 我们的是多轮，语义差异见 D |
 | `SummaryScore` | `Summarization` | 语义差异见 D |
 
 **别名是同一个类对象**（`ContextualPrecision is ContextPrecision` → `True`），
@@ -497,7 +497,7 @@ Summarization = SummaryScore
 | --- | --- | --- |
 | `SummaryScore`(sec) vs `Summarization`(deepeval) | 前者是「QAE 生成问题再答」，后者是「与原文对齐 + 覆盖度」 | 合并成一个还是并存？→ 待核对 |
 | `Hallucination` vs `Faithfulness` / `ResponseGroundedness` | 三者都在看「有没有依据」，切分角度不同 | 保留三者并在文档写清各自边界 |
-| `GoalAccuracy` vs `GoalAccuracyWithRef` | 前者单轮、后者多轮（我们的是多轮） | 保留两个（单轮/多轮各一） |
+| `GoalAccuracy` vs `GoalAccuracyWithReference` | 前者单轮、后者多轮（我们的是多轮） | 保留两个（单轮/多轮各一） |
 | `ToolCorrectness` vs `ToolCallAccuracy` + `ToolCallF1` | deepeval 只判「工具与参数是否都匹配」，没有 F1 变体 | `ToolCorrectness` 为主，`ToolCallF1` 留作变体 |
 | `ContextualRelevancy` vs `ContextRelevance` | 名字与「是否给逐条上下文打分」的粒度 | 以 deepeval 为准 |
 

@@ -27,8 +27,8 @@ from sec.evaluation.metrics.collections import (
     Faithfulness,
     GEval,
     GoalAccuracyByUnit,
-    GoalAccuracyWithoutRef,
-    GoalAccuracyWithRef,
+    GoalAccuracyWithoutReference,
+    GoalAccuracyWithReference,
     InstanceSpecificRubrics,
     JevChoice,
     JevEval,
@@ -64,8 +64,8 @@ from sec.llm.judge import JevJudge, Judge, LLMJudge
 
 __all__ = [
     "GoalAccuracyByUnit",
-    "GoalAccuracyWithRef",
-    "GoalAccuracyWithoutRef",
+    "GoalAccuracyWithReference",
+    "GoalAccuracyWithoutReference",
     "PlanQuality",
     "AnswerAccuracy",
     "AnswerCorrectness",

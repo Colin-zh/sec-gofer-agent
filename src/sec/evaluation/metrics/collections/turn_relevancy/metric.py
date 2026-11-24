@@ -1,4 +1,4 @@
-"""TurnRelevancy：逐轮判「回复有没有脱离对话脉络」（deepeval `TurnRelevancyMetric`）。
+"""TurnRelevancy：逐轮判「回复有没有脱离对话脉络」。
 
 与同组另外两个的区别（都判「切不切题」）：
 
@@ -8,16 +8,8 @@
 | `AnswerRelevancyByStatement`（deepeval） | 答案里的每条陈述 | ❌ | ❌ |
 | `TurnRelevancy`（本指标） | **每轮 assistant 回复** | ✅ 前 ≤`window_size` 个单元 | ❌ |
 
-算法与 deepeval 逐步对应：
-
-1. **切交互单元**：`unit_interactions`（与 deepeval `get_unit_interactions` 同规则）
-2. **造滑动窗口**：第 i 个单元的窗口 = 第 `i-window_size+1 … i` 个单元拼起来
-   （越靠后看到的上下文越长；`window_size` 默认 10）
-3. **每窗口判一次**：只判窗口里**最后一条 assistant** 是否与上下文相关
-   - LLM 后端：用 `prompts/verdicts.md`（deepeval 原文英译中）
-   - Jev 后端：`judge.noul` 逐窗口判（deepeval 的 system-one 路径）
-4. **算分**：`yes 数量 / 窗口数`；`strict_mode=True` 时 `<1` 直接归 0
-5. **reason**：`include_reason=True` 时再花 1 次调用，把「不相关理由」汇总成一句
+每个交互单元一个滑动窗口，只判窗口里**最后一条 assistant** 是否贴合上下文；
+LLM 后端读 `prompts/verdicts.md`，Jev 后端走逐窗口 `judge.noul`。
 
 提示词与 `generate_verdicts.txt` / `generate_reason.txt` 逐句对应（仅英译中）。
 """
@@ -84,6 +76,17 @@ class TurnRelevancy(Metric):
     """逐轮判「回复有没有脱离对话脉络」（多轮，不需要金标）。
 
     评价的是「切不切题」，**不看对错**：编造但贴合上下文的回复照样算相关。
+
+    解决什么问题：**多轮对话里哪一轮跑题了**——逐轮判定，而且能看到前面的上下文。
+    单轮的切题问题用 `AnswerRelevancy*`；这个指标专治「第三轮开始答别的事了」。
+
+    Steps:
+
+    1. 切交互单元（`user … assistant` 成对；末单元必须以 assistant 结尾）
+    2. 第 i 个单元的窗口 = 前 ≤`window_size` 个单元拼起来（越靠后看到的上下文越长）
+    3. 每个窗口判一次：只看窗口里**最后一条 assistant** 是否贴合上下文 → `yes`/`no`（1 次调用/窗口）
+    4. `score = yes 数量 / 窗口数`
+    5. 把所有 `no` 的理由汇总成一句 `reason`（1 次调用；`include_reason=False` 可省）
 
     Usage:
 

@@ -37,8 +37,8 @@ from sec.evaluation.metrics.collections.faithfulness import Faithfulness
 from sec.evaluation.metrics.collections.geval import GEval
 from sec.evaluation.metrics.collections.goal_accuracy import (
     GoalAccuracyByUnit,
-    GoalAccuracyWithoutRef,
-    GoalAccuracyWithRef,
+    GoalAccuracyWithoutReference,
+    GoalAccuracyWithReference,
 )
 from sec.evaluation.metrics.collections.instance_specific_rubrics import InstanceSpecificRubrics
 from sec.evaluation.metrics.collections.jev_eval import (
@@ -67,8 +67,8 @@ from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
 
 __all__ = [
     "GoalAccuracyByUnit",
-    "GoalAccuracyWithRef",
-    "GoalAccuracyWithoutRef",
+    "GoalAccuracyWithReference",
+    "GoalAccuracyWithoutReference",
     "PlanQuality",
     "AnswerAccuracy",
     "AnswerCorrectness",
