@@ -317,6 +317,11 @@ class TraceRecorder:
                         if getattr(event, "input", "") or getattr(event, "output", "")
                         else {}
                     ),
+                    # 思维链单独落一个键：轨迹类指标（PlanAdherence）抽「agent 的计划」
+                    # 只能从这儿拿——`output` 只有正文，出站消息还会跳过 thinking 块。
+                    # 来源：`ModelCallRecord.reasoning`（provider 从 assistant 的
+                    # `ThinkingContent` 块提取），两个 provider 都会填。
+                    **({"reasoning": event.reasoning} if getattr(event, "reasoning", "") else {}),
                 },
             )
             st.last_llm = builder

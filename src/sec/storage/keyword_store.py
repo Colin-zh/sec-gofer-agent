@@ -56,8 +56,12 @@ _ENGLISH_STOPS = frozenset(
 _STOP_WORDS: frozenset[str] | None = None
 
 
-def _load_stopwords() -> frozenset[str]:
-    """惰性加载打包的停用词表（goto456/stopwords 四表合并去重 + 英文高频词）。"""
+def stopwords() -> frozenset[str]:
+    """打包的停用词表（中文 goto456/stopwords 四表合并 + 英文高频词），惰性加载。
+
+    `stopwords.txt` 是**唯一来源**：BM25 分词（`tokenize`）和评估侧的文本相似度
+    （`EndlessLoopDetection` 的推理停滞检测）都读它，别各自再抄一份英文表。
+    """
     global _STOP_WORDS
     if _STOP_WORDS is None:
         text = _resource_files("sec.storage").joinpath("stopwords.txt").read_text(encoding="utf-8")
@@ -72,7 +76,7 @@ def tokenize(text: str, stop_words: frozenset[str] | None = None) -> list[str]:
     stop_words 参数可覆盖（传空集合则不过滤）。
     """
     words = [w.strip() for w in jieba.lcut(text) if w.strip() and _WORD_RE.search(w)]
-    stops = stop_words if stop_words is not None else _load_stopwords()
+    stops = stop_words if stop_words is not None else stopwords()
     return [w for w in words if w not in stops]
 
 

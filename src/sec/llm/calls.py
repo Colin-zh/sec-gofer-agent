@@ -48,6 +48,11 @@ class ModelCallRecord:
     """发给模型的 messages（脱敏截断，仅 trace 用）。"""
     output: str = ""
     """模型回复正文（脱敏截断，仅 trace 用）。"""
+    reasoning: str = ""
+    """模型的推理 / 思维链（脱敏截断，仅 trace 用）。
+
+    轨迹类指标（`PlanAdherence` 抽「agent 声明的计划」）需要它——只记正文的话，
+    计划要么被埋在正文里、要么根本看不到。"""
     latency_ms: float | None = None
 
 

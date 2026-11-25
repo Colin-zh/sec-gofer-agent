@@ -14,6 +14,7 @@ from typing import Any
 from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic
 
 from sec.exceptions.errors import ProviderProtocolError, RetryableProviderError
+from sec.llm._io import io_text as _io_text
 from sec.llm.base import (
     Completed,
     ModelRequestOptions,
@@ -130,7 +131,15 @@ class AnthropicProvider:
             _from_anthropic_message(response),
             usage=_with_attempts(_from_anthropic_message(response).usage, attempts),
         )
-        await _report_call(on_call or self._on_call, self._model, message.usage, started_at)
+        await _report_call(
+            on_call or self._on_call,
+            self._model,
+            message.usage,
+            started_at,
+            messages=messages,
+            reply=message.text,
+            reasoning=message.reasoning,
+        )
         yield Completed(message)
 
     async def aclose(self) -> None:
@@ -251,10 +260,22 @@ async def _report_call(
     model: str,
     usage: Usage | None,
     started_at: float,
+    *,
+    messages: Any = None,
+    reply: Any = None,
+    reasoning: str = "",
 ) -> None:
     """上报一次调用（观测失败不影响主流程）。"""
     if hook is None or usage is None:
         return
+    # 与 openai provider 一致：全量记录 messages / 回复 / 思维链（脱敏由 hook 侧再做）
+    record_kwargs: dict[str, Any] = {}
+    if messages is not None:
+        record_kwargs["input"] = _io_text(messages)
+    if reply:
+        record_kwargs["output"] = _io_text(reply)
+    if reasoning:
+        record_kwargs["reasoning"] = _io_text(reasoning)
     try:
         await hook(
             ModelCallRecord(
@@ -263,6 +284,7 @@ async def _report_call(
                 usage=usage,
                 kind=current_call_kind(),
                 latency_ms=(time.monotonic() - started_at) * 1000,
+                **record_kwargs,
             )
         )
     except Exception:  # noqa: BLE001 — 观测异常不应影响调用

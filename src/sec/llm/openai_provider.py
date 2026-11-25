@@ -15,6 +15,7 @@ from typing import Any
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 
 from sec.exceptions.errors import ProviderProtocolError, RetryableProviderError
+from sec.llm._io import io_text as _io_text
 from sec.llm.base import (
     Completed,
     ModelRequestOptions,
@@ -223,6 +224,7 @@ class OpenAIProvider:
             started_at,
             messages=messages,
             reply=completed.text,
+            reasoning=completed.reasoning,
         )
         yield Completed(completed)
 
@@ -290,35 +292,6 @@ def _to_openai_tools(tools: Sequence[ToolSpec]) -> list[dict[str, Any]]:
     ]
 
 
-def _io_text(value: Any, limit: int | None = None) -> str:
-    """messages / reply → 可读文本（`limit=None` 时**全量不截断**）。"""
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        text = value
-    else:
-        # Message / content block：取 text 字段，拼成 "[role]\n正文"
-        parts: list[str] = []
-        for item in value if isinstance(value, (list, tuple)) else [value]:
-            role = getattr(item, "role", "")
-            content = getattr(item, "content", item)
-            chunks: list[str] = []
-            for block in content if isinstance(content, (list, tuple)) else [content]:
-                text = getattr(block, "text", None)
-                if text is None and isinstance(block, str):
-                    text = block
-                if text:
-                    chunks.append(str(text))
-                elif getattr(block, "type", "") == "tool_use":
-                    chunks.append(f"<tool_use {getattr(block, 'name', '')}>")
-            body = "\n".join(chunks)
-            parts.append(f"[{role or '?'}]\n{body}" if role else body)
-        text = "\n\n".join(parts)
-    if limit is None or len(text) <= limit:
-        return text
-    return f"{text[:limit]}…（共 {len(text)} 字）"
-
-
 async def _report_call(
     hook: ModelCallHook | None,
     model: str,
@@ -327,6 +300,7 @@ async def _report_call(
     *,
     messages: Any = None,
     reply: Any = None,
+    reasoning: str = "",
 ) -> None:
     """上报一次调用（观测失败不影响主流程）。"""
     if hook is None or usage is None:
@@ -338,6 +312,10 @@ async def _report_call(
         record_kwargs["input"] = _io_text(messages)
     if reply:
         record_kwargs["output"] = _io_text(reply)
+    if reasoning:
+        # 思维链单独记：`output` 里没有它（出站消息还会跳过 thinking 块），
+        # 但轨迹指标抽「agent 的计划」必须靠它
+        record_kwargs["reasoning"] = _io_text(reasoning)
     try:
         await hook(
             ModelCallRecord(

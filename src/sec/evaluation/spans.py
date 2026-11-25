@@ -1,6 +1,6 @@
 """Span 树工具：展平 / 按 kind 筛 / 渲染。
 
-轨迹指标（`StepEfficiency` / `AgentLoopDetection` / `TaskPermission` …）都要遍历
+轨迹指标（`StepEfficiency` / `EndlessLoopDetection` / `TaskPermission` …）都要遍历
 `LLMTestCase.trace`，所以把常用遍历收在这里，避免每个指标各写一遍递归。
 
 设计文档：docs/notes/SecGoferAgent/evaluation/开发排期.md（§一 E）
@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import json
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from sec.observability.tracing import Span
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 __all__ = [
     "llm_spans",
     "render_spans",
+    "trace_json",
     "spans_of",
     "spans_of_kind",
     "tool_spans",
@@ -95,3 +97,42 @@ def _attrs_suffix(node: Span, limit: int) -> str:
             text = text[:48] + "…"
         parts.append(f"{key}={text}")
     return "   " + "  ".join(parts)
+
+
+def trace_json(trace: Span | None, *, indent: int = 2) -> str:
+    """把 span 树渲染成 **JSON**（`trace` 类指标的提示词用它，不用 `render_spans`）。
+
+    为什么必须用 JSON：上游的提示词示例就是嵌套 JSON
+
+    ```json
+    {"name": "trip_planner", "type": "agent", "input": {"input": "..."}, "children": [...]}
+    ```
+
+    示例教模型「去根节点的 `input` 里找用户请求」「`children` 里是子 span」。
+    如果实际喂进去的是 `render_spans()` 那种缩进文本，模型得自己跨越格式差异去猜，
+    抽取质量会掉——实测过：示例是 JSON、输入是文本时，模型会把 `input=…` 那行当噪声。
+
+    结构与 deepeval `serialize_to_json` 对齐：`name` / `type` / `input` / `output` /
+    `children`，外加 `duration_ms` / `status`。`Span.kind` → `type`，
+    `attrs` 里的键（`input` / `output` / `reasoning` / `prompt` …）提到顶层。
+
+    **键名就是 sec 自己的**（不做归一）：根节点 `input` / `output`、
+    工具 `args` / `result`、LLM `input` / `output` / `reasoning`。
+    提示词按这套键名写——不要为了「看起来像上游示例」再造一套 `input` / `output` 别名，
+    两套键最终一定会漂。
+    """
+    if trace is None:
+        return "null"
+
+    def node(span: Span) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "name": span.name,
+            "type": span.kind,
+            "duration_ms": round(span.duration_ms, 1),
+            "status": span.status,
+        }
+        payload.update(span.attrs)
+        payload["children"] = [node(child) for child in span.children]
+        return payload
+
+    return json.dumps(node(trace), ensure_ascii=False, indent=indent, default=str)

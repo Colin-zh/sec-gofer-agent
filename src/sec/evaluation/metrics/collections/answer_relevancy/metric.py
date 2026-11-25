@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sec.evaluation.metrics._llm import ask, clip, cosine
+from sec.evaluation.metrics._llm import ask, cosine
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
 from sec.llm.providers import resolve_provider
@@ -390,7 +390,7 @@ class AnswerRelevancyByStatement(Metric):
         return from_dict(_Reason, data).reason.strip()
 
     async def _statements(self, response: str) -> list[str]:
-        raw = await ask(self.llm_provider, self.statements_prompt.render(response=clip(response)))
+        raw = await ask(self.llm_provider, self.statements_prompt.render(response=response))
         data = parse_json(raw)
         if data is None:
             raise ValueError(f"陈述拆解输出不是合法 JSON：{str(raw)[:60]!r}")

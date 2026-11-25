@@ -351,6 +351,8 @@ class ModelCallEvent:
     几万 token，而且可能含用户隐私。默认记到 4000 字/字段（system 500 字）。"""
     output: str = ""
     """模型回复正文 + 工具调用名（同样脱敏截断）。"""
+    reasoning: str = ""
+    """模型的推理 / 思维链（脱敏截断）。轨迹类指标抽「计划」靠它。"""
     timestamp: float = field(default_factory=time.time)
     #: 哪个 run 发的。**由 `EventBus.dispatch` 自动注入**（调用方不用传），
     #: 用于让 recorder 把并行的子 run（`as_tool`）分开 —— 否则它们的
@@ -760,6 +762,7 @@ class Event:
             kind=record.kind,
             input=getattr(record, "input", "") or "",
             output=getattr(record, "output", "") or "",
+            reasoning=getattr(record, "reasoning", "") or "",
             provider=record.provider,
             model=record.model,
             usage=record.usage,

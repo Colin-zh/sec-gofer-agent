@@ -88,13 +88,18 @@ def _fake_provider() -> t.Any:
             "end_state": "已订座",
             "reason": "示例理由",
             "question": "能退吗？",
+            "task": "查北京天气并设提醒",
+            "outcome": "查到了天气并设置了提醒",
             "rating": 4,  # AnswerAccuracy：0/2/4
             "noncommittal": 0,  # AnswerRelevancy：0=有实质内容
+            "score": 0.75,  # PlanAdherence / StepEfficiency：0~1
+            "verdict": 0.85,  # TaskCompletion：0~1
         }
         if key in scalar:
             return scalar[key]
         mapping = {
             "noul": 1.0,
+            "plan": ["查北京天气", "设 8 点提醒"],
             "statements": ["可以，7 天内无理由。"],
             "claims": ["可以，7 天内无理由。"],
             "keyphrases": ["7 天无理由"],

@@ -131,6 +131,7 @@ from sec.evaluation.spans import (
     spans_of,
     spans_of_kind,
     tool_spans,
+    trace_json,
 )
 from sec.evaluation.synthesis import (
     Evolution,
@@ -239,6 +240,7 @@ __all__ = [
     "ReRetrieve",
     "llm_spans",
     "render_spans",
+    "trace_json",
     "run_eval",
     "run_sample",
     "SampleRun",
