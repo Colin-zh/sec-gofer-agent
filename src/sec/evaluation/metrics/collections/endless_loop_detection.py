@@ -11,8 +11,7 @@
 代价：**零 LLM 调用**。这类失败（token 烧得飞快、结果停在原地）最该被自动拦住。
 
 推理停滞的「实词」用 `sec.storage.keyword_store.tokenize()`：jieba 分词 + 打包的
-`stopwords.txt`（中文 1500+ / 英文 500+）。**别再自己抄一份英文停用词表**——
-两份表迟早会漂，而且英文那套切不动中文。
+`stopwords.txt`（中文 1500+ / 英文 500+）。
 """
 
 from __future__ import annotations
