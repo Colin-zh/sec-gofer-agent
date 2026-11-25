@@ -16,6 +16,7 @@ from sec.evaluation.metrics.collections.answer_relevancy import (
     AnswerRelevancyByStatement,
 )
 from sec.evaluation.metrics.collections.chrf_score import CHRFScore
+from sec.evaluation.metrics.collections.citation_faithfulness import CitationFaithfulness
 from sec.evaluation.metrics.collections.compression_quality import CompressionQuality
 from sec.evaluation.metrics.collections.context_entity_recall import ContextEntityRecall
 from sec.evaluation.metrics.collections.context_precision import (
@@ -41,6 +42,7 @@ from sec.evaluation.metrics.collections.goal_accuracy import (
     GoalAccuracyWithoutReference,
     GoalAccuracyWithReference,
 )
+from sec.evaluation.metrics.collections.hallucination import Hallucination
 from sec.evaluation.metrics.collections.instance_specific_rubrics import InstanceSpecificRubrics
 from sec.evaluation.metrics.collections.jev_eval import (
     Choice as JevChoice,
@@ -67,11 +69,13 @@ from sec.evaluation.metrics.collections.task_completion import TaskCompletion
 from sec.evaluation.metrics.collections.tool_call_accuracy import ToolCallAccuracy
 from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
+from sec.evaluation.metrics.collections.turn_faithfulness import TurnFaithfulness
 from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
 
 __all__ = [
     "GoalAccuracyComposite",
     "GoalAccuracyWithReference",
+    "Hallucination",
     "GoalAccuracyWithoutReference",
     "PlanAdherence",
     "PlanQuality",
@@ -82,6 +86,7 @@ __all__ = [
     "AnswerRelevancyByStatement",
     "BleuScore",
     "CHRFScore",
+    "CitationFaithfulness",
     "CompressionQuality",
     "ContextEntityRecall",
     "ContextPrecision",
@@ -120,4 +125,5 @@ __all__ = [
     "StepEfficiency",
     "TaskCompletion",
     "TurnRelevancy",
+    "TurnFaithfulness",
 ]

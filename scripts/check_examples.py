@@ -110,6 +110,28 @@ def _fake_provider() -> t.Any:
         }
         return mapping.get(key, ["可以"])
 
+    def _prompt_list(prompt: str, key: str) -> list[str]:
+        """从提示词里取出待判定的列表（两种写法：JSON 尾巴 / markdown 里的 Python list）。"""
+        import ast as _ast
+        import json as _json_mod
+        import re as _re
+
+        marker = "现在处理以下输入："
+        if marker in prompt:
+            tail = prompt[prompt.rindex(marker) :]
+            payload = _json_mod.loads(tail[tail.index("{") :].split("\n", 1)[0])
+            return list(payload.get(key) or [])
+        # markdown 提示词：正文里写着 `陈述（statements）：\n['...']`（Python list 的 repr）
+        found = _re.search(
+            r"(?:陈述（statements）|claims|statements)\s*[：:]\s*\n(\[[^\n]*\])", prompt
+        )
+        if not found:
+            return ["可以"]
+        try:
+            return list(_ast.literal_eval(found.group(1)))
+        except (ValueError, SyntaxError):
+            return ["可以"]
+
     def _reply_for(prompt: str) -> str:
         """按 prompt 里声明的 JSON Schema 造回答（不同指标的必填字段不同）。"""
         import json
@@ -120,9 +142,7 @@ def _fake_provider() -> t.Any:
         if '"verdict": 1' in prompt or "直接推断" in prompt:
             import json as _json_mod
 
-            tail = prompt[prompt.rindex("现在处理以下输入：") :]
-            payload = _json_mod.loads(tail[tail.index("{") :].split("\n", 1)[0])
-            statements = payload.get("statements") or []
+            statements = _prompt_list(prompt, "statements")
             return _json_mod.dumps(
                 {
                     "statements": [
@@ -132,6 +152,26 @@ def _fake_provider() -> t.Any:
                 },
                 ensure_ascii=False,
             )
+        # ①j 逐条 verdict（Faithfulness 三值 / Hallucination 逐上下文）：
+        #     条数 = 待判条数（陈述列表 / 逐行 `[n]` 上下文），形状是 `{"verdicts": [{...}]}`
+        if '"verdicts"' in prompt:
+            import ast as _ast
+
+            listed = _re.search(r"(?:陈述|claims)\s*[：:]\s*\n(\[[^\n]*\])", prompt)
+            if listed:
+                try:
+                    count = len(_ast.literal_eval(listed.group(1)))
+                except (ValueError, SyntaxError):
+                    count = 1
+            else:
+                count = len(_re.findall(r"^\[\d+\]", prompt, _re.M)) or 1
+            return json.dumps(
+                {"verdicts": [{"reason": "示例理由", "verdict": "yes"} for _ in range(count)]},
+                ensure_ascii=False,
+            )
+        # ①l ResponseGroundedness：rating 只有 0/1/2（schema 里会出现 required，必须抢在前面）
+        if '"rating"' in prompt and ("0、1" in prompt or "落据" in prompt):
+            return json.dumps({"rating": 2}, ensure_ascii=False)
         # ① 结构化抽取：prompt 里带 `"required": ["keyphrases"]`
         required = _re.search(r'"required":\s*\[([^\]]*)\]', prompt)
         if required:
@@ -148,18 +188,6 @@ def _fake_provider() -> t.Any:
         #     statements：正文末尾是 `文本：\n…\n\nJSON：`
         if '"statements"' in prompt and "示例文本" in prompt:
             return json.dumps({"statements": ["可以，7 天内无理由。"]}, ensure_ascii=False)
-        #     verdicts：需要「每陈述一个 verdict」，数量从提示词里的陈述列表数出来
-        if '"verdicts"' in prompt:
-            import ast as _ast
-
-            listed = _re.search(r"陈述：\s*\n(\[.*?\])", prompt, _re.S)
-            try:
-                count = len(_ast.literal_eval(listed.group(1))) if listed else 1
-            except (ValueError, SyntaxError):
-                count = 1
-            return json.dumps(
-                {"verdicts": [{"verdict": "yes"} for _ in range(count)]}, ensure_ascii=False
-            )
         # ①g TurnRelevancy 的逐轮判定：`{"verdict": "yes"|"no"}`（无 schema 块，靠示例约定）
         if "**最后一条**" in prompt and '"verdict"' in prompt:
             return json.dumps({"verdict": "yes"}, ensure_ascii=False)

@@ -102,7 +102,7 @@ class Metric:
         和 `calibration.align()` 找到可改的 instruction：
 
         ```python
-        Faithfulness().prompts()      # {"statement_prompt": StatementGeneratorPrompt()}
+        Faithfulness().prompts()      # 4 个 PromptDoc：断言 / 事实清单 / 两种判定
         SummaryScore().prompts()      # 3 个
         GEval().prompts()             # {}（直接拼字符串调 ask，没有 prompt 对象）
         ```
