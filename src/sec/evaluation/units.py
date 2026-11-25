@@ -18,6 +18,9 @@
 与 deepeval 的唯一差别：`steps` 里带上**工具返回值**（`ToolCall.output`）——
 deepeval 只拼工具名和参数，所以「查了但报错」在它那里看不出来。
 
+**只保留带用户请求的单元**：以 assistant 开头的单元（没有 user 请求）被丢掉，
+否则空 `goal` 会被塞进提示词——deepeval 那边是硬编码跳过第一条 turn，我们直接不给它成单元的机会。
+
 退化输入（切不出单元）返回 `()`，由调用方记 `status="skipped"`——**不要静默给 0 分**。
 """
 
@@ -35,7 +38,7 @@ class Unit:
     """一个交互单元：用户要什么 + agent 做了哪些动作。"""
 
     goal: str
-    """单元开头**连续**的用户消息（多句合并，换行分隔）。"""
+    """单元内的用户消息（多句合并，换行分隔）。"""
 
     steps: tuple[str, ...]
     """按时间顺序的动作描述（assistant 消息 + 工具调用与返回值）。"""
@@ -74,15 +77,14 @@ def unit_interactions(turns: tuple[Turn, ...] | list[Turn]) -> tuple[Unit, ...]:
     if current and len(current) > 1 and current[-1].role == "assistant" and has_user:
         units.append(tuple(current))
 
-    return tuple(_to_unit(unit) for unit in units)
+    # 空 goal 的单元（首条不是 user）不可评：没有用户请求就没有「达成」可言。
+    return tuple(u for u in (_to_unit(unit) for unit in units) if u.goal)
 
 
 def _to_unit(turns: tuple[Turn, ...]) -> Unit:
-    goal_parts: list[str] = []
-    for turn in turns:
-        if turn.role != "user":
-            break
-        goal_parts.append(turn.content or "")
+    # 单元内的**全部**用户消息：正常情况下单元以 user 开头，这就等于「开头的连续 user 消息」；
+    # 首条是 assistant 寒暄时，也能拿到其后出现的真实请求。
+    goal_parts = [turn.content or "" for turn in turns if turn.role == "user"]
 
     steps: list[str] = []
     for turn in turns:

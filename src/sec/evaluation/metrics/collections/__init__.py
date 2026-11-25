@@ -32,11 +32,12 @@ from sec.evaluation.metrics.collections.domain_specific_rubrics import (
     RubricsScoreWithoutReference,
     RubricsScoreWithReference,
 )
+from sec.evaluation.metrics.collections.endless_loop_detection import EndlessLoopDetection
 from sec.evaluation.metrics.collections.factual_correctness import FactualCorrectness
 from sec.evaluation.metrics.collections.faithfulness import Faithfulness
 from sec.evaluation.metrics.collections.geval import GEval
 from sec.evaluation.metrics.collections.goal_accuracy import (
-    GoalAccuracyByUnit,
+    GoalAccuracyComposite,
     GoalAccuracyWithoutReference,
     GoalAccuracyWithReference,
 )
@@ -54,22 +55,27 @@ from sec.evaluation.metrics.collections.jev_eval import (
     Score as JevScore,
 )
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
+from sec.evaluation.metrics.collections.plan_adherence import PlanAdherence
 from sec.evaluation.metrics.collections.plan_quality import PlanQuality
 from sec.evaluation.metrics.collections.quoted_spans import QuotedSpansAlignment
 from sec.evaluation.metrics.collections.regex import Regex
 from sec.evaluation.metrics.collections.response_groundedness import ResponseGroundedness
 from sec.evaluation.metrics.collections.sql_semantic_equivalence import SQLSemanticEquivalence
+from sec.evaluation.metrics.collections.step_efficiency import StepEfficiency
 from sec.evaluation.metrics.collections.summary_score import SummaryScore
+from sec.evaluation.metrics.collections.task_completion import TaskCompletion
 from sec.evaluation.metrics.collections.tool_call_accuracy import ToolCallAccuracy
 from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
 from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
 
 __all__ = [
-    "GoalAccuracyByUnit",
+    "GoalAccuracyComposite",
     "GoalAccuracyWithReference",
     "GoalAccuracyWithoutReference",
+    "PlanAdherence",
     "PlanQuality",
+    "EndlessLoopDetection",
     "AnswerAccuracy",
     "AnswerCorrectness",
     "AnswerRelevancy",
@@ -111,5 +117,7 @@ __all__ = [
     "ToolCallAccuracy",
     "ToolCallF1",
     "TopicAdherence",
+    "StepEfficiency",
+    "TaskCompletion",
     "TurnRelevancy",
 ]

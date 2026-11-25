@@ -1,4 +1,4 @@
-"""GoalAccuracy 三个口径：有金标 / 无金标 / 逐单元。
+"""GoalAccuracy 三个口径：有金标 / 无金标 / 逐单元合成。
 
 提示词来源：
 
@@ -6,10 +6,10 @@
 | --- | --- | --- |
 | `GoalAccuracyWithReference` | `infer_goal_outcome.md` + `compare_outcome.md` | ragas |
 | `GoalAccuracyWithoutReference` | 同上，比较推断的 `user_goal` | ragas 同名 |
-| `GoalAccuracyByUnit` | `get_accuracy_score.md` | deepeval 的 goal 维度 |
+| `GoalAccuracyComposite` | `get_accuracy_score` + `get_plan_evaluation_score` | deepeval 合成 |
 
-`PlanQuality`（计划维度）在 `collections/plan_quality/`，与这三个并列——
-两个维度会背离（歪打正着 / 按流程走但没成），合成一个数就看不出该修什么。
+`PlanQuality`（只评计划本身）在 `collections/plan_quality/`，与这三个并列——
+计划好不好、执行有没有遵循是两件事，`PlanAdherence` 管后者。
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from sec.evaluation.metrics.collections.goal_accuracy.util import (
 )
 from sec.evaluation.metrics.result import MetricResult
 from sec.evaluation.sample import Turn
-from sec.evaluation.unit_scoring import mean_score, score_units
+from sec.evaluation.unit_scoring import Dimension, mean_score, score_units
 from sec.evaluation.units import unit_interactions
 from sec.llm.calls import CallKind
 from sec.llm.judge import EvalModeName, LLMJudge, SystemOneProvider, judge_and_provider
@@ -38,12 +38,32 @@ if TYPE_CHECKING:
     from sec.llm.base import ModelProvider
 
 __all__ = [
-    "GoalAccuracyByUnit",
+    "GoalAccuracyComposite",
     "GoalAccuracyWithReference",
     "GoalAccuracyWithoutReference",
 ]
 
 _PROMPTS = Path(__file__).resolve().parent / "prompts"
+
+#: Jev 逐单元打分的档位（deepeval `GOAL_ACCURACY_LEVELS`，从低到高）。
+_GOAL_LEVELS: tuple[str, ...] = (
+    "未达成",
+    "微弱尝试",
+    "部分达成",
+    "基本达成",
+    "完全达成",
+)
+
+#: deepeval `goal_accuracy.PLAN_QUALITY_LEVELS`——与 `plan_quality` 包里那套
+#: （「计划不充分 … 计划出色」）**不是同一套词表**，别混用：这边问的是
+#: 「有没有计划、计划清不清晰、有没有被遵循」。
+_PLAN_LEVELS: tuple[str, ...] = (
+    "没有计划",
+    "计划很弱或碎片化，很少被遵循",
+    "有部分计划，被部分遵循",
+    "计划清晰，多数被遵循",
+    "计划完整，完全被遵循",
+)
 
 #: `direct` 口径的判定标准（两条路径**必须共用同一个对象**）。
 #:
@@ -425,32 +445,45 @@ class GoalAccuracyWithoutReference(Metric):
         )
 
 
-class GoalAccuracyByUnit(Metric):
-    """逐单元目标达成度（对齐 deepeval `GoalAccuracyMetric` 的 goal 维度）。
+class GoalAccuracyComposite(Metric):
+    """合成目标达成度：逐单元的「目标 + 计划」两维平均（对齐 deepeval `GoalAccuracyMetric`）。
 
-    把多轮会话切成**交互单元**（一个用户请求 + 随后的助手回复），每个单元单独打
-    5 档（`1.0 / 0.75 / 0.5 / 0.25 / 0`），再跳单元取均值。
+    解决什么问题：**这一轮到底办成没有，而且办得有条理没有**。不需要金标——
+    把多轮会话切成交互单元，每个单元按 5 档分别评 goal 达成度与 plan 质量，
+    单元分 = 两者均值，再跨单元平均。（deepeval 是「两维各自跨单元平均、再平均」，
+    单元数相同时与逐单元平均等价。）
 
-    与 `GoalAccuracyWithReference` 的分工：那个回答「整体成没成」（二值、需金标），
-    这个回答「哪几轮没达成」（连续分、不需金标）——所以它能定位到具体哪一轮出了问题。
+    与另外两个 `GoalAccuracy*` 的分工：
 
-    调用次数 = **交互单元数**（每个单元一次），切单元本身是纯 CPU。
+    | 指标 | 需要金标 | 范围 | 判什么 | 取值 |
+    | --- | --- | --- | --- | --- |
+    | `GoalAccuracyWithReference` | 是 | 整段会话 | 终态 ↔ reference | 0/1 |
+    | `GoalAccuracyWithoutReference` | 否 | 整段会话 | 推断目标 ↔ 推断终态 | 0/1 |
+    | `GoalAccuracyComposite` | 否 | 逐单元 | goal + plan 两维 | 0~1 |
 
-    解决什么问题：**哪一轮没达成**——不需要金标，但能定位到具体交互单元。
-    `GoalAccuracyWithReference` 只给整段会话一个结论；这个指标逐轮打分再平均，
-    所以「第二轮就搞砸了」在 `traces["units"]` 里看得见。
+    因为多看了「计划质量」，它通常比同一段会话的 `GoalAccuracyWithoutReference` 低——
+    **别拿两者的绝对值互相比较**。
 
     Steps:
 
-    1. 切交互单元（与 `PlanQuality` 同一套切法；末单元必须以 assistant 结尾）
-    2. 每个单元按 5 档打分（1.0 / 0.75 / 0.5 / 0.25 / 0），1 次调用/单元
-    3. 跨单元取均值；`traces["units"]` 保留逐单元分数与理由（能定位哪一轮没达成）
+    1. 切交互单元（`unit_interactions`）；只保留带用户请求的单元
+    2. 每单元两次打分：goal（`get_accuracy_score.md`）与 plan（`get_plan_evaluation_score.md`）；
+       Jev 后端时一次 `decide` 同时提交两个维度（省一次请求）
+    3. 单元分 = 两维均值 → 跨单元均值；`traces["units"]` 保留两维分与理由
+
+    调用次数 = **2 × 交互单元数**（Jev 后端为 1 × 单元数）。
+
+    与 deepeval 的三处有意差异：
+
+    - `steps_taken` 是**逐条**动作且带**工具返回值**（上游是累积前缀复制、只有工具调用记录）
+    - 单元必须含用户请求，以 assistant 开头的单元直接丢弃（上游 `unit_interaction[1:]` 硬跳过首条）
+    - 切不出单元 → `skipped`（上游给 0）
 
     Usage:
 
     ```python
     from sec.evaluation import ToolCall, Turn
-    from sec.evaluation.metrics import GoalAccuracyByUnit
+    from sec.evaluation.metrics import GoalAccuracyComposite
     from sec.llm.providers import resolve_provider
 
     provider = resolve_provider()
@@ -469,17 +502,19 @@ class GoalAccuracyByUnit(Metric):
         ),
     )
 
-    metric = GoalAccuracyByUnit(llm_provider=provider)      # 2 个单元 → 2 次调用
+    metric = GoalAccuracyComposite(llm_provider=provider)   # 2 个单元 → 4 次调用
     result = await metric.ascore(turns)
-    print(result.value, result.status)          # 单元均值，scored
+    print(result.value, result.status)          # 两维平均后跨单元平均，scored
     for unit in result.traces["units"]:
-        print(unit["goal"], unit["score"], unit["reason"])
+        print(unit["goal"], unit["goal_score"], unit["plan_score"], unit["score"])
     ```
 
     Attributes:
 
     - `judge`：实际使用的判官——报告的 `backend` 取自它
-    - `accuracy_prompt`：5 档打分的提示词（deepeval `get_accuracy_score` 的中文版）
+    - `goal_prompt` / `plan_prompt`：两个维度的 5 档打分提示词（各 1 次调用/单元）
+    - `goal_score_prompt` / `plan_score_prompt`：Jev 后端的判据（对应上游
+      `_experimental_system_one_goal_score` / `_experimental_system_one_plan_score`）
     - `threshold`：通过阈值，默认 `0.5`
 
     Contract:
@@ -487,7 +522,8 @@ class GoalAccuracyByUnit(Metric):
     | 情况 | 结果 |
     | --- | --- |
     | 切不出交互单元（没有 user+assistant 成对） | `skipped` |
-    | 某个单元打分输出不是合法 JSON | `error` |
+    | 某个维度打分输出不是合法 JSON | `error` |
+    | Jev 少答某个维度 / 档位越界 | `error` |
     """
 
     sample_type = "multi"
@@ -499,19 +535,18 @@ class GoalAccuracyByUnit(Metric):
         system_one_provider: SystemOneProvider | None = None,
         eval_mode: EvalModeName | None = None,
         settings: Settings | None = None,
-        name: str = "goal_accuracy_by_unit",
+        name: str = "goal_accuracy_composite",
         threshold: float | None = None,
     ) -> None:
-        """初始化逐单元目标达成度指标。
+        """初始化合成目标达成度指标。
 
         Parameters:
 
         - `llm_provider`：主模型。`None` → 从 `settings` / `current_settings()` 现造
         - `system_one_provider`：Jev 判官。给了它即隐含 `eval_mode="system_one"`
-          （每个单元的三级/五档判定可走 Jev）
         - `eval_mode`：判定后端，`"llm"`（默认）/ `"hybrid"` / `"system_one"`
         - `settings`：显式配置；`None` → `current_settings()`
-        - `name`：报告里的指标名，默认 `"goal_accuracy_by_unit"`
+        - `name`：报告里的指标名，默认 `"goal_accuracy_composite"`
         - `threshold`：通过阈值，默认 `0.5`
         """
         self.llm_provider, self.judge = judge_and_provider(
@@ -523,7 +558,28 @@ class GoalAccuracyByUnit(Metric):
         )
         self.name = name
         self._init_threshold(threshold, 0.5)
-        self.accuracy_prompt = PromptDoc.load("get_accuracy_score", base=_PROMPTS)
+        self.goal_prompt = PromptDoc.load("get_accuracy_score", base=_PROMPTS)
+        self.plan_prompt = PromptDoc.load("get_plan_evaluation_score", base=_PROMPTS)
+        self.goal_score_prompt = PromptDoc.load("system_one_goal_score", base=_PROMPTS)
+        self.plan_score_prompt = PromptDoc.load("system_one_plan_score", base=_PROMPTS)
+        self._dimensions = (
+            Dimension(
+                name="goal",
+                llm_prompt=lambda unit: self.goal_prompt.render(
+                    task=unit.goal, steps_taken="\n".join(unit.steps)
+                ),
+                judge_instruction=self.goal_score_prompt.body,
+                levels=_GOAL_LEVELS,
+            ),
+            Dimension(
+                name="plan",
+                llm_prompt=lambda unit: self.plan_prompt.render(
+                    task=unit.goal, steps_taken="\n".join(unit.steps)
+                ),
+                judge_instruction=self.plan_score_prompt.body,
+                levels=_PLAN_LEVELS,
+            ),
+        )
 
     async def ascore(self, turns: tuple[Turn, ...]) -> MetricResult:
         units = unit_interactions(turns)
@@ -534,15 +590,19 @@ class GoalAccuracyByUnit(Metric):
                 status="skipped",
             )
         assert self.llm_provider is not None
-        per_unit = await score_units(
-            self.llm_provider,
-            units,
-            lambda unit: self.accuracy_prompt.render(
-                task=unit.goal, steps_taken="\n".join(unit.steps)
-            ),
-        )
+        per_unit = await score_units(self.llm_provider, units, self._dimensions, judge=self.judge)
         return self._result(
             mean_score(per_unit),
-            reason=f"{len(per_unit)} 个交互单元的平均达成度",
-            units=[{"goal": u.goal, "score": u.score, "reason": u.reason} for u in per_unit],
+            reason=f"{len(per_unit)} 个交互单元的平均达成度（goal 与 plan 两维平均）",
+            units=[
+                {
+                    "goal": u.goal,
+                    "goal_score": u.scores.get("goal", 0.0),
+                    "plan_score": u.scores.get("plan", 0.0),
+                    "score": u.score,
+                    "goal_reason": u.reasons.get("goal", ""),
+                    "plan_reason": u.reasons.get("plan", ""),
+                }
+                for u in per_unit
+            ],
         )

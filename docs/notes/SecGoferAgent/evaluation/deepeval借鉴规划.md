@@ -471,7 +471,7 @@ Summarization = SummaryScore
 | --- | --- | --- |
 | `ToolPermission` | metric（二值） | **工具越权**——安全 agent 红线 |
 | `StepEfficiency` | metric（分档） | 「抬 max_steps 是作弊」（HDA 的 test-time scaling） |
-| `AgentLoopDetection` | metric（二值） | loop 会不会原地打转 |
+| `EndlessLoopDetection` | metric（二值） | loop 会不会原地打转 |
 | `ArgumentCorrectness` | metric（0~1） | 工具**参数**对不对 |
 | `TaskCompletion` | metric | 多轮任务完成度 |
 | `PlanAdherence` / `PlanQuality` | metric（分档） | 计划遵循 / 质量 |

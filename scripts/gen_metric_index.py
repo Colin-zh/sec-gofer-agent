@@ -22,6 +22,10 @@ from sec.evaluation.metrics.base import Metric
 
 # ── 人工标注的两条轴（跨行可多值，用 · 分隔）──
 COMPONENT = {
+    "PlanAdherence": "—",
+    "StepEfficiency": "—",
+    "TaskCompletion": "tool",
+    "EndlessLoopDetection": "—",
     "ExactMatch": "—",
     "StringPresence": "—",
     "Regex": "—",
@@ -62,6 +66,10 @@ COMPONENT = {
 }
 
 SCENE = {
+    "PlanAdherence": "agentic·计划遵循",
+    "StepEfficiency": "agentic·反作弊",
+    "TaskCompletion": "agentic",
+    "EndlessLoopDetection": "agentic·死循环",
     "ExactMatch": "字符串",
     "StringPresence": "字符串",
     "Regex": "字符串",
@@ -257,6 +265,10 @@ MAPPING: dict[str, tuple[str, str]] = {
     "AnswerRelevancy": ("✅ AnswerRelevancy", "—"),
     "AnswerRelevancyByStatement": ("—", "✅ AnswerRelevancyMetric"),
     "TurnRelevancy": ("—", "✅ TurnRelevancyMetric"),
+    "PlanAdherence": ("—", "✅ PlanAdherenceMetric"),
+    "StepEfficiency": ("—", "✅ StepEfficiencyMetric"),
+    "TaskCompletion": ("—", "✅ TaskCompletionMetric"),
+    "EndlessLoopDetection": ("—", "✅ AgentLoopDetectionMetric"),
     "ContextEntityRecall": ("✅ ContextEntityRecall", "—"),
     "SummaryScore": ("✅ SummarizationScore", "⚠️ SummarizationMetric"),
     "GEval": ("⚠️ 自定义 prompt", "✅ GEval"),
@@ -272,13 +284,12 @@ MAPPING: dict[str, tuple[str, str]] = {
     "InstanceSpecificRubrics": ("✅ InstanceSpecificRubrics", "⚠️ GEval / DAGMetric"),
     "RubricsScoreWithReference": ("✅ RubricsScore", "⚠️ GEval / DAGMetric"),
     "RubricsScoreWithoutReference": ("✅ RubricsScore", "⚠️ GEval / DAGMetric"),
-    "GoalAccuracyWithReference": (
-        "✅ GoalAccuracyWithReference",
-        "✅ GoalAccuracyMetric",
-    ),
+    # deepeval 的 GoalAccuracyMetric 是无金标的逐单元合成分（→ GoalAccuracyComposite），
+    # 没有「给定 reference 比终态」这一口径
+    "GoalAccuracyWithReference": ("✅ GoalAccuracyWithReference", "—"),
     "GoalAccuracyWithoutReference": ("✅ 同名", "✅ GoalAccuracyMetric"),
-    "GoalAccuracyByUnit": ("—", "⚠️ GoalAccuracyMetric 的 goal 维度"),
-    "PlanQuality": ("—", "⚠️ GoalAccuracyMetric 的 plan 维度"),
+    "GoalAccuracyComposite": ("—", "✅ GoalAccuracyMetric"),
+    "PlanQuality": ("—", "✅ PlanQualityMetric"),
     "JevEval": ("—", "✅ JevEval"),
     "Faithfulness": ("✅ Faithfulness", "✅ FaithfulnessMetric"),
     "ContextRecall": ("✅ ContextRecall", "✅ ContextualRecallMetric"),
@@ -301,10 +312,6 @@ EXTRA: dict[str, tuple[str, str, str, str, str]] = {
     "ToolUse": ("deepeval", "LLM/Jev", "多轮", "tool", "agentic"),
     "ArgumentCorrectness": ("deepeval", "LLM/Jev", "多轮", "tool", "agentic"),
     "ToolPermission": ("deepeval", "LLM/Jev", "多轮", "tool", "安全·越权"),
-    "TaskCompletion": ("deepeval", "LLM/Jev", "多轮", "tool", "agentic"),
-    "PlanAdherence": ("deepeval", "LLM/Jev", "多轮", "trace", "agentic·计划"),
-    "StepEfficiency": ("deepeval", "LLM/Jev", "多轮", "trace", "agentic·反作弊"),
-    "AgentLoopDetection": ("deepeval", "Non-LLM", "多轮", "trace", "agentic·死循环"),
     "ConversationCompleteness": ("deepeval", "LLM/Jev", "多轮", "—", "多轮"),
     "KnowledgeRetention": ("deepeval", "LLM/Jev", "多轮", "—", "多轮·记忆"),
     "RoleAdherence": ("deepeval", "LLM/Jev", "多轮", "—", "多轮·角色"),
