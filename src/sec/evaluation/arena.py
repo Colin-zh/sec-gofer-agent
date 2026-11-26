@@ -251,9 +251,12 @@ async def compare(
 
 
 def _output_of(case: LLMTestCase) -> str:
+    from sec.evaluation.sample import flatten_texts
+
     context = ""
-    if case.retrieved_contexts:
-        context = "\n（检索到的线索：" + "；".join(case.retrieved_contexts) + "）"
+    texts = flatten_texts(case.retrieved_contexts)
+    if texts:
+        context = "\n（检索到的线索：" + "；".join(texts) + "）"
     return f"{case.response or ''}{context}"
 
 

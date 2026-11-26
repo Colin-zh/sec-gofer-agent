@@ -32,7 +32,7 @@ from pathlib import Path
 from sec.evaluation.metrics._llm import ask
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
-from sec.evaluation.sample import Turn
+from sec.evaluation.sample import Turn, flatten_texts
 from sec.evaluation.units import unit_interactions
 from sec.llm.calls import CallKind
 from sec.llm.judge import EvalModeName, LLMJudge, SystemOneProvider, judge_and_provider
@@ -232,7 +232,7 @@ class TurnFaithfulness(Metric):
             contexts = [
                 text
                 for turn in window_turns
-                for text in (turn.retrieval_context or ())
+                for text in (flatten_texts(turn.retrieval_context) or ())
                 if text.strip()
             ]
             if not contexts:

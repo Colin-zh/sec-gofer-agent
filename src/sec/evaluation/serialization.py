@@ -143,7 +143,11 @@ def _sample_to_row(
         elif name == "turns":
             row[name] = [_turn_to_dict(turn) for turn in value]
         elif isinstance(value, tuple):
-            row[name] = delimiter.join(str(item) for item in value)
+            row[name] = (
+                [_context_to_dict(item) for item in value]
+                if _has_structured_contexts(value)
+                else delimiter.join(str(item) for item in value)
+            )
         elif isinstance(value, bool):
             row[name] = value
         elif isinstance(value, int | float | str | dict | list):
@@ -152,6 +156,27 @@ def _sample_to_row(
             row[name] = str(value)
     del ToolCall, Turn  # 仅用于类型标注
     return row
+
+
+def _has_structured_contexts(value: tuple[Any, ...]) -> bool:
+    from sec.evaluation.sample import RetrievedContext
+
+    return any(isinstance(item, RetrievedContext) for item in value)
+
+
+def _context_to_dict(item: Any) -> Any:
+    """`RetrievedContext` → dict（纯 str 原样）；JSONL 能带回来源，CSV 会退化成字符串。"""
+    from sec.evaluation.sample import RetrievedContext
+
+    if not isinstance(item, RetrievedContext):
+        return item
+    return {
+        "context": item.context,
+        "source": item.source,
+        "score": item.score,
+        "hit_id": item.hit_id,
+        "locator": item.locator,
+    }
 
 
 def _tool_to_dict(tool: Any) -> dict[str, Any]:

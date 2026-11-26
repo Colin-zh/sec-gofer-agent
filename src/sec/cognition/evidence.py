@@ -21,11 +21,15 @@ class EvidenceRef:
     """
 
     source_kind: Literal["semantic", "episodic", "knowledge"]
-    source_id: str  # 记忆/知识的存储 id
+    source_id: str  # 记忆/知识的**存储 id**（chunk 级，不是文档级）
     content: str  # 证据文本（摘要）
     score: float  # 相似度
     source_version: str | None = None  # 知识版本（knowledge 时）
     locator: str | None = None  # 定位（knowledge 时：section/page/offset）
+    source: str = ""
+    """**文档级来源**，用于「同一来源的多个 chunk 合并」：
+    knowledge → `document_id`；semantic → `scope`；episodic → `session_id`。
+    与 `source_id`（chunk 级存储 id）不是一回事。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +95,20 @@ def record_from_hit(hit: Any) -> Any:
     )
 
 
+def _document_source(hit: Any) -> str:
+    """文档级来源：知识→`document_id`，事实记忆→`scope`，情景→`session_id`。
+
+    用于评测侧「同源 chunk 合并」（deepeval 的 `RetrievedContextData.source`）；
+    取不到就返回空串，由调用方决定退化成「每条独立」。
+    """
+    meta = getattr(hit, "metadata", None) or {}
+    if hit.source_kind == "knowledge":
+        return str(meta.get("document_id") or "")
+    if hit.source_kind == "episodic":
+        return f"session:{meta.get('session_id')}" if meta.get("session_id") else ""
+    return f"memory:{meta.get('scope')}" if meta.get("scope") else ""
+
+
 def to_bundle(hits: list[Any]) -> EvidenceBundle:
     """把跨源融合的 SearchHit 转成分组证据（knowledge 单独一组，不混进记忆）。"""
     from sec.cognition.memory.episodic import EpisodicHit
@@ -114,6 +132,7 @@ def to_bundle(hits: list[Any]) -> EvidenceBundle:
             score=h.score,
             source_version=h.metadata.get("document_version"),
             locator=h.metadata.get("locator"),
+            source=_document_source(h),
         )
         for h in hits
     )

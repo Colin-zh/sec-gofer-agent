@@ -116,6 +116,7 @@ class QuotedSpansAlignment(Metric):
         self._init_threshold(threshold, 0.5)
 
     async def ascore(self, response: str, retrieved_contexts: tuple[str, ...]) -> MetricResult:
+        retrieved_contexts = self._texts(retrieved_contexts)
         spans = extract_quoted_spans(
             response, min_len=self.min_span_words, min_chars=self.min_span_chars
         )

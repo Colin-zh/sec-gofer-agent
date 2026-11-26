@@ -150,6 +150,7 @@ class CitationFaithfulness(Metric):
         response: str,
         retrieved_contexts: tuple[str, ...],
     ) -> MetricResult:
+        retrieved_contexts = self._texts(retrieved_contexts)
         if not retrieved_contexts:
             return self._result(
                 0.0, reason="没有 retrieved_contexts：没有证据就没有引用可核", status="skipped"

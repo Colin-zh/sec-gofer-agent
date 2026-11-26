@@ -379,6 +379,21 @@ class TraceRecorder:
                 )
             builder.attrs["_duration"] = event.latency
             builder.attrs["results"] = event.result_count
+            # **结构化命中**：id / 来源 / 定位 / 分数（前端表格用它，
+            # `hit_docs` 只有截断正文，看不出「这段来自哪篇文档」）
+            structured = list(getattr(event, "hits", ()) or ())[:10]
+            if structured:
+                builder.attrs["hits"] = [
+                    {
+                        "id": h.id,
+                        "source": h.source,
+                        "source_kind": h.source_kind,
+                        "locator": h.locator,
+                        "score": round(h.score, 4),
+                        "preview": h.content[:120],
+                    }
+                    for h in structured
+                ]
             if event.scores:
                 builder.attrs["top_score"] = round(max(event.scores), 4)
             # **命中明细**：前端要列成表格（「检索到了哪几条」比「5 条」有用得多）

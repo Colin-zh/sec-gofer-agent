@@ -39,8 +39,10 @@ from sec.evaluation.sample import (
     ConversationalTestCase,
     EvaluationDataset,
     LLMTestCase,
+    RetrievedContext,
     SampleRun,
     ToolCall,
+    flatten_context_columns,
 )
 from sec.evaluation.validation import validate_metrics
 from sec.observability.attach import attach
@@ -102,11 +104,10 @@ async def run_sample(
     bus = EventBus()
     recorder = TraceRecorder(redact=True)
     attach(bus, tracing=recorder, metrics=None, otel=False)
-    retrieved: list[str] = []
+    retrieved: list[str | RetrievedContext] = []
 
     def _collect(event: object, _ctx: object = None) -> None:
-        documents = getattr(event, "documents", ())
-        retrieved.extend(documents)
+        retrieved.extend(contexts_from_retrieve_event(event))
 
     bus.on(Event.RETRIEVE_COMPLETED, _collect)
 
@@ -609,6 +610,9 @@ async def _score(
     overrides = thresholds or {}
     for metric in metrics:
         cols = {c: columns.get(c) for c in metric.required_columns()}
+        if not getattr(metric, "accepts_sources", False):
+            # 不接受来源的指标永远拿纯文本（签名不用改；RetrievedContext 在这里摊平）
+            cols = flatten_context_columns(cols)
         cache_key: str | None = None
         if result_cache is not None and sample is not None:
             from sec.evaluation.cache import metric_config_key
@@ -761,7 +765,7 @@ def _tokens(run: SampleRun) -> int:
 def _to_sample_run(
     result: RunResult,
     sample: LLMTestCase,
-    retrieved: list[str],
+    retrieved: list[str | RetrievedContext],
     *,
     trace: Span | None = None,
 ) -> SampleRun:
@@ -811,9 +815,31 @@ def _tools_called(messages: list[AnyMessage]) -> tuple[ToolCall, ...]:
     return tuple(calls)
 
 
+def contexts_from_retrieve_event(event: object) -> list[str | RetrievedContext]:
+    """`RetrieveCompletedEvent` → 评测用上下文列表。
+
+    有结构化 `hits` 就用它（**完整正文 + 来源 + locator**）；没有就退化成
+    `documents`（旧行为：截断 200 字的纯文本）。这样老事件、老测试都不受影响。
+    """
+    hits: tuple[object, ...] = tuple(getattr(event, "hits", ()) or ())
+    if hits:
+        return [
+            RetrievedContext(
+                context=str(getattr(hit, "content", "") or ""),
+                source=str(getattr(hit, "source", "") or ""),
+                score=getattr(hit, "score", None),
+                hit_id=str(getattr(hit, "id", "") or ""),
+                locator=str(getattr(hit, "locator", "") or ""),
+            )
+            for hit in hits
+        ]
+    documents: tuple[object, ...] = tuple(getattr(event, "documents", ()) or ())
+    return [str(text) for text in documents]
+
+
 def _to_conversation(
     messages: list[AnyMessage],
-    retrieval: list[str],
+    retrieval: list[str | RetrievedContext],
 ) -> ConversationalTestCase | None:
     """sec 消息 → `Turn` 列表（**唯一派生点**，委托 `sample.turns_of`）。"""
     from sec.evaluation.sample import turns_of

@@ -110,7 +110,7 @@ class Turn:
 
     role: Literal["user", "assistant"]
     content: str
-    retrieval_context: tuple[str, ...] | None = None
+    retrieval_context: tuple[str | RetrievedContext, ...] | None = None
     """**该轮**检索到的线索（不是整段会话的参考材料——那是
     `ConversationalTestCase.reference_contexts`）。"""
     tools_called: tuple[ToolCall, ...] | None = None
@@ -123,7 +123,7 @@ class Turn:
 def turns_of(
     messages: Sequence[AnyMessage],
     *,
-    retrieval_context: Sequence[str] = (),
+    retrieval_context: Sequence[str | RetrievedContext] = (),
 ) -> tuple[Turn, ...]:
     """sec 消息 → `Turn` 列表（**唯一派生入口**）。
 
@@ -180,6 +180,67 @@ def _replace_turn(turn: Turn, **changes: Any) -> Turn:
     return replace(turn, **changes)
 
 
+@dataclass(frozen=True, slots=True)
+class RetrievedContext:
+    """一条**带来源**的召回片段（对齐 deepeval `RetrievedContextData`）。
+
+    列名不变：`retrieved_contexts` 仍然可以是纯 `str`（向后兼容），
+    需要「同源合并」（`ContextPrecision(batch=True)`）或引用定位时才用这个类型。
+
+    与 `EvidenceRef` 的区别：那是检索内部结构（含 score/version/locator），
+    这是**评测侧**的最小集合，只留「正文 + 来源」和可选的定位信息。
+    """
+
+    context: str
+    """片段正文。"""
+
+    source: str = ""
+    """**文档级来源**（同一文档的多个 chunk 共享）：knowledge → `document_id`；
+    semantic → `memory:{scope}`；episodic → `session:{session_id}`。"""
+
+    score: float | None = None
+    """检索分数（可选，审计用）。"""
+
+    hit_id: str | None = None
+    """命中的存储 id（可选，回溯原件用）。"""
+
+    locator: str = ""
+    """定位（knowledge 时：section/page/offset）。"""
+
+
+def flatten_texts(
+    contexts: tuple[str | RetrievedContext, ...] | list[str | RetrievedContext] | None,
+) -> tuple[str, ...] | None:
+    """把上下文列摊平成纯文本元组（**不认识的指标一律走这里**）。
+
+    `RetrievedContext` 取 `.context`，`str` 原样；`None` 保持 `None`
+    （「没给列」和「给了空列表」的语义不同）。
+    """
+    if contexts is None:
+        return None
+    return tuple(item.context if isinstance(item, RetrievedContext) else item for item in contexts)
+
+
+def flatten_context_columns(columns: dict[str, Any]) -> dict[str, Any]:
+    """把列字典里的上下文摊平（`retrieved_contexts` + 多轮的 `turns[*].retrieval_context`）。
+
+    **只在指标不接受来源时调用**（`Metric.accepts_sources=False`）；
+    这些指标拿到的永远是 `tuple[str, ...]`，其签名不需要改。
+    """
+    out = dict(columns)
+    if out.get("retrieved_contexts") is not None:
+        out["retrieved_contexts"] = flatten_texts(out["retrieved_contexts"])
+    turns = out.get("turns")
+    if turns:
+        out["turns"] = tuple(
+            turn
+            if getattr(turn, "retrieval_context", None) is None
+            else replace(turn, retrieval_context=flatten_texts(turn.retrieval_context))
+            for turn in turns
+        )
+    return out
+
+
 # ── 样本 ────────────────────────────────────────────────────────
 
 
@@ -196,8 +257,11 @@ class LLMTestCase:
     # RAG 线索
     reference_contexts: tuple[str, ...] | None = None
     """**预期线索**：人认为答这题该用的依据。"""
-    retrieved_contexts: tuple[str, ...] | None = None
-    """**真实召回**：运行期采集（`RUNTIME_FILLED`）。"""
+    retrieved_contexts: tuple[str | RetrievedContext, ...] | None = None
+    """**真实召回**：运行期采集（`RUNTIME_FILLED`）。
+
+    元素可以是纯 `str`，也可以是 `RetrievedContext`（带 `source` / `locator`）。
+    不接受来源的指标会由 runner 自动摊平成文本（见 `flatten_context_columns`）。"""
 
     # 工具
     tools_called: tuple[ToolCall, ...] | None = None
@@ -592,13 +656,44 @@ def _map_type_error(value: Any, sample: object) -> str:
     return head
 
 
+#: 允许出现 `RetrievedContext` 的列（JSONL 里是 `[{context, source, ...}]`）。
+_CONTEXT_COLUMNS = frozenset({"retrieved_contexts", "retrieval_context"})
+
+
 def _coerce_column(key: str, value: Any) -> Any:
-    """按列类型归一（列表 → tuple；工具调用列 → `ToolCall` 元组）。"""
+    """按列类型归一（列表 → tuple；工具调用列 → `ToolCall` 元组）。
+
+    `retrieved_contexts` / `retrieval_context` 里的 dict 会被还原成
+    `RetrievedContext`（JSONL 往返保留来源；纯字符串仍原样）。
+    """
     if key in _TOOL_CALL_COLUMNS:
         from sec.evaluation.serialization import coerce_tool_calls
 
         return coerce_tool_calls(value)
+    if key in _CONTEXT_COLUMNS:
+        return _coerce_contexts(value)
     return _coerce_list(value)
+
+
+def _coerce_contexts(value: Any) -> Any:
+    """上下文列：字符串保持不变，dict → `RetrievedContext`。"""
+    if not isinstance(value, list | tuple):
+        return value
+    out: list[str | RetrievedContext] = []
+    for item in value:
+        if isinstance(item, Mapping):
+            out.append(
+                RetrievedContext(
+                    context=str(item.get("context") or ""),
+                    source=str(item.get("source") or ""),
+                    score=item.get("score"),
+                    hit_id=item.get("hit_id"),
+                    locator=str(item.get("locator") or ""),
+                )
+            )
+        else:
+            out.append(item)
+    return tuple(out)
 
 
 def _coerce_list(value: Any) -> Any:

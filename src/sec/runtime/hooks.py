@@ -242,6 +242,32 @@ class RetrieveStartedEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class RetrievedHit:
+    """一条检索命中（**结构化**，不是拼好的字符串）。
+
+    和 `RetrieveCompletedEvent.documents` 的区别：那里只有截断的正文，
+    这里带 id / 分数 / 来源，评测侧要靠它做「同源 chunk 合并」
+    （deepeval 的 `RetrievedContextData.source`）与证据定位。
+    """
+
+    id: str
+    content: str
+    score: float
+    source_kind: str
+    """`semantic`（事实记忆）/ `episodic`（情景）/ `knowledge`（知识库）。"""
+
+    source: str = ""
+    """**文档级来源**：knowledge → `document_id`；semantic → `memory:{scope}`；
+    episodic → `session:{session_id}`。空串表示来源未知（退化成每条独立）。"""
+
+    locator: str = ""
+    """定位（knowledge 时：section/page/offset）。"""
+
+    source_version: str = ""
+    """版本（knowledge 时的 `document_version`）。"""
+
+
+@dataclass(frozen=True, slots=True)
 class RetrieveCompletedEvent:
     type: Literal["retrieve_completed"] = field(default="retrieve_completed", init=False)
     status: str  # ok / empty / failed
@@ -258,8 +284,15 @@ class RetrieveCompletedEvent:
     """和 `retrieve_started` 配对用。**没有它就配不上** —— `tracing` 靠
     `pop(query_hash)` 取回 started 建的那个 builder，取不到会兜底新建一个，
     于是 started 上记的 `query` / `source` 全丢（实测：检索词一直看不着）。"""
+    hits: tuple[RetrievedHit, ...] = ()
+    """命中的**结构化记录**（与 `result_ids` 同序，且**已去重**）。
+
+    评测侧优先用它：既能拿到完整正文（`documents` 截断 200 字），也能拿到
+    `source`（同源合并）与 `locator`（引用定位）。取不到时退化成只用 `documents`。
+    """
+
     documents: tuple[str, ...] = ()
-    """命中的**文本内容**（与 `result_ids` 同序）。
+    """命中的**文本内容**（与 `result_ids` 同序，截断 200 字，供 trace 展示）。
 
     默认空：不是所有来源都带正文（`Memory` 只回 ID）。
     RAG 类评估指标（`Faithfulness` / `ContextPrecision`）需要它，
@@ -669,6 +702,7 @@ class Event:
         scopes: tuple[str, ...] = (),
         query_hash: str = "",
         documents: tuple[str, ...] = (),
+        hits: tuple[RetrievedHit, ...] = (),
     ) -> RetrieveCompletedEvent:
         return RetrieveCompletedEvent(
             source=source,
@@ -680,6 +714,7 @@ class Event:
             result_count=result_count,
             scopes=scopes,
             documents=documents,
+            hits=hits,
         )
 
     # actionable 型工厂

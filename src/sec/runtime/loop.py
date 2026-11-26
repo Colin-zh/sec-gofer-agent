@@ -29,7 +29,7 @@ from sec.messages.message import (
 )
 from sec.runtime.context import ContextManager
 from sec.runtime.dispatch import dispatch_tools
-from sec.runtime.hooks import Block, Event, EventBus
+from sec.runtime.hooks import Block, Event, EventBus, RetrievedHit
 from sec.runtime.signals import HandoffRequest
 from sec.session.session import Session
 from sec.storage.session_store import SessionStore
@@ -492,31 +492,18 @@ async def _retrieve_evidence(
     )
     start = time.monotonic()
     documents: tuple[str, ...] = ()
+    hits: tuple[RetrievedHit, ...] = ()
     try:
         # `use_gate=False`：上面已经判定过了，再判一次会多一次 LLM 调用
         result = await cognition.retrieve(
             search_query, scopes=scopes, corpora=corpora, use_gate=False
         )
         status = result.status
-        all_refs = [*result.knowledge, *result.refs]
-        ids = (
-            [h.id for h in result.semantic_memories]
-            + [h.id for h in result.episodic_records]
-            + [r.source_id for r in result.knowledge]
-        )
-        scores = (
-            [h.score for h in result.semantic_memories]
-            + [h.score for h in result.episodic_records]
-            + [r.score for r in result.knowledge]
-        )
-        # **命中正文**：`refs` 已含 knowledge，且每条都带 `content` 摘要
-        # （`Memory` 的 hit 只回 id，但 `refs` 里有正文）。trace 页用它
-        # 渲染「检索到了什么」的表格，只给 id 等于没说。
-        documents = tuple((r.content or "")[:200] for r in all_refs[:10])
+        ids, scores, documents, hits = _retrieve_event_fields(result)
     except Exception:  # noqa: BLE001 - 检索失败不中断 run
         result = None
         status = "failed"
-        ids, scores, documents = [], [], ()
+        ids, scores, documents, hits = [], [], (), ()
     latency = time.monotonic() - start
     await bus.dispatch(
         Event.retrieve_completed(
@@ -529,12 +516,45 @@ async def _retrieve_evidence(
             source=retrieve_source,
             scopes=scopes,
             documents=documents,
+            hits=hits,
         )
     )
     if status != "ok" or result is None or not ids:
         return []
 
     return [Message.evidence(_render_evidence(result))]
+
+
+def _retrieve_event_fields(
+    bundle: Any,
+) -> tuple[list[str], list[float], tuple[str, ...], tuple[RetrievedHit, ...]]:
+    """把检索结果转成「一一对齐」的 ids / scores / documents。
+
+    **唯一来源是 `bundle.refs`**：它已去重（三源各一条）、按分数降序。
+    以前用 `[*result.knowledge, *result.refs]` 拼 documents、却用
+    semantic→episodic→knowledge 拼 ids/scores —— 知识命中在 documents 里出现两次，
+    且两者顺序不同，trace 表里 id 与正文是错位的（实测踩到）。
+
+    `documents` 只用于 trace 展示，按前 10 条截断到 200 字；
+    `hits` 是**完整结构化记录**（完整正文 / 来源 / locator），评测侧用它。
+    """
+    refs: list[Any] = list(getattr(bundle, "refs", ()) or ())
+    ids: list[str] = [str(ref.source_id) for ref in refs]
+    scores: list[float] = [float(ref.score) for ref in refs]
+    documents: tuple[str, ...] = tuple((ref.content or "")[:200] for ref in refs[:10])
+    hits: tuple[RetrievedHit, ...] = tuple(
+        RetrievedHit(
+            id=str(ref.source_id),
+            content=str(ref.content or ""),
+            score=float(ref.score),
+            source_kind=str(ref.source_kind),
+            source=str(getattr(ref, "source", "") or ""),
+            locator=str(getattr(ref, "locator", "") or ""),
+            source_version=str(getattr(ref, "source_version", "") or ""),
+        )
+        for ref in refs
+    )
+    return ids, scores, documents, hits
 
 
 def _render_evidence(bundle: Any) -> str:

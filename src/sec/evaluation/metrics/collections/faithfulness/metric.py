@@ -246,6 +246,7 @@ class Faithfulness(Metric):
         response: str,
         retrieved_contexts: tuple[str, ...],
     ) -> MetricResult:
+        retrieved_contexts = self._texts(retrieved_contexts)
         if not retrieved_contexts:
             return self._result(
                 0.0,

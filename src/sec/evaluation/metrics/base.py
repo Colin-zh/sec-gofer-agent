@@ -83,6 +83,20 @@ class Metric:
             return run_sync(self.ascore(**columns))
         raise RuntimeError("不能在 async 上下文里调用 score()，请用 ascore()")
 
+    @staticmethod
+    def _texts(
+        contexts: t.Any,  # noqa: ANN401 — 接受 `tuple[str | RetrievedContext, ...]` 或 None
+    ) -> tuple[str, ...]:
+        """把上下文列摊平成纯文本（**直接调用 `ascore` 时也安全**）。
+
+        runner 已经按 `accepts_sources` 摊平过一次；这里是为「用户按文档示例直接
+        `metric.ascore(case.response, case.retrieved_contexts)`」兜底——否则
+        `RetrievedContext` 会漏进 `" ".join(...)` / 字符串比较里炸掉。
+        """
+        from sec.evaluation.sample import flatten_texts
+
+        return flatten_texts(contexts) or ()
+
     def required_columns(self) -> tuple[str, ...]:
         """内省 `ascore` 签名（ragas 风格：签名即契约）。"""
         params = inspect.signature(self.ascore).parameters
