@@ -65,7 +65,7 @@ class MetricResult:
 | `PatternMatch` / `JsonCorrectness` | `format_mismatch` | 格式不符 |
 | `GEval` | `low_quality` | 质量低 |
 
-> `ToolCall` 指标已删除（P3 由 `ToolCallAccuracy`/`ToolCallF1` 取代）；`Contains` 改名 `StringPresence`。
+> `ToolCall` 指标已删除（P3 由 `ToolAccuracy`/`ToolF1` 取代）；`Contains` 改名 `StringPresence`。
 
 ## 相关
 

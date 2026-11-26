@@ -102,7 +102,7 @@ ragas 假设样本已填好、只负责打分；sec 要「先跑再评」，所�
 
 `_to_conversation()` 委托 `turns_of()` 把 `RunResult.messages` 派生为 `Turn` 列表：
 工具调用挂在**该轮** `Turn.tools_called` 上，工具结果回填进 `ToolCall.output`。
-供 `ToolCallAccuracy` / `ToolCallF1` 用。
+供 `ToolAccuracy` / `ToolF1` 用。
 
 > **已知限制**：`retrieval_context` 目前归到**最后一个 assistant 轮**（现有 run 只有全局
 > 检索列表，没有 per-turn 归属）。真正的 per-turn 检索归属是 M4 的活。
@@ -143,7 +143,7 @@ CSV / JSON 行直接构造数据集。`column_map` 把自定义列名映射到�
 | `Metric.optional_columns()`（`ascore` 声明为 `X \| None` 的列） | 指标自己会返回 `skipped`，拦它就是误报 |
 
 `Metric.sample_type`（`"single"` / `"multi"` / `None`）由多轮指标显式声明，
-用于抓「单轮样本配 `ToolCallF1`」这类错配——错配的后果是指标拿 `str` 当 `tuple` 用，
+用于抓「单轮样本配 `ToolF1`」这类错配——错配的后果是指标拿 `str` 当 `tuple` 用，
 崩在指标内部而不是入口。
 
 ## 相关

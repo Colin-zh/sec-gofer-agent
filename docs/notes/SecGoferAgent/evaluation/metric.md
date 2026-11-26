@@ -94,7 +94,7 @@ self._init_threshold(threshold, 0.8)     # 参数签名：threshold: float | Non
 - 判定型指标收 `judge: Judge`（`LLMJudge` / `JevJudge`）；混合型指标收 `provider`（生成）+ `judge`（判定，默认 `LLMJudge(provider)`）。
 - `GEval` 与 `discrete_metric` / `numeric_metric` / `ranking_metric` 同属「自定义指标入口」（工厂，非特定指标）。
 
-> 命名映射：`Contains` → `StringPresence`；`ToolCall` 已删除（由 `ToolCallAccuracy`/`ToolCallF1` 取代）；
+> 命名映射：`Contains` → `StringPresence`；`ToolCall` 已删除（由 `ToolAccuracy`/`ToolF1` 取代）；
 > sec 旧 `ContextPrecision`（chunk-vs-问题）→ `ContextRelevance`，ragas 的 `ContextPrecision`（带参考）另立为 `ContextPrecisionWithReference`。
 
 ## 关键决策
@@ -117,7 +117,7 @@ judge 调用失败 / JSON 解析失败 → `value=0.0 + status="error"`，报告
 - `def required_columns` —— 内省 `ascore` 签名里的全部参数名。
 - `def optional_columns` —— 其中声明为 `X | None` 的列。这些列缺失时指标自己返回
   `skipped`（`ExactMatch.ascore(reference: str | None, ...)`），所以跑前校验不该拦。
-- `sample_type` —— `"single"` / `"multi"` / `None`。多轮指标（`ToolCallF1` / `ToolCallAccuracy`
+- `sample_type` —— `"single"` / `"multi"` / `None`。多轮指标（`ToolF1` / `ToolAccuracy`
   / `GoalAccuracyWithReference` 等 / `TopicAdherence`）显式声明；错配的后果是指标拿 `str` 当 `tuple` 用。
 
 ## prompt 访问器（`GeneticOptimizer` / `calibration.align` 的接线点）

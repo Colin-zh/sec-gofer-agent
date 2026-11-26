@@ -56,7 +56,7 @@ class ToolType(StrEnum):
 class ToolCall:
     """一次工具调用。
 
-    **相等语义**（决定 `ToolCallAccuracy` 怎么算）：比 `name` + `args` + `output`，
+    **相等语义**（决定 `ToolAccuracy` 怎么算）：比 `name` + `args` + `output`，
     **不比 `type`**——`type` 只区分来源，不影响「调得对不对」（与 deepeval 一致）。
     """
 

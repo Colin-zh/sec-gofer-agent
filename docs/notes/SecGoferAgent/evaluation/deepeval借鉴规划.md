@@ -131,7 +131,7 @@ class MultiTurnSample:                 # 名字不变，字段换成 turns
 | 模块 | 原估计 | 现在 |
 | --- | --- | --- |
 | 33 个指标签名的列名 | 约 185 处 | **0** |
-| 多轮指标（`ToolCallAccuracy` / `ToolCallF1` / `GoalAccuracy*` / `TopicAdherence`） | — | 签名里的 `user_input` → `turns` |
+| 多轮指标（`ToolAccuracy` / `ToolF1` / `GoalAccuracy*` / `TopicAdherence`） | — | 签名里的 `user_input` → `turns` |
 | `sample.py` | 重写 | 增补 + 多轮重构 |
 | `runner.py`（`_to_conversation` → `_to_turns`） | 中 | 中 |
 | `validation.py`（列集合常量） | 小 | 小 |
@@ -445,7 +445,7 @@ deepeval 的指标**全部保留**，不只是 agentic / 安全那批。目标�
 ContextualPrecision = ContextPrecision          # deepeval 名 → 我们的类
 ContextualRecall = ContextRecall
 ContextualRelevancy = ContextRelevance
-ToolCorrectness = ToolCallAccuracy
+ToolCorrectness = ToolAccuracy
 GoalAccuracy = GoalAccuracyWithReference   # 现状：无别名，见 指标详解
 Summarization = SummaryScore
 ```
@@ -455,7 +455,7 @@ Summarization = SummaryScore
 | `ContextPrecision` | `ContextualPrecision` | |
 | `ContextRecall` | `ContextualRecall` | |
 | `ContextRelevance` | `ContextualRelevancy` | deepeval 用 relevancy |
-| `ToolCallAccuracy` | `ToolCorrectness` | `ToolCallF1` 无对应，保留为变体 |
+| `ToolAccuracy` | `ToolCorrectness` | `ToolF1` 无对应，保留为变体 |
 | `GoalAccuracyWithReference` | `GoalAccuracy` | 我们的是多轮，语义差异见 D |
 | `SummaryScore` | `Summarization` | 语义差异见 D |
 
@@ -498,7 +498,7 @@ Summarization = SummaryScore
 | `SummaryScore`(sec) vs `Summarization`(deepeval) | 前者是「QAE 生成问题再答」，后者是「与原文对齐 + 覆盖度」 | 合并成一个还是并存？→ 待核对 |
 | `Hallucination` vs `Faithfulness` / `ResponseGroundedness` | 三者都在看「有没有依据」，切分角度不同 | 保留三者并在文档写清各自边界 |
 | `GoalAccuracy` vs `GoalAccuracyWithReference` | 前者单轮、后者多轮（我们的是多轮） | 保留两个（单轮/多轮各一） |
-| `ToolCorrectness` vs `ToolCallAccuracy` + `ToolCallF1` | deepeval 只判「工具与参数是否都匹配」，没有 F1 变体 | `ToolCorrectness` 为主，`ToolCallF1` 留作变体 |
+| `ToolCorrectness` vs `ToolAccuracy` + `ToolF1` | deepeval 只判「工具与参数是否都匹配」，没有 F1 变体 | `ToolCorrectness` 为主，`ToolF1` 留作变体 |
 | `ContextualRelevancy` vs `ContextRelevance` | 名字与「是否给逐条上下文打分」的粒度 | 以 deepeval 为准 |
 
 ### E. `JevEval`

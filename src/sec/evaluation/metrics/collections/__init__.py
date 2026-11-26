@@ -57,6 +57,8 @@ from sec.evaluation.metrics.collections.jev_eval import (
     Score as JevScore,
 )
 from sec.evaluation.metrics.collections.json_correctness import JsonCorrectness
+from sec.evaluation.metrics.collections.mcp_primitive_use import MCPPrimitiveUse
+from sec.evaluation.metrics.collections.mcp_task_completion import MCPTaskCompletion
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
 from sec.evaluation.metrics.collections.pattern_match import PatternMatch
 from sec.evaluation.metrics.collections.plan_adherence import PlanAdherence
@@ -67,8 +69,11 @@ from sec.evaluation.metrics.collections.sql_semantic_equivalence import SQLSeman
 from sec.evaluation.metrics.collections.step_efficiency import StepEfficiency
 from sec.evaluation.metrics.collections.summary_score import SummaryScore
 from sec.evaluation.metrics.collections.task_completion import TaskCompletion
-from sec.evaluation.metrics.collections.tool_call_accuracy import ToolCallAccuracy
-from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
+from sec.evaluation.metrics.collections.tool_accuracy import ToolAccuracy
+from sec.evaluation.metrics.collections.tool_argument_correctness import ToolArgumentCorrectness
+from sec.evaluation.metrics.collections.tool_correctness import ToolCorrectness
+from sec.evaluation.metrics.collections.tool_f1 import ToolF1
+from sec.evaluation.metrics.collections.tool_permission import ToolPermission
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
 from sec.evaluation.metrics.collections.turn_context_precision import (
     TurnContextPrecision,
@@ -78,7 +83,11 @@ from sec.evaluation.metrics.collections.turn_context_relevancy import (
     TurnContextRelevancy,
 )
 from sec.evaluation.metrics.collections.turn_faithfulness import TurnFaithfulness
+from sec.evaluation.metrics.collections.turn_mcp_use import TurnMCPUse
 from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
+from sec.evaluation.metrics.collections.turn_tool_selection_and_arguments import (
+    TurnToolSelectionAndArguments,
+)
 
 __all__ = [
     "GoalAccuracyComposite",
@@ -128,8 +137,15 @@ __all__ = [
     "SemanticSimilarity",
     "StringPresence",
     "SummaryScore",
-    "ToolCallAccuracy",
-    "ToolCallF1",
+    "ToolPermission",
+    "ToolCorrectness",
+    "ToolArgumentCorrectness",
+    "TurnToolSelectionAndArguments",
+    "MCPPrimitiveUse",
+    "MCPTaskCompletion",
+    "TurnMCPUse",
+    "ToolAccuracy",
+    "ToolF1",
     "TopicAdherence",
     "StepEfficiency",
     "TaskCompletion",

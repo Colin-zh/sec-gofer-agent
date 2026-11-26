@@ -775,7 +775,7 @@ def _to_sample_run(
         response=result.final.text if result.final is not None else "",
         retrieved_contexts=tuple(retrieved),
         # 工具调用必须回填：否则 `run_eval` 出来的样本永远 `tools_called=None`，
-        # `ToolCallAccuracy` / `ToolCallF1` 在这条主路径上根本没数据可用（实测踩到）。
+        # `ToolAccuracy` / `ToolF1` 在这条主路径上根本没数据可用（实测踩到）。
         tools_called=_tools_called(result.messages) or sample.tools_called,
         trace=trace if trace is not None else sample.trace,
     )
