@@ -32,8 +32,8 @@ from pathlib import Path
 from sec.evaluation.metrics._llm import ask
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
-from sec.evaluation.sample import Turn, flatten_texts
-from sec.evaluation.units import unit_interactions
+from sec.evaluation.sample import Turn
+from sec.evaluation.units import turn_windows, unit_interactions
 from sec.llm.calls import CallKind
 from sec.llm.judge import EvalModeName, LLMJudge, SystemOneProvider, judge_and_provider
 from sec.prompt import PromptDoc, from_dict, parse_json
@@ -226,24 +226,16 @@ class TurnFaithfulness(Metric):
         scored: list[_WindowScore] = []
         no_evidence = 0
         no_claims = 0
-        for index in range(len(units)):
-            window = units[max(0, index - self.window_size + 1) : index + 1]
-            window_turns = tuple(turn for unit in window for turn in unit.turns)
-            contexts = [
-                text
-                for turn in window_turns
-                for text in (flatten_texts(turn.retrieval_context) or ())
-                if text.strip()
-            ]
+        for window in turn_windows(units, self.window_size):
+            index = window.index
+            contexts = list(window.contexts)
             if not contexts:
                 no_evidence += 1
                 continue
 
-            user_content = "\n".join(
-                turn.content for turn in window_turns if turn.role == "user" and turn.content
-            )
+            user_content = window.user_content
             assistant_content = "\n".join(
-                turn.content for turn in window_turns if turn.role == "assistant" and turn.content
+                turn.content for turn in window.turns if turn.role == "assistant" and turn.content
             )
             claims = await self._claims(user_content, assistant_content)
             if not claims:

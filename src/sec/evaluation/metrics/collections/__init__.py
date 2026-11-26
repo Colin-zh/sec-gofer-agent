@@ -69,6 +69,13 @@ from sec.evaluation.metrics.collections.task_completion import TaskCompletion
 from sec.evaluation.metrics.collections.tool_call_accuracy import ToolCallAccuracy
 from sec.evaluation.metrics.collections.tool_call_f1 import ToolCallF1
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
+from sec.evaluation.metrics.collections.turn_context_precision import (
+    TurnContextPrecision,
+)
+from sec.evaluation.metrics.collections.turn_context_recall import TurnContextRecall
+from sec.evaluation.metrics.collections.turn_context_relevancy import (
+    TurnContextRelevancy,
+)
 from sec.evaluation.metrics.collections.turn_faithfulness import TurnFaithfulness
 from sec.evaluation.metrics.collections.turn_relevancy import TurnRelevancy
 
@@ -125,5 +132,8 @@ __all__ = [
     "StepEfficiency",
     "TaskCompletion",
     "TurnRelevancy",
+    "TurnContextPrecision",
+    "TurnContextRecall",
+    "TurnContextRelevancy",
     "TurnFaithfulness",
 ]

@@ -82,8 +82,9 @@ class CitationFaithfulness(Metric):
     Usage:
 
     ```python
-    from sec.evaluation import LLMTestCase, aevaluate
+    from sec.evaluation import LLMTestCase
     from sec.evaluation.metrics import CitationFaithfulness
+    from sec.llm.providers import resolve_provider
 
     case = LLMTestCase(
         user_input="埃菲尔铁塔多高、哪年完工？",
@@ -91,9 +92,9 @@ class CitationFaithfulness(Metric):
         retrieved_contexts=["埃菲尔铁塔高 330 米。", "埃菲尔铁塔于 1889 年完工。"],
     )
 
+    provider = resolve_provider()
     metric = CitationFaithfulness(llm_provider=provider)     # 1 次调用
-    report = await aevaluate([case], [metric])
-    result = report.results[0].metrics[0]
+    result = await metric.ascore(case.user_input, case.response, case.retrieved_contexts)
     print(result.value, result.traces["verdict"])            # 0.0 unfaithful
     ```
 

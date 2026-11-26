@@ -28,9 +28,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sec.evaluation.sample import ToolCall, Turn
+from sec.evaluation.sample import ToolCall, Turn, flatten_texts
 
-__all__ = ["Unit", "render_tools", "unit_interactions"]
+__all__ = ["Unit", "Window", "render_tools", "turn_windows", "unit_interactions"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +79,53 @@ def unit_interactions(turns: tuple[Turn, ...] | list[Turn]) -> tuple[Unit, ...]:
 
     # 空 goal 的单元（首条不是 user）不可评：没有用户请求就没有「达成」可言。
     return tuple(u for u in (_to_unit(unit) for unit in units) if u.goal)
+
+
+@dataclass(frozen=True, slots=True)
+class Window:
+    """一个滑动窗口（多轮的「逐窗口指标」共用）。"""
+
+    index: int
+    """当前单元下标（0 基）。"""
+
+    turns: tuple[Turn, ...]
+    """窗口内所有轮次（拍平）。"""
+
+    user_content: str
+    """窗口内所有 user 消息（换行拼接）。"""
+
+    contexts: tuple[str, ...]
+    """窗口内所有轮次 `retrieval_context` 的累积（**按时间顺序、含前面轮次**）。"""
+
+
+def turn_windows(units: tuple[Unit, ...], window_size: int) -> tuple[Window, ...]:
+    """按 deepeval `get_turns_in_sliding_window` 切窗口：第 i 个窗口含 `[i-w+1, i]`。
+
+    `TurnFaithfulness` / `TurnContext*` 共用：都要求「证据按窗口累积」，
+    否则「第 3 轮引用第 1 轮查到的内容」会被判成无依据。
+    """
+    if window_size < 1:
+        raise ValueError(f"window_size 必须 ≥ 1，收到 {window_size!r}")
+    out: list[Window] = []
+    for index in range(len(units)):
+        window_units = units[max(0, index - window_size + 1) : index + 1]
+        turns = tuple(turn for unit in window_units for turn in unit.turns)
+        out.append(
+            Window(
+                index=index,
+                turns=turns,
+                user_content="\n".join(
+                    turn.content for turn in turns if turn.role == "user" and turn.content
+                ),
+                contexts=tuple(
+                    text
+                    for turn in turns
+                    for text in (flatten_texts(turn.retrieval_context) or ())
+                    if text.strip()
+                ),
+            )
+        )
+    return tuple(out)
 
 
 def _to_unit(turns: tuple[Turn, ...]) -> Unit:

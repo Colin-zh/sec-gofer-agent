@@ -172,6 +172,16 @@ def _fake_provider() -> t.Any:
         # ①l ResponseGroundedness：rating 只有 0/1/2（schema 里会出现 required，必须抢在前面）
         if '"rating"' in prompt and ("0、1" in prompt or "落据" in prompt):
             return json.dumps({"rating": 2}, ensure_ascii=False)
+        # ①m ContextRecall：一次调用同时拆句 + 逐条归因（schema 里有 required，须抢在前面）
+        if '"classifications"' in prompt:
+            return json.dumps(
+                {
+                    "classifications": [
+                        {"statement": "示例陈述", "reason": "示例理由", "attributed": 1}
+                    ]
+                },
+                ensure_ascii=False,
+            )
         # ① 结构化抽取：prompt 里带 `"required": ["keyphrases"]`
         required = _re.search(r'"required":\s*\[([^\]]*)\]', prompt)
         if required:
