@@ -62,7 +62,7 @@ class MetricResult:
 | `AnswerRelevancy` | `off_topic` | 跑题 |
 | `ExactMatch` | `output_mismatch` | 输出与期望不符 |
 | `StringPresence` | `missing_fact` | 缺关键片段 |
-| `Regex` | `format_mismatch` | 格式不符 |
+| `PatternMatch` / `JsonCorrectness` | `format_mismatch` | 格式不符 |
 | `GEval` | `low_quality` | 质量低 |
 
 > `ToolCall` 指标已删除（P3 由 `ToolCallAccuracy`/`ToolCallF1` 取代）；`Contains` 改名 `StringPresence`。

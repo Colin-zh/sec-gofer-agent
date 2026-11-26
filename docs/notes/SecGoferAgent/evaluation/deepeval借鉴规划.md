@@ -433,7 +433,7 @@ deepeval 的指标**全部保留**，不只是 agentic / 安全那批。目标�
 | `ContextRelevance` | `ContextualRelevancyMetric` | 见 B |
 | `TopicAdherence` | `TopicAdherenceMetric` | 需核对 precision/recall/f1 口径 |
 | `GEval` | `GEval` | 我们是工厂，兼容 |
-| `Regex` / `StringPresence` | `PatternMatchMetric` | 我们是两个类，deepeval 一个 |
+| `PatternMatch` / `StringPresence` | `PatternMatchMetric` | `PatternMatch` 对齐 fullmatch；`StringPresence`（子串）上游无对应物 |
 
 ### B. 指标类名：**保留现有 + 别名导出**
 

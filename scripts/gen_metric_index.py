@@ -28,7 +28,8 @@ COMPONENT = {
     "EndlessLoopDetection": "—",
     "ExactMatch": "—",
     "StringPresence": "—",
-    "Regex": "—",
+    "PatternMatch": "—",
+    "JsonCorrectness": "—",
     "QuotedSpansAlignment": "retrieve",
     "CitationFaithfulness": "retrieve",
     "TurnFaithfulness": "retrieve",
@@ -78,7 +79,8 @@ SCENE = {
     "EndlessLoopDetection": "agentic·死循环",
     "ExactMatch": "字符串",
     "StringPresence": "字符串",
-    "Regex": "字符串",
+    "PatternMatch": "字符串",
+    "JsonCorrectness": "字符串·结构",
     "QuotedSpansAlignment": "字符串·忠实性",
     "DataCompyScore": "结构化",
     "NonLLMStringSimilarity": "字符串·相似",
@@ -219,7 +221,7 @@ def instance(cls):
         kw["llm_provider"] = _P()
     if "embedder" in sig:
         kw["embedder"] = _E()
-    if cls.__name__ == "Regex":
+    if cls.__name__ == "PatternMatch":
         kw["pattern"] = "x"
     if "system_one_provider" in sig:
         kw["system_one_provider"] = _J()
@@ -263,8 +265,9 @@ def thr_of(cls) -> str:
 # ✅ 同名/等价 ｜ ⚠️ 近似物（正文有差异说明） ｜ — 没有
 MAPPING: dict[str, tuple[str, str]] = {
     "ExactMatch": ("✅ ExactMatch", "✅ ExactMatchMetric"),
-    "StringPresence": ("✅ StringPresence", "⚠️ PatternMatchMetric"),
-    "Regex": ("—", "⚠️ PatternMatchMetric"),
+    "StringPresence": ("✅ StringPresence", "—"),
+    "PatternMatch": ("—", "PatternMatchMetric"),
+    "JsonCorrectness": ("—", "JsonCorrectnessMetric"),
     "QuotedSpansAlignment": ("✅ QuotedSpansAlignment", "—"),
     "DataCompyScore": ("✅ DataCompyScore", "—"),
     "NonLLMStringSimilarity": ("✅ NonLLMStringSimilarity", "—"),
@@ -325,7 +328,6 @@ EXTRA: dict[str, tuple[str, str, str, str, str]] = {
     "FaithfulnesswithHHEM": ("ragas", "Non-LLM", "单轮", "—", "忠实性（本地模型）"),
     "AspectCritic": ("ragas", "LLM/Jev", "单轮", "—", "自定义"),
     "SimpleCriteriaScore": ("ragas", "LLM/Jev", "单轮", "—", "自定义"),
-    "PatternMatch": ("deepeval", "Non-LLM", "单轮", "—", "字符串·模式"),
     "ToolUse": ("deepeval", "LLM/Jev", "多轮", "tool", "agentic"),
     "ArgumentCorrectness": ("deepeval", "LLM/Jev", "多轮", "tool", "agentic"),
     "ToolPermission": ("deepeval", "LLM/Jev", "多轮", "tool", "安全·越权"),

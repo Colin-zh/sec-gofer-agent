@@ -10,35 +10,26 @@ from sec.evaluation.metrics.result import Diagnosis, MetricResult
 __all__ = ["DistanceMeasure", "ExactMatch", "NonLLMStringSimilarity", "StringPresence"]
 
 
-def _norm(text: str) -> str:
-    """归一化：折叠空白 + 去首尾 + 小写。"""
-    return " ".join(text.split()).lower()
-
-
 def _clip(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
 class ExactMatch(Metric):
-    """输出 == 参考（可选归一化空白与大小写，`normalize` 为 sec 扩展）。"""
+    """输出与参考**去掉两端空白后**完全相等（对齐 deepeval `ExactMatchMetric`）。"""
 
     def __init__(
         self,
         name: str = "exact_match",
-        normalize: bool = True,
         threshold: float | None = None,
     ) -> None:
         self.name = name
-        self.normalize = normalize
         self._init_threshold(threshold, 1.0)
 
     async def ascore(self, reference: str | None, response: str) -> MetricResult:
         if reference is None:
             return self._result(0.0, reason="case 无 reference，跳过", status="skipped")
-        got, want = response, reference
-        if self.normalize:
-            got, want = _norm(got), _norm(want)
-        ok = got == want
+        # 上游只 strip 两端空白：大小写与内部空白仍然敏感
+        ok = response.strip() == reference.strip()
         return self._result(
             1.0 if ok else 0.0,
             reason="" if ok else f"期望 {_clip(reference)!r}，实际 {_clip(response)!r}",
@@ -49,24 +40,20 @@ class ExactMatch(Metric):
 
 
 class StringPresence(Metric):
-    """输出包含参考字符串（ragas 语义：单串子串匹配）。"""
+    """输出包含参考字符串（ragas 语义：`reference in response`，大小写敏感）。"""
 
     def __init__(
         self,
         name: str = "string_presence",
-        ignore_case: bool = False,
         threshold: float | None = None,
     ) -> None:
         self.name = name
-        self.ignore_case = ignore_case
         self._init_threshold(threshold, 1.0)
 
     async def ascore(self, reference: str | None, response: str) -> MetricResult:
         if reference is None:
             return self._result(0.0, reason="case 无 reference，跳过", status="skipped")
-        haystack = response.lower() if self.ignore_case else response
-        needle = reference.lower() if self.ignore_case else reference
-        ok = needle in haystack
+        ok = reference in response
         return self._result(
             1.0 if ok else 0.0,
             reason="" if ok else f"缺少片段: {reference!r}",

@@ -56,11 +56,12 @@ from sec.evaluation.metrics.collections.jev_eval import (
 from sec.evaluation.metrics.collections.jev_eval import (
     Score as JevScore,
 )
+from sec.evaluation.metrics.collections.json_correctness import JsonCorrectness
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
+from sec.evaluation.metrics.collections.pattern_match import PatternMatch
 from sec.evaluation.metrics.collections.plan_adherence import PlanAdherence
 from sec.evaluation.metrics.collections.plan_quality import PlanQuality
 from sec.evaluation.metrics.collections.quoted_spans import QuotedSpansAlignment
-from sec.evaluation.metrics.collections.regex import Regex
 from sec.evaluation.metrics.collections.response_groundedness import ResponseGroundedness
 from sec.evaluation.metrics.collections.sql_semantic_equivalence import SQLSemanticEquivalence
 from sec.evaluation.metrics.collections.step_efficiency import StepEfficiency
@@ -84,6 +85,7 @@ __all__ = [
     "GoalAccuracyWithReference",
     "Hallucination",
     "GoalAccuracyWithoutReference",
+    "PatternMatch",
     "PlanAdherence",
     "PlanQuality",
     "EndlessLoopDetection",
@@ -114,10 +116,10 @@ __all__ = [
     "JevNoul",
     "JevScore",
     "InstanceSpecificRubrics",
+    "JsonCorrectness",
     "NoiseSensitivity",
     "NonLLMStringSimilarity",
     "QuotedSpansAlignment",
-    "Regex",
     "ResponseGroundedness",
     "RougeScore",
     "RubricsScoreWithReference",
