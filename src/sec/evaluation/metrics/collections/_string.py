@@ -1,4 +1,4 @@
-"""字符串指标（对齐 ragas `collections/_string.py`）。"""
+"""字符串指标（对齐 ragas `collections/_string.py`；`StringSimilarity` 是 sec 的命名）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from enum import Enum
 from sec.evaluation.metrics.base import Metric
 from sec.evaluation.metrics.result import Diagnosis, MetricResult
 
-__all__ = ["DistanceMeasure", "ExactMatch", "NonLLMStringSimilarity", "StringPresence"]
+__all__ = ["DistanceMeasure", "ExactMatch", "StringPresence", "StringSimilarity"]
 
 
 def _clip(text: str, limit: int = 80) -> str:
@@ -68,13 +68,20 @@ class DistanceMeasure(Enum):
     JARO_WINKLER = "jaro_winkler"
 
 
-class NonLLMStringSimilarity(Metric):
-    """字符串距离相似度（rapidfuzz，非 LLM）。"""
+class StringSimilarity(Metric):
+    """字符串相似度：`1 − 归一化距离`（rapidfuzz，非 LLM）。
+
+    四种距离（`distance_measure`）：
+        - `LEVENSHTEIN`（默认）：编辑距离（插入/删除/替换各算 1）→ 归一化除以最长串长
+        - `HAMMING`：只能替换、且要求**等长**（不等长时 rapidfuzz 只比到短的那段）
+        - `JARO`：按「匹配字符能落在窗口内」算换位，长度差异惩罚弱
+        - `JARO_WINKLER`：JARO + 前缀加成（前 4 个字符相同的越多分越高）
+    """
 
     def __init__(
         self,
         distance_measure: DistanceMeasure = DistanceMeasure.LEVENSHTEIN,
-        name: str = "non_llm_string_similarity",
+        name: str = "string_similarity",
         threshold: float | None = None,
     ) -> None:
         self.name = name
@@ -86,7 +93,7 @@ class NonLLMStringSimilarity(Metric):
             from rapidfuzz import distance
         except ImportError as exc:
             raise ImportError(
-                "rapidfuzz is required for NonLLMStringSimilarity. "
+                "rapidfuzz is required for StringSimilarity. "
                 "Install it with `uv pip install rapidfuzz`（或 `sec[eval]` extra）"
             ) from exc
         measure = {

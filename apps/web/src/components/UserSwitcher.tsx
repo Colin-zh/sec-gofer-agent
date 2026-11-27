@@ -130,7 +130,7 @@ export function UserSwitcher() {
             + 新增用户
           </button>
           <p className="menu-note">
-            没有注册流程：输入一个新 id 就切过去，第一次发消息时自动创建。
+            注册流程：输入新 id 切换，需首次消息发送则自动注册用户。
           </p>
         </div>
       )}

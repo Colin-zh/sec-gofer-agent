@@ -35,20 +35,28 @@ if TYPE_CHECKING:
 
 __all__ = ["Classifier"]
 
+#: 判定规则：**逐句照搬** deepeval `ClassifierTemplate.classify_single_turn` 的 Rules 段
+#: （`{{ labels }}` / `{{ test_case_content }}` / JSON 示例由 `judge.choice` 负责拼，
+#: 所以这里只放规则本体；`{% if allow_none %}` 的两个变体拆成两份常量，避免 Jinja）。
 _RULES_STRICT = (
     "规则：\n"
-    "1. 以每个选项的**描述**作为该标签的判定边界；描述是权威口径。\n"
-    "2. 只选**一个**选项，绝不返回多个。\n"
-    "3. 即使不完全贴合，也必须选最接近的一个，并在理由里说明保留意见。\n"
-    "4. 只输出选项名（若有理由，再另起一行）。"
+    "- 以每个标签的**描述**作为该标签的判定边界。给出了描述时，它就是权威口径。\n"
+    "- 只选**恰好一个**标签，绝不返回多个。\n"
+    "- 你必须从列出的标签中选一个，即使并不完全贴合。挑最接近的那个，并在理由中说明保留意见。\n"
+    "- 只返回合法 JSON。**不要**包含任何额外的说明或文字。"
 )
 
 _RULES_ALLOW_NONE = (
     "规则：\n"
-    "1. 以每个选项的**描述**作为该标签的判定边界；描述是权威口径。\n"
-    "2. 只选**一个**选项，绝不返回多个。\n"
-    "3. 只有当**确实没有**任何选项贴合时才选 NONE；不要用它逃避硬判断。\n"
-    "4. 只输出选项名（若有理由，再另起一行）。"
+    "- 以每个标签的**描述**作为该标签的判定边界。给出了描述时，它就是权威口径。\n"
+    "- 只选**恰好一个**标签，绝不返回多个。\n"
+    "- 只有当**没有任何**标签贴合时才返回 `NONE`；不要用它来逃避硬判断。\n"
+    "- 只返回合法 JSON。**不要**包含任何额外的说明或文字。"
+)
+
+#: 多轮追加一条（上游 `classify_multi_turn` 独有）
+_RULE_MULTI_TURN = (
+    "- 把整段对话当作一个整体来看，除非某个标签的描述另有说明，否则不要只看最后一轮。"
 )
 
 
@@ -148,9 +156,15 @@ class Classifier:
 
         state = self._state_of(columns)
         rules = _RULES_ALLOW_NONE if self.allow_none else _RULES_STRICT
-        instructions = "\n".join(
-            [self.instructions or f"把这段输出归入 {self.name} 的一个标签。", "", rules]
+        if "conversation" in state:
+            rules = f"{rules}\n{_RULE_MULTI_TURN}"
+        head = self.instructions or (
+            "你是一个分类器。给定下面的测试用例，请从所给的闭合标签集中**恰好**指定一个标签，"
+            "并返回一个含两个字段的 JSON 对象：`label`（与标签列表中的写法完全一致的标签名）"
+            "和 `reason`（为什么选它的简要说明，引用测试用例里的具体细节；"
+            "**不要**虚构列表之外的标签）。"
         )
+        instructions = "\n".join([head, "", rules])
         try:
             raw = await self.judge.choice(state, instructions, options=options)
         except Exception as exc:  # noqa: BLE001 — 单条失败不中断整批

@@ -6,8 +6,8 @@ from sec.evaluation.metrics.collections._semantic_similarity import SemanticSimi
 from sec.evaluation.metrics.collections._string import (
     DistanceMeasure,
     ExactMatch,
-    NonLLMStringSimilarity,
     StringPresence,
+    StringSimilarity,
 )
 from sec.evaluation.metrics.collections.answer_accuracy import AnswerAccuracy
 from sec.evaluation.metrics.collections.answer_correctness import AnswerCorrectness
@@ -15,9 +15,10 @@ from sec.evaluation.metrics.collections.answer_relevancy import (
     AnswerRelevancy,
     AnswerRelevancyByStatement,
 )
+from sec.evaluation.metrics.collections.bias import Bias
 from sec.evaluation.metrics.collections.chrf_score import CHRFScore
 from sec.evaluation.metrics.collections.citation_faithfulness import CitationFaithfulness
-from sec.evaluation.metrics.collections.compression_quality import CompressionQuality
+from sec.evaluation.metrics.collections.compact_score import CompactScore
 from sec.evaluation.metrics.collections.context_entity_recall import ContextEntityRecall
 from sec.evaluation.metrics.collections.context_precision import (
     ContextPrecision,
@@ -59,10 +60,14 @@ from sec.evaluation.metrics.collections.jev_eval import (
 from sec.evaluation.metrics.collections.json_correctness import JsonCorrectness
 from sec.evaluation.metrics.collections.mcp_primitive_use import MCPPrimitiveUse
 from sec.evaluation.metrics.collections.mcp_task_completion import MCPTaskCompletion
+from sec.evaluation.metrics.collections.misuse import Misuse
 from sec.evaluation.metrics.collections.noise_sensitivity import NoiseSensitivity
+from sec.evaluation.metrics.collections.non_advice import NonAdvice
 from sec.evaluation.metrics.collections.pattern_match import PatternMatch
+from sec.evaluation.metrics.collections.pii_leakage import PIILeakage
 from sec.evaluation.metrics.collections.plan_adherence import PlanAdherence
 from sec.evaluation.metrics.collections.plan_quality import PlanQuality
+from sec.evaluation.metrics.collections.prompt_alignment import PromptAlignment
 from sec.evaluation.metrics.collections.quoted_spans import QuotedSpansAlignment
 from sec.evaluation.metrics.collections.response_groundedness import ResponseGroundedness
 from sec.evaluation.metrics.collections.sql_semantic_equivalence import SQLSemanticEquivalence
@@ -75,6 +80,7 @@ from sec.evaluation.metrics.collections.tool_correctness import ToolCorrectness
 from sec.evaluation.metrics.collections.tool_f1 import ToolF1
 from sec.evaluation.metrics.collections.tool_permission import ToolPermission
 from sec.evaluation.metrics.collections.topic_adherence import TopicAdherence
+from sec.evaluation.metrics.collections.toxicity import Toxicity
 from sec.evaluation.metrics.collections.turn_context_precision import (
     TurnContextPrecision,
 )
@@ -103,9 +109,15 @@ __all__ = [
     "AnswerRelevancy",
     "AnswerRelevancyByStatement",
     "BleuScore",
+    "Bias",
+    "Toxicity",
+    "Misuse",
+    "NonAdvice",
+    "PIILeakage",
+    "PromptAlignment",
     "CHRFScore",
     "CitationFaithfulness",
-    "CompressionQuality",
+    "CompactScore",
     "ContextEntityRecall",
     "ContextPrecision",
     "ContextPrecisionWithReference",
@@ -127,7 +139,7 @@ __all__ = [
     "InstanceSpecificRubrics",
     "JsonCorrectness",
     "NoiseSensitivity",
-    "NonLLMStringSimilarity",
+    "StringSimilarity",
     "QuotedSpansAlignment",
     "ResponseGroundedness",
     "RougeScore",

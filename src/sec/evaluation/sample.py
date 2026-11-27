@@ -251,6 +251,9 @@ class LLMTestCase:
     # 基础三件套
     user_input: str | None = None
     response: str | None = None
+    source: str | None = None
+    """被概括 / 被压缩的原文（`SummaryScore` / `CompactScore` 用；
+    对应 deepeval 的 `input`、ragas 的 `reference_contexts`）。"""
     """真实输出（`RUNTIME_FILLED`：跑完才填）。"""
     reference: str | None = None
 
