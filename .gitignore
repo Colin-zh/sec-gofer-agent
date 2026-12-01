@@ -70,7 +70,8 @@ PLAN.md
 !docs/notes/SecGoferAgent/runtime/plan.md
 TODO.md
 ARCHITECTURE.md
-AGENTS.md
+# 只忽略根目录的协作约定文件；子目录的 agents.md（如 docs/notes/SecGoferServer/agents.md）是正式文档，必须跟踪。
+/AGENTS.md
 .obsidian/
 tests/
 # `make types` 的中间产物（schema.gen.ts 才是要提交的）
