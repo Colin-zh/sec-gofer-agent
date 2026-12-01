@@ -71,8 +71,9 @@ class ApprovalRuleStore:
         """启动时全量载入（按 user_id 分组）。"""
         if self._database is None:
             return
-        from sec_server.api.approval_rules import ApprovalRuleRow
         from sqlalchemy import select
+
+        from sec_server.api.approval_rules import ApprovalRuleRow
 
         async with self._database.session() as session:
             rows = (await session.execute(select(ApprovalRuleRow))).scalars()
@@ -136,8 +137,9 @@ class ApprovalRuleStore:
                 if rule.id == rule_id:
                     rules.pop(index)
                     if self._database is not None:
-                        from sec_server.api.approval_rules import ApprovalRuleRow
                         from sqlalchemy import delete
+
+                        from sec_server.api.approval_rules import ApprovalRuleRow
 
                         async with self._database.session() as session:
                             await session.execute(
