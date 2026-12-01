@@ -76,9 +76,9 @@ sec-gofer-agent/
 │       └── utils/                 # 内部工具函数
 │           └── __init__.py
 ├── tests/                         # 测试（unit / integration / e2e）
-├── tutorial/                      # 教程（01-15）+ 可运行示例（demos/）
 ├── docs/
-│   └── notes/SecGoferAgent/       # Obsidian 设计文档 vault
+│   ├── notes/SecGoferAgent/       # Obsidian 设计文档 vault
+│   └── tutorials/tutorial/        # 教程（01-16）+ 可运行示例（demos/）
 ├── .github/workflows/             # CI/CD
 │   ├── ci.yml                     # lint + typecheck + test
 │   └── release.yml                # 发布到 PyPI

@@ -84,7 +84,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.12.21,<0.13.0"]
+requires = ["uv_build>=0.12.21,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -98,10 +98,16 @@ source-exclude = [
 target-version = "py312"
 line-length = 100
 src = ["src"]
-# tutorial/*.md 里是**讲解用的代码片段**：注释按列对齐做并排对照，片段里还有
-# `scopes=("alice",)` 这种关键字参数写法（被格式化会变成赋值，语义就错了）。
-# 所以文档代码块不参与自动格式化；tutorial/*.py 仍然正常检查。
-extend-exclude = ["docs", "tutorial/*.md"]
+# 教程已移到 `docs/tutorials/tutorial/`，其中的 .py 仍然正常参与 ruff 检查；
+# 但 .md 里是**讲解用的代码片段**（注释按列对齐做并排对照），格式化会打散语义，
+# 所以排掉教程 md、Obsidian 文档库、以及生成的 .ipynb。
+extend-exclude = [
+    "docs/notes",
+    "docs/papers",
+    "docs/whiteboards",
+    "docs/tutorials/**/*.md",
+    "docs/tutorials/**/*.ipynb",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "ASYNC"]

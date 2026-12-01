@@ -400,7 +400,7 @@ apps/
 │   ├── package.json              ✅ react 19 / vite 6 / tanstack query / zustand
 │   └── src/                      ⏸ api / ws / pages / components
 ├── desktop/                      ❌ 不在本仓库（参考 sec-main，10k 行 Qt）
-└── cli/                          ❌ 不做（tutorial/ + tutorial/demos/ 已覆盖）
+└── cli/                          ❌ 不做（docs/tutorials/tutorial/ + docs/tutorials/tutorial/demos/ 已覆盖）
 ```
 
 文档见 [[应用总览]]。**SDK 的三处缺口已回填**（`SessionStore.list_sessions` /

@@ -439,7 +439,7 @@ async def ingest(
 - C：语义切分（embedding 边界检测，可选）。
 
 ### 风险
-- 切分粒度直接影响检索与合成质量——要有「按 chunk 大小 / 命中率」的回归对比（`tutorial/demos/09` 的检索指标）。
+- 切分粒度直接影响检索与合成质量——要有「按 chunk 大小 / 命中率」的回归对比（`docs/tutorials/tutorial/demos/09` 的检索指标）。
 - 中文标题常无 `#` 前缀且层级靠缩进/编号表达，headings 抽取要单独适配。
 - **切分器版本必须进 hash**（见上），否则升级即脏库。
 

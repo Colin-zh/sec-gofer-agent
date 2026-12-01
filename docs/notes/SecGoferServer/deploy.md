@@ -61,7 +61,7 @@ run 的状态机在**进程内存**（`RunManager._slots`），多 worker 会让
 docker build -f apps/server/Dockerfile .    # ← 最后那个点是仓库根
 ```
 
-`.dockerignore` 排除了 `docs/ tutorial/ tests/ .venv/`，上下文很小。
+`.dockerignore` 排除了 `docs/`（仅放行 `docs/notes/`）、`tests/`、`.venv/`，上下文很小。
 
 ### ③ `pgvector/pgvector:pg16` 而不是官方 postgres
 

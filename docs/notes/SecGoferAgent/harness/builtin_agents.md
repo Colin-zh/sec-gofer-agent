@@ -18,7 +18,7 @@ builtin agent 有两个使命：
    agent 也能干活。
 2. **能力范本**：把 SDK 支持的每个技术点（as_tool / handoff / skill / tool / 权限 / 记忆 /
    审批 / 并行）至少有一个 agent 演示，作为用户写自己 harness 的参照。
-   **例外**：mcp 是**宿主**能力，不进 builtin（接线示例在 `tutorial/demos/12_custom_tool.py`）；
+   **例外**：mcp 是**宿主**能力，不进 builtin（接线示例在 `docs/tutorials/tutorial/demos/12_custom_tool.py`）；
    custom tool 用 `local:`（agent 本地工具）在 builtin 里演示（data-analyst 的 `calc`）。
 
 ## 能力清单
@@ -29,7 +29,7 @@ builtin agent 有两个使命：
 | 2 | handoff 交接 | 运行时 | 控制权转移（[[runtime/handoff]]） |
 | 3 | skill | 声明+运行时 | SKILL.md 渐进式披露 |
 | 4 | tool 内置 | 运行时 | read/grep/ls/find/bash/write/edit |
-| 5 | tool 自定义 | 声明+运行时 | 本地 `local:`（随 agent 走，builtin 演示）+ 宿主 `python:`（tutorial/demos/12_custom_tool.py） |
+| 5 | tool 自定义 | 声明+运行时 | 本地 `local:`（随 agent 走，builtin 演示）+ 宿主 `python:`（docs/tutorials/tutorial/demos/12_custom_tool.py） |
 | 6 | mcp | 声明式 | `mcp:server__tool`，宿主注入；不进 builtin，接线见 examples |
 | 7 | read_only / write 分层 | 声明 | 权限两级 |
 | 8 | memory / knowledge | 运行时 | 记忆检索 + 知识库 |
@@ -40,7 +40,7 @@ builtin agent 有两个使命：
 > **为什么 builtin 不声明 `python:` / `mcp:`**：`load_all` 对解析失败的 ref **没有降级**
 > ——import 失败直接 `ResolveError` 中断整个加载。所以 builtin 不用 `python:` / `mcp:`
 > （宿主没提供就崩），但**可以用 `local:`**——工具实现随 agent 目录走，单机可加载。
-> 宿主工具的接线方式见 `tutorial/demos/12_custom_tool.py`。
+> 宿主工具的接线方式见 `docs/tutorials/tutorial/demos/12_custom_tool.py`。
 
 ## Agent 目录
 
@@ -82,7 +82,7 @@ HITL     ·    ·   ·   ·   ✓    ·   ·    ✓        ·    ·      ·     
 as_sub   ✓    ✓   ✓   ✓   ·    ·   ·    ·        ✓    ·      ·      ·
 ```
 
-> `mcp` 不在此矩阵——它是宿主能力，不进 builtin；接线见 `tutorial/demos/12_custom_tool.py`。
+> `mcp` 不在此矩阵——它是宿主能力，不进 builtin；接线见 `docs/tutorials/tutorial/demos/12_custom_tool.py`。
 > `custom`（`local:`）由 data-analyst 演示。
 
 ## 两条主线
@@ -115,7 +115,7 @@ triage → 编码问题 → 开发流水线
 - **命名**：每个 agent 的目录名 = `name`（handoff target / registry key 用它）。
 - **builtin 不声明 `python:` / `mcp:` / `http:`**：宿主没提供时解析失败会中断整个加载。
   `local:` 可以用（工具随 agent 目录走，单机可加载）；宿主工具接线见
-  `tutorial/demos/12_custom_tool.py`。
+  `docs/tutorials/tutorial/demos/12_custom_tool.py`。
 - **只读子 agent 可并行**：orchestrator 引用的 researcher / architect / data-analyst 声明
   `as_subagent.read_only=true`，父能并行 fan-out（[[orchestration/subagent]]）。
 - **写权限即触发 HITL**：coder / fixer / test-ops 的 bash 是破坏性工具，走审批护栏
@@ -134,4 +134,4 @@ triage → 编码问题 → 开发流水线
 - [[SecGoferServer/agents]]（供给模型：builtin + 每用户）
 - [[orchestration/subagent]]（as_tool）
 - [[runtime/handoff]]（handoff）
-- `tutorial/demos/12_custom_tool.py`（custom tool 接线示例）
+- `docs/tutorials/tutorial/demos/12_custom_tool.py`（custom tool 接线示例）

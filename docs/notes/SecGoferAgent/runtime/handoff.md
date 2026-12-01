@@ -249,7 +249,7 @@ definition，宿主自己 `assemble` 过）。SDK 不替宿主决定「目标的
 | **P4-3b-3** | `runner` 编排循环 + `max_handoffs` + `RunResult.handoffs`（`HandoffRecord`） | ✅ 已实现 |
 | **P4-3b-4** | 10 个测试（`tests/test_handoff.py`） | ✅ 10 passed |
 | **P4-3c** | `assemble()` 消费 `bindings.handoffs` + `HostResources.agents` | ✅ 已实现 |
-| **P4-3d** | 教程第 13 课（委托 vs 交接 + 可持久化） | ✅ 已写（`tutorial/13-orchestration.md`） |
+| **P4-3d** | 教程第 13 课（委托 vs 交接 + 可持久化） | ✅ 已写（`docs/tutorials/tutorial/13-orchestration.md`） |
 
 ### 实现备注（都是踩过的）
 

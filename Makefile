@@ -27,10 +27,10 @@ lint:
 format:
 	uv run ruff format .
 
-# 类型检查（src + tutorial（含 demos） + server 都要，CI 也一样）
+# 类型检查（src + 教程（含 demos） + server 都要，CI 也一样）
 typecheck:
 	uv run pyright
-	uv run pyright tutorial/
+	uv run pyright docs/tutorials/tutorial/
 	uv run pyright apps/server/src apps/server/tests
 
 # 文档一致性：严格双链 + 所属模块存在 + 示例 import 可解析

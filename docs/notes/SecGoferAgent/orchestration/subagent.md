@@ -215,7 +215,7 @@ as_tool 子 run 是**独立 session**，但子 run 命中审批（`ask` 挂起�
 | **P4-3a-1** | `as_tool()` + spec 生成 + 独立 session | ✅ 已实现 |
 | **P4-3a-2** | `max_turns` / `output_extractor` / `is_enabled` / `provider` / `read_only` | ✅ 已实现 |
 | **P4-3a-3** | 15 个测试（`tests/test_subagent.py`） | ✅ 15 passed |
-| **P4-3a-4** | 教程第 13 课（委托 vs 交接） | ✅ 已写（`tutorial/13-orchestration.md`） |
+| **P4-3a-4** | 教程第 13 课（委托 vs 交接） | ✅ 已写（`docs/tutorials/tutorial/13-orchestration.md`） |
 
 ### 实现备注
 

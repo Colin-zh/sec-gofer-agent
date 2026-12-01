@@ -462,7 +462,7 @@ Summarization = SummaryScore
 **别名是同一个类对象**（`ContextualPrecision is ContextPrecision` → `True`），
 不产生契约分裂——不像「双列名别名」会分裂 `ascore` 签名。
 
-**为什么不直接改名**：改名会破坏 `tutorial/`、文档和所有
+**为什么不直接改名**：改名会破坏 `docs/tutorials/tutorial/`、文档和所有
 `from sec.evaluation.metrics import X`。别名两头都能用，成本几乎为零。
 
 ### C. 新增（deepeval 独有，约 22 个）

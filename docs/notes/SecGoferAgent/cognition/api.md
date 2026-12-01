@@ -136,7 +136,7 @@ Cognition.build(embedder, db, provider, knowledge=kb, skills="./skills")
 
 ### 决策 2：`memory` 可为空，而不是「必须有检索源」
 
-**为什么不要求至少一个检索源**：纯技能场景是真实需求（`tutorial/07-skills.md` 就是），
+**为什么不要求至少一个检索源**：纯技能场景是真实需求（`docs/tutorials/tutorial/07-skills.md` 就是），
 挡住它就得给 `run()` 加第二个组件参数，违背「组件只有一个入口」。
 
 **代价**（必须写清）：`Cognition(procedural=...)` 的 `retrieve()` 永远空、

@@ -149,7 +149,7 @@ agent = Agent(name="reviewer", instructions="...", skills="./skills")
 | ③ 资源 | 自动注册 `read_skill_file`（限制在技能包内） |
 
 **为什么不放进 `AgentDefinition` 那条路**：两个入口对称——`Agent.tools` ↔ `bindings.tools`，
-`Agent.skills` ↔ `bindings.skills`。详见 [[agent/bindings]]、`tutorial/07-skills.md`。
+`Agent.skills` ↔ `bindings.skills`。详见 [[agent/bindings]]、`docs/tutorials/tutorial/07-skills.md`。
 
 **预加载（强制用某个技能）不进 `Agent`**，它属于「本次任务」：
 

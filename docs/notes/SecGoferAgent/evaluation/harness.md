@@ -145,8 +145,8 @@ result = await run(
 跑完整演示（不需要 API key 的部分）：
 
 ```bash
-uv run python tutorial/demos/10_harness.py          # 只打印结构
-uv run python tutorial/demos/10_harness.py --run    # 真实跑一轮（需要 .env）
+uv run python docs/tutorials/tutorial/demos/10_harness.py          # 只打印结构
+uv run python docs/tutorials/tutorial/demos/10_harness.py --run    # 真实跑一轮（需要 .env）
 ```
 
 **加载规则（`loader.py` 强制）**：
@@ -314,7 +314,7 @@ agent 本地工具在 load 期执行代码，早于审批护栏。当前部署�
 ## 相关
 
 - [[rsi/bounds]]（Harness 的哪些字段可被 RSI 搜索）
-- `tutorial/demos/10_harness.py`（可运行演示）
+- `docs/tutorials/tutorial/demos/10_harness.py`（可运行演示）
 - [[evaluation/评估总览]]
 - [[evaluation/report]]（`diff` / `Candidate`）
 - [[agent/definition]]（`AgentDefinition` 与 `RuntimePolicy` 缺口）
