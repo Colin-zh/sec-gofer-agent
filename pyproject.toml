@@ -111,7 +111,9 @@ known-first-party = ["sec", "sec_server"]
 "src/sec/runtime/__init__.py" = ["F401"]
 
 [tool.pyright]
-include = ["src", "apps/server/src", "apps/server/tests"]
+# `apps/server/tests` 与根 `tests/` 一样是本地资产（.gitignore 忽略），CI 上不存在，
+# 不能写进 include（pyright 对不存在的 include 路径会报错退出）。
+include = ["src", "apps/server/src"]
 # `apps/server` 是独立包（src 布局）：只对它加搜索路径，不污染 `sec` 的解析
 executionEnvironments = [
     { root = "apps/server", extraPaths = ["apps/server/src"] },

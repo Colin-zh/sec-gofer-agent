@@ -29,7 +29,7 @@ jobs:
         run: |
           uv run pyright
           uv run pyright tutorial/
-          uv run pyright examples/
+          uv run pyright tutorial/demos/
 
       - name: Docs consistency (双链 / 所属模块 / 示例 import)
         run: uv run python scripts/check_docs.py

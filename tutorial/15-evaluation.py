@@ -206,6 +206,8 @@ async def demo_llm_metric() -> None:
     )
     print(f"Agent 输出: {run.sample.response!r}")
 
+    assert sample.user_input is not None
+    assert run.sample.response is not None
     result = await GEval(llm_provider=judge, criteria="结论明确、有理由", threshold=0.7).ascore(
         user_input=sample.user_input, response=run.sample.response
     )
