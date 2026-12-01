@@ -75,6 +75,12 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
     "websockets>=17.4",
+    # 与 [extra] eval 同步，CI 类型检查 evaluation/ 模块需要
+    "sacrebleu>=2.4",
+    "rouge-score>=0.1.2",
+    "rapidfuzz>=3.0",
+    "datacompy>=0.11",
+    "pandas>=2.0",
 ]
 
 [build-system]
