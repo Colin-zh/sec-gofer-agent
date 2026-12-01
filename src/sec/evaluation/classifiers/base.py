@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from sec.evaluation.classifiers.result import NONE_LABEL, ClassificationResult, Label
+from sec.prompt import parse_json
 
 if TYPE_CHECKING:
     from sec.llm.judge import Judge
@@ -58,6 +59,31 @@ _RULES_ALLOW_NONE = (
 _RULE_MULTI_TURN = (
     "- 把整段对话当作一个整体来看，除非某个标签的描述另有说明，否则不要只看最后一轮。"
 )
+
+
+def _parse_choice(raw: str, options: dict[str, str]) -> tuple[str, str]:
+    """把判官输出解析成 `(label, reason)`。
+
+    两种形态都要吃：
+    - **裸标签名**：`"in_scope"`（`LLMJudge.choice` 的既有格式）
+    - **JSON 对象**：`{"label": "in_scope", "reason": "..."}`（上游 `ClassifierTemplate`
+      的格式——提示词就是这么要求的，所以必须能解析，否则每次都是 error）
+    """
+    text = (raw or "").strip()
+    data = parse_json(text)
+    if isinstance(data, dict):
+        label = str(data.get("label") or data.get("choice") or "").strip()
+        reason = str(data.get("reason") or "").strip()
+        if label:
+            return label.strip("\"'`"), reason
+    cleaned = text.strip().strip("\"'`")
+    if cleaned in options:
+        return cleaned, ""
+    # 兜底：文本里恰好出现某个标签名
+    for name in options:
+        if name and name in text:
+            return name, ""
+    return cleaned, ""
 
 
 def _class_attr(cls: type, name: str, default: Any) -> Any:
@@ -172,7 +198,7 @@ class Classifier:
                 None, expected, reason=f"执行失败: {type(exc).__name__}: {exc}", status="error"
             )
 
-        label = raw.strip().strip("\"'`")
+        label, reason_text = _parse_choice(raw, options)
         if label not in options:
             # 模型回了一个不存在的标签 → 当作没判出来（error 而不是静默成 None）
             return self._result(
@@ -188,7 +214,7 @@ class Classifier:
                 raw=raw,
                 backend=backend,
             )
-        return self._result(label, expected, raw=raw, backend=backend)
+        return self._result(label, expected, reason=reason_text, raw=raw, backend=backend)
 
     def _result(
         self,

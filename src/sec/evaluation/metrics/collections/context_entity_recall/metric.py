@@ -57,8 +57,12 @@ class _EntitiesOut:
 class ContextEntityRecall(Metric):
     """实体召回：金标里的关键实体，有多少出现在检索上下文里。
 
-    解决什么问题：**关键实体有没有漏**——比 `ContextRecall` 更粗但更便宜，
+    解决什么问题：**关键实体有没有漏**——比 `ContextRecall` 更粗，
     而且能直接点名「缺了哪个实体」。它不看句子结构、不看因果/条件/否定。
+
+    成本上并不总是更省：本指标固定 **2 次调用**（各抽一次实体），而 `ContextRecall`
+    在 LLM 后端只用 **1 次**（拆句 + 归因合一）。只有在 Jev 后端、且金标句子较多时
+    （`ContextRecall` 需要 N 次逐句 `noul`）它才更便宜。判定环节本身是纯集合运算。
 
     Steps:
 
