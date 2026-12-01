@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-11-10
+## [1.0.0] - 2026-12-01
 
 首个可用版本：可编程 Agent SDK（`sec`）。
 
@@ -82,5 +82,5 @@
 - 8 类包级分层取舍已登记在 `scripts/check_deps.py`（详见架构文档 §2.2）
 - RSI 的 `propose()` / promote / 回滚属平台侧，SDK 只给边界机制
 
-[Unreleased]: https://github.com/Colin-zh/sec-gofer-agent/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Colin-zh/sec-gofer-agent/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Colin-zh/sec-gofer-agent/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Colin-zh/sec-gofer-agent/releases/tag/v1.0.0
